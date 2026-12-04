@@ -1238,6 +1238,24 @@ the rows alleging REF-DEV-to-REF-HOST promotion (20, 21) are among the
 untriaged. Test counts went 2663 → 2793, which measures work done and
 nothing about security.
 
+### A local verify_all run says nothing about files you just wrote
+
+`check_secrets` enumerates `git ls-files`. An **untracked** file is
+therefore invisible to it, and while a new file is untracked the
+allowance-staleness check will report its `EXPECTED_SECRET_SHAPES` entry
+as unnecessary — convincingly, because nothing matches. Committing the
+file makes the same check fail on it.
+
+This was found the hard way: the merge gate failed on the commit it had
+just been asked to gate, for a file the pre-commit suite had passed
+minutes earlier. The layering worked exactly as designed — the gate runs
+against a commit, which is the whole point of ADR-059 — but the lesson
+generalises past this one check. **Any check that reads `git ls-files` is
+reporting on the previous state of the tree, not the one being
+introduced.** Not fixed: scanning the working tree instead would scan
+build output, `__pycache__` and scratch files, and the post-commit gate
+already closes it.
+
 ### Exact next action
 
 Continue the triage with the remaining `high` rows: 4, 7, 10, 11, 15, 17,

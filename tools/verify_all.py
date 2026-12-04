@@ -170,6 +170,8 @@ EXPECTED_SECRET_SHAPES = {
         "the `mysql -pSECRET` example in the command-line redaction comment",
     "tests/tools/test_safe_exec.py":
         "FAKE_PASSWORD echoed by a subprocess, asserted to be redacted",
+    "tests/tools/test_screening_and_redaction_gaps.py":
+        "fabricated credentials in both directions for KF-69..KF-73",
 }
 
 #: Files permitted to contain a private-key *header* because the body is

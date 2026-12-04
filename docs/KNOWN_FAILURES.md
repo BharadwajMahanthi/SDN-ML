@@ -1527,6 +1527,18 @@ other's cause.
   with a reason each. False positives went 26 → 0 across the tracked tree.
   The allowlist's staleness check then correctly reported one allowance as
   unnecessary, which is evidence that the allowlist cannot quietly grow.
+- **An ordering gap, found by the gate immediately after committing this
+  fix.** `check_secrets` enumerates `git ls-files`, so an **untracked**
+  file is invisible to it. While the new test file was untracked the check
+  reported its allowance as stale, and removing it looked correct; the
+  moment the file was committed the same check failed on it. So the check
+  cannot see the change that is being introduced — only the change that
+  already was. That is survivable because the merge gate runs *after* the
+  commit and caught it, which is the layering working as intended, but it
+  means a local `verify_all` run is not evidence about files you have just
+  written. Recorded rather than fixed: making the check scan the working
+  tree would scan build output and scratch files, and the post-commit gate
+  already closes it.
 - **Generalised** (doctrine §53): the family is *a filter that removes a
   whole finding class to control noise*. Any `!=` or `not in` applied to a
   finding kind, severity or rule name inside a security check is this
