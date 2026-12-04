@@ -428,15 +428,34 @@ class TestMalformedTraceInput:
         observation = normalizer.normalize(parse_trace_line(line))
         assert observation is None or len(observation.process.comm) <= 64
 
+    # Single-escaped on purpose. Written `"worker\\nfake"` these were the
+    # 12-character string `worker\\nfake` -- a literal backslash and an `n`
+    # -- so every case was printable ASCII, no control byte was ever
+    # injected, and both assertions were unreachable (KF-75).
     @pytest.mark.parametrize("injection", [
-        "worker\\nfake", "worker\\x00", "wor ker", "worker\\t", "\\u202eworker",
+        "worker\nfake", "worker\x00", "wor ker", "worker\t",
+        "\u202eworker", "worker\r", "worker\x1b[31m", "worker\x7f",
     ])
     def test_control_bytes_in_comm_cannot_reach_an_observation(self, injection):
         normalizer = _normalizer()
         observation = normalizer.normalize(parse_trace_line(_state_line(comm=injection)))
+        # Refusing and sanitising both satisfy the property, so this does
+        # not pin which one the normalizer chooses -- only that no control
+        # character survives into an observation.
         if observation is not None:
-            assert "\n" not in observation.process.comm
-            assert "\x00" not in observation.process.comm
+            assert not any(ord(c) < 0x20 or ord(c) == 0x7f
+                           for c in observation.process.comm), \
+                f"control character survived: {observation.process.comm!r}"
+            assert "\u202e" not in observation.process.comm
+
+    def test_a_clean_comm_still_produces_an_observation(self):
+        """Negative control for the test above, and the reason it was
+        vacuous for so long: with no case reaching the assertions, a
+        normalizer that refused *everything* would have passed too."""
+        observation = _normalizer().normalize(
+            parse_trace_line(_state_line(comm="worker")))
+        assert observation is not None
+        assert observation.process.comm == "worker"
 
     def test_a_truncated_line_never_raises_at_any_cut_point(self):
         line = _state_line()

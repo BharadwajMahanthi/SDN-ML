@@ -1160,3 +1160,90 @@ deliberately not done here: netlink cannot execute on the macOS Tier 1
 machine this session ran on, and writing the wiring where it cannot be run
 and then restoring the capability claim would be KF-65 again with the sign
 flipped.
+
+## The AWS state checks, rewritten (2026-12-04)
+
+`python tools/verify_all.py --cloud` now reports five checks where it
+reported three. The three it reported were wrong in three different ways,
+recorded as KF-66, KF-67 and KF-68. All three had the same observable
+symptom — `OK` on a question the check had not asked — and all three were
+found while answering a question about AWS credit, not by a test.
+`check_cloud` had no tests; it now has 19.
+
+Live output as of this commit, against account 885160773735:
+
+| Check | Status | Meaning |
+|---|---|---|
+| `aws_regions` | OK | 18 enabled regions in scope |
+| `aws_instances` | **FAIL** | `EXTERNAL_ACTION_REQUIRED` — profile `sdnguard` is not authorized to describe instances in 17 of 18 regions |
+| `aws_volumes` | **FAIL** | same authorization gap |
+| `aws_credential_type` | OK | profile `sdnguard` is a temporary session |
+| `aws_default_credentials` | **FAIL** | the default credential chain resolves to account-root long-lived keys (KF-19) |
+
+**Two of these are owner actions, and neither is new — only newly
+visible.** The `sdnguard` IAM role needs read-only describe permission in
+every enabled region, or the verifier cannot make an account-wide
+statement about spend. The root access keys need rotating and deleting.
+
+**What this did not establish.** The account *is* currently clean — 0
+instances and 0 volumes across all regions, checked 2026-12-04 — but that
+evidence came from the root default credentials, not from the profile the
+verifier uses. The verifier itself can presently attest only to
+`ap-south-1`, and it now says so instead of generalising from it. Credit
+remaining is $8.92 of $280; $248.21 of the $271.07 consumed was EC2
+compute from instances left running, which is precisely the condition
+these checks exist to catch and could not see.
+
+### Exact next action
+
+Triage the remaining 47 unverified candidates in `docs/AUDIT_BACKLOG.md`,
+starting with the `high` rows that concern the context firewall and the
+redactor: rows 26, 27 (`tools/verify_all.py`), the redactor under- and
+over-redaction rows, and the case-insensitivity bypass in
+`tools/context_policy.py`. Each is reproduced by execution with a
+negative control before any fix, per ADR-049.
+
+## Audit triage, first two passes (2026-12-04 / 2026-12-05)
+
+Eight rows of `docs/AUDIT_BACKLOG.md` reproduced and closed as KF-69…KF-77
+(KF-72 and KF-75 were found during the work rather than listed). With the
+three criticals closed earlier, **reproduction stands at 11 of 11** — no
+candidate triaged so far has been a false alarm.
+
+| Row | Defect | Severity in practice |
+|---|---|---|
+| 22 | Path screening was case-sensitive on a case-insensitive filesystem | **Boundary bypass.** `SECRETS/ca.key`, `lab.PEM`, `ID_RSA`, `.SSH/id`, `PATENT/a.md` all allowed; on macOS each opens the refused file |
+| 23 | One non-object blocker permanently bricked the memory journal | **Governance denial.** Every later checkpoint refused, while `validate()` reported no issues |
+| 27 | The committed-secrets check discarded its only credential rule | **Blind spot.** A planted `API_SECRET = "…"` returned OK |
+| 50 | A literal secret containing a dot was treated as a code reference | **Under-redaction.** The canonical AWS example with dots passed through whole |
+| 51 | Prose using a colon after `auth`/`token`/`secret` was a HIGH finding | **Over-redaction**, and the cause of row 27 |
+| 8 | pid-reuse windows overlapped and the tie went to the newer process | **Misattribution**, including to a process that did not yet exist |
+| 9 | A detected reuse boundary fell through to `/proc` anyway | **Misattribution**, undoing the check three lines after making it |
+| 16 | The control-byte injection test injected no control bytes | **Test defect only** — the property itself holds |
+
+Two of these were each other's cause: the redactor over-fired on prose, so
+the committed-secrets check suppressed the entire finding class rather
+than tuning the rule. That is now recorded as a defect family — **a filter
+that removes a whole finding class to control noise is the removal of the
+rule, not its tuning.**
+
+Three capabilities are unchanged by this work. `LIVE_PROCESS_ATTRIBUTION`
+remains `NOT_RUN`: rows 8 and 9 improve the chain it depends on, but the
+chain is still not wired into `annulon-agent` and still has no REF-HOST
+evidence, so promoting it would be KF-65 in the other direction.
+
+**What this did not establish.** 39 rows remain unreproduced and are still
+one reader's unreviewed claim. No new REF-HOST evidence was produced, and
+the rows alleging REF-DEV-to-REF-HOST promotion (20, 21) are among the
+untriaged. Test counts went 2663 → 2793, which measures work done and
+nothing about security.
+
+### Exact next action
+
+Continue the triage with the remaining `high` rows: 4, 7, 10, 11, 15, 17,
+18, 19, 20, 21, 26. Rows 17–21 and 26 are claim-inflation and
+profile-mismatch allegations checkable by reading the cited artifacts
+against `capabilities.json`, which needs no kernel and no AWS; rows 7, 10
+and 11 are delivery-path correctness in network normalisation and egress
+assessment. Reproduce each by execution with a negative control before any
+fix, per ADR-049.

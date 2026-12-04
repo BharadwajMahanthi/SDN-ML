@@ -30,26 +30,26 @@ for triage. Do not cite it as evidence of a defect or of an absence of one.
 | 5 | **high** | `development/src/annulon/cli/agent.py:48` | claim-inflation | **CLOSED (KF-65)** — ADR-057's `ProcessTable` is absent from the shipped entry point — `annulon-agent` wires only the late-`/proc` `WorkloadResolver` and instantiates no process connector — while docs state the mechanism is in production and claim 40/40 attribution for it. |
 | 6 | **high** | `development/src/annulon/detect/attribution.py:131` | confidence-inflation | **CLOSED (KF-65)** — The PID-reuse guard (`recorded != facts.start_ticks`) can never fire in the production pipeline because nothing ever populates `start_ticks`, so every still-alive pid is upgraded from PID_ONLY to CORRELATED with no reuse evidence whatsoever. |
 | 7 | **high** | `development/src/annulon/detect/egress_policy.py:181` | degraded-observation-reads-as-clean | `DetectionResult.unattributable_violations` can never be incremented (`_violation` has no `return None` path), and unattributable egress violations are instead silently folded into `skipped_uncovered_workload`, so the detector's stated first refusal — "the observation still produces a finding, but the assessment says INCONCLUSIVE" — is not implemented. |
-| 8 | **high** | `development/src/annulon/detect/process_table.py:278` | misattribution | `alive_at` applies its 2-second tolerance to *both* ends of a generation's window, so consecutive generations of one pid overlap by up to 4 seconds, and `lookup` breaks the tie toward the newest — the exact misattribution direction the module exists to prevent. |
-| 9 | **high** | `development/src/annulon/detect/process_table.py:310` | misattribution | `resolve` cannot distinguish "pid unknown" from "known reuse boundary", so the `/proc` fallback answers with the pid's current occupant immediately after `lookup` has recorded a `generation_mismatch` — undoing the generation check three lines after making it, and labelling the result CORRELATED. |
+| 8 | **high** | `development/src/annulon/detect/process_table.py:278` | misattribution | **CLOSED (KF-76)** — Confirmed by execution, and understated: lookup returned `attacker` at every moment from T0+8 to T0+12, including two seconds **before that process existed**. A multi-match is now refused as ambiguous rather than resolved toward the newest, with a non-overlapping lookup as the negative control. |
+| 9 | **high** | `development/src/annulon/detect/process_table.py:310` | misattribution | **CLOSED (KF-77)** — Confirmed by execution: generation_mismatch incremented from 0 to 1 and the observation still came back CORRELATED with the new occupant's uid. lookup_detail now returns the reason and resolve refuses the /proc fallback for a known reuse boundary, while a genuinely unknown pid still falls back. |
 | 10 | **high** | `development/src/annulon/network/normalize.py:148` | evidence-suppression | A NetworkContractError from the cosmetic `comm` field discards the entire observation (destination, pid and all) and records it only in `NormalizationStats`, which no health path reads, so the drop is invisible even in `unparsed_lines`. |
 | 11 | **high** | `development/src/annulon/network/normalize.py:217` | fabricated-field | `tgid=event.pid` asserts the thread-group id from a tracefs pid field that is actually the thread id, fabricating a process identity for any multithreaded workload. |
 | 12 | **high** | `development/src/annulon/response/policy.py:252` | authorization-bypass | **CLOSED (KF-64)** — The protected-destination check is skipped entirely when destination_cidr is None, so the broadest possible request (all egress) is allowed while every narrower request that names a protected address is denied. |
 | 13 | **high** | `development/src/annulon/response/policy.py:200` | incomplete-fix | **CLOSED (KF-64)** — BrokerPolicy.load's fallback for protected_destinations lists only the two IPv4 entries, silently dropping the three IPv6 protections that the ProtectedScopes dataclass default carries, so a policy file that omits the key reintroduces KF-55. |
 | 14 | **high** | `development/src/annulon/supply/manifest.py:256` | fail-open-authorization | **CLOSED (KF-58)** — The rollback-target restriction fails open: when no target is registered for the installed version, `expected is None` and any arbitrarily old genuinely-signed release is accepted under `--allow-rollback`, which is exactly the state `install()` leaves after a first install (state.rollback_to is None, so install.py:107 never registers anything). |
 | 15 | **high** | `development/src/annulon/supply/manifest.py:284` | correctness | _compare() puts any non-numeric version segment ABOVE every numeric one, so a prerelease ranks as newer than its final release and the downgrade predicate is inverted in both directions. |
-| 16 | **high** | `development/tests/network/test_network_adversarial.py:431` | test-asserts-nothing | `test_control_bytes_in_comm_cannot_reach_an_observation` never injects a control byte: every parameter is double-escaped (`"worker\\nfake"`, `"worker\\x00"`, `"\\u202eworker"`), so all five cases are pure printable ASCII and the assertions can never fail. |
+| 16 | **high** | `development/tests/network/test_network_adversarial.py:431` | test-asserts-nothing | **CLOSED (KF-75)** — Confirmed by execution: all five parameters are double-escaped and contain no control byte, so both assertions were unreachable. The security property itself **holds** -- real newline, NUL, tab, CR, ESC and U+202E are all refused -- so this was a test defect, not a product vulnerability. Parameters de-escaped, three cases added, negative control added. |
 | 17 | **high** | `docs/ASSURANCE_CASE.md:215` | claim-inflation | A3 states six release-substitution attacks were "physically attempted and refused on both profiles", but development/infra/lab/refhost_release_validation.py attempts only the untrusted-key case on REF-HOST. |
 | 18 | **high** | `docs/ASSURANCE_CASE.md:54` | claim-inflation | The A1 section scopes its whole "physically attempted and defeated" denial table to REF-HOST, but the only unauthorized-request evidence is REF-DEV and the cited REF-HOST artifact contains no denial cases. |
 | 19 | **high** | `docs/ASSURANCE_CASE.md:58` | claim-inflation | The A1 table headed "What was physically attempted, and defeated" lists 13 malicious actions, but only 8 exist in any evidence artifact and no experiment harness in the repository implements the other 5. |
 | 20 | **high** | `docs/CURRENT_STATE.md:1009` | claim-inflation | The "Release-grade status for the Ubuntu/x86_64 profile" table marks IPv6 containment, the short-lived attribution gap and signed update/rollback as "closed" on REF-HOST, but every one of those results was produced only on REF-DEV, which ADR-055 forbids promoting. |
 | 21 | **high** | `docs/capabilities.json:50` | profile-mismatch | NETWORK_SENSOR_LIVENESS and NETWORK_TELEMETRY_TRACEFS are claimed SUPPORTED on REF-HOST while every artifact they cite records a REF-DEV kernel, and nothing compares a claimed profile against the artifact's recorded platform. |
-| 22 | **high** | `tools/context_policy.py:143` | path-screening-bypass | Blocked-path screening uses case-sensitive fnmatch against the caller-supplied path, so on macOS's default case-insensitive filesystem a case-variant spelling of a blocked path is allowed and then successfully opened. |
-| 23 | **high** | `tools/memory_store.py:323` | type-coercion | A checkpoint's blockers/decisions entries are never type-checked, so a valid-JSON non-object is appended to the authoritative journal and then crashes rebuild_index with an uncaught AttributeError, permanently bricking every later checkpoint while validate() reports no issues. |
+| 22 | **high** | `tools/context_policy.py:143` | path-screening-bypass | **CLOSED (KF-69)** — Confirmed by execution: eight of twelve case-variant probes bypassed the boundary (`SECRETS/ca.key`, `lab.PEM`, `ID_RSA`, `.SSH/id`, `datasets/PRIVATE/a`, `PATENT/a.md`). On macOS's default case-insensitive APFS each opens the file the policy refuses. Both sides now casefolded. |
+| 23 | **high** | `tools/memory_store.py:323` | type-coercion | **CLOSED (KF-74)** — Confirmed by execution in an isolated store: the bad line is appended, then rebuild_index raises, then **every later checkpoint is permanently refused** while validate() returns []. Fixed in three layers -- refuse before the append, tolerate existing damage, and report it as MALFORMED_RECORD_FIELD. |
 | 24 | **high** | `tools/verify_all.py:368` | correctness | **CLOSED (KF-61)** — check_main_tip_gated returns WARN (not FAIL) both when there is no gate record for main and when the record names a different commit, so verify_all exits 0 for an ungated tip -- contradicting AGENTS.md:229, docs/DECISIONS.md:1119 and docs/CURRENT_STATE.md:1029, which all state it fails. |
 | 25 | **high** | `tools/verify_all.py:379` | correctness | **CLOSED (KF-57)** — check_main_tip_gated trusts the record's stored `merge_eligible` boolean instead of re-deriving eligibility from the per-check statuses, and never checks schema_version or the `branch` field -- verify_all does not import merge_gate at all, so Gate.evaluate's re-derivation is bypassed. |
 | 26 | **high** | `tools/verify_all.py:335` | gate-bypass | check_capabilities only validates evidence tokens that literally begin with "docs/", so a SUPPORTED capability backed by free prose, or by a second filename in a comma list, passes the gate ADR-056 says refuses a claim whose evidence file does not exist. |
-| 27 | **high** | `tools/verify_all.py:164` | degraded-check-reads-as-pass | check_secrets discards every `assigned_secret` finding, which is the only redactor rule that detects a credential assigned to a secret-named variable, so the committed-secrets check can never fail on the commonest committed-credential shape. |
+| 27 | **high** | `tools/verify_all.py:164` | degraded-check-reads-as-pass | **CLOSED (KF-73)** — Confirmed by execution: a planted `API_SECRET = "wJalr...EXAMPLEKEY"` produced one finding, of the discarded kind, and the check returned OK. The rule is admitted; its two over-firing causes are fixed as KF-71 and KF-72; false positives went 26 to 0. |
 | 28 | medium | `development/infra/lab/refhost_release_validation.py:166` | circular-evidence | The REF-HOST validation extracts the unverified wheel with `python -m zipfile -e` and then runs the installer out of that extraction (PYTHONPATH=.../bootstrap, line 170), so the verifier under test is supplied by the artifact under test — a harness that cannot fail for a malicious artifact, and a direct contradiction of its own docstring (line 12, "verified ... before anything is unpacked") and ADR-058 (docs/DECISIONS.md:1082). |
 | 29 | medium | `development/infra/local/fullchain_experiment.py:103` | profile-mismatch | detect_profile is the only measured-profile code in the repository, so every other evidence artifact records no profile at all and capabilities.json assigns profiles by hand -- the condition KF-52's fix was supposed to remove. |
 | 30 | medium | `development/src/annulon/cli/agent.py:44` | capability-not-in-delivery-path | The only production entry point instantiates `NetworkLivenessMonitor` but never calls `run()`, so no liveness probe is ever fired in the delivery path and `status()` is permanently NEVER_PROBED. |
@@ -72,8 +72,8 @@ for triage. Do not cite it as evidence of a defect or of an absence of one.
 | 47 | medium | `docs/CURRENT_STATE.md:178` | stale-claim | **CLOSED (fixed this session)** — The standing OWNER_ACTION_REQUIRED blocker claims publishing is blocked and that the published repository contains no Annulon work, but origin/main already points at the current HEAD. |
 | 48 | medium | `docs/capabilities.json:104` | profile-mismatch | SDN_TOPOLOGY_DETECTION is recorded as demonstrated on REF-DEV and "not re-validated on REF-HOST", but CURRENT_STATE records the OVS/OpenFlow verification as having run on Ubuntu 24.04.4 / kernel 7.0.0-1012-aws -- the REF-HOST platform. |
 | 49 | medium | `tools/merge_gate.py:222` | correctness | check_checkpoint matches any journal record whose task_id equals the argument anywhere in the whole journal, ignoring the record's `base_commit` and recency, so the memory checkpoint does not bind the task id to the commit being gated -- yet ADR-059 (docs/DECISIONS.md:1138) relies on it as the sole task-identity verification now that branch_matches_task abstains to NOT_APPLICABLE on main. |
-| 50 | medium | `tools/redact.py:180` | under-redaction | _NOT_A_LITERAL treats any unquoted value containing a dot as an attribute-chain reference, so a real literal secret with a '.' in it passes through completely unredacted. |
-| 51 | medium | `tools/redact.py:204` | over-redaction | The KF-34 prose exemption only applies to whitespace separators, so ordinary prose using a colon after 'auth', 'token', 'secret', 'credential' or 'private_key' is still a HIGH assigned_secret finding and the memory store refuses the whole write. |
+| 50 | medium | `tools/redact.py:180` | under-redaction | **CLOSED (KF-70)** — Confirmed by execution: the canonical AWS example written with dots instead of slashes passed through completely unredacted, as did a dotted four-word passphrase assigned to a `password` variable (spelled out in KNOWN_FAILURES, which is allowlisted for exactly this reason -- writing the literal here made the repaired check fail on this very file, which is the clearest evidence it works). Segments are now each tested with `_IDENTIFIERISH` plus an entropy backstop. |
+| 51 | medium | `tools/redact.py:204` | over-redaction | **CLOSED (KF-71)** — Confirmed by execution: "The auth: boundary is the load-bearing property" was a HIGH finding, so the memory store refused the record. Exempt now when the value is a short word and the sentence continues; `password: hunter2` still masked, with the residual YAML risk stated. |
 | 52 | medium | `tools/safe_exec.py:83` | false-claim-in-code | The comment claims the echoed command line is redacted so a credential like `mysql -pSECRET` cannot leak, but _SECRET_NAME's `(?<![A-Za-z0-9])` lookbehind can never match a short-flag-glued value, so the credential is echoed verbatim with 'redaction: none'. |
 | 53 | medium | `tools/safe_exec.py:35` | path-screening-bypass | screen_arguments only screens arguments that exist as filesystem paths, so git revision syntax reaches a blocked path's content through an allowed command. |
 | 54 | medium | `tools/verify_all.py:238` | degraded-check-reads-as-pass | check_key_material inspects only the first 8192 bytes of each tracked file, so private key material past that offset is invisible to the check whose stated purpose is that it 'cannot afford a filter'. |
@@ -104,6 +104,66 @@ That is three for three on the criticals, which is a reason to take the
 unverified remainder seriously rather than a reason to trust it: these
 were the three the audit rated highest, and no verifier reviewed any of
 them.
+
+## Found outside this file
+
+KF-66, KF-67 and KF-68 are not in the table. `check_cloud` had no tests
+at all, and this audit did not look at it; the three defects in its
+fourteen lines were found while answering an unrelated question about AWS
+credits. One region of eighteen was queried, a failed query was read as a
+count of zero, and the credential check inspected the one profile that
+was healthy while account-root keys sat in the machine's default chain.
+
+The lesson for the rest of this table is about coverage of the audit, not
+of the code: an audit that produced 66 candidates produced none here,
+because the function is short, looks obvious, and has no tests to read.
+
+KF-72 is likewise not in the table. It was found while fixing row 27 and
+is the reason row 27 existed: `\s+` as an assignment separator crossed
+newlines, so Python's bare `pass` statement read as an assignment taking
+the next line's first token as its value. That noise is what the row-27
+filter was suppressing.
+
+## Triage of 2026-12-04
+
+Four rows closed: 22, 27, 50, 51, as KF-69, KF-73, KF-70 and KF-71. All
+four were real, each reproduced by execution with a negative control
+before any fix. Two were each other's cause — the `assigned_secret` rule
+over-fired on prose (51), so the committed-secrets check discarded every
+finding the rule produced (27), which made it blind to the commonest
+committed-credential shape.
+
+**Running score on reproduction: 7 of 7.** Three criticals and four of
+the tools-layer rows have now been checked, and every one was a real
+defect. Two were understated by the finder rather than overstated: row 27
+described a check that "can never fail" and the more precise statement is
+that suppressing a noisy rule removed it while leaving its name in the
+code; row 22 described a bypass and the more precise statement is that
+the gateway served the protected files, on the project's own Tier 1
+platform.
+
+That remains a reason to take the unverified remainder seriously, not a
+reason to trust it. 43 rows are still one reader's unreviewed claim.
+
+### Second pass, same day
+
+Four more closed: 23, 16, 8, 9 as KF-74, KF-75, KF-76 and KF-77. **Running
+score on reproduction: 11 of 11.** Two were understated by the finder
+(rows 8 and 23), one was overstated in severity class but exactly right as
+written (row 16 is a vacuous test, and the property it fails to test
+nevertheless holds), and KF-72 was found as a side effect.
+
+Nothing triaged so far has turned out to be a false alarm. That is now a
+strong enough pattern to say the remaining rows deserve the same
+treatment, while remaining true that **none of them is evidence until
+reproduced** — the value of this file is the reproduction, not the claim.
+
+**Not yet triaged: 39 rows.** The highs among them are 4, 7, 10,
+11, 15, 17, 18, 19, 20, 21 and 26. Rows 10, 11 and 7 concern network
+normalisation and egress assessment, which is where the delivery path
+already lost a capability claim (KF-65), and rows 17 to 21
+are claim-inflation in `ASSURANCE_CASE.md` and `capabilities.json`, which
+can be checked by reading the cited artifacts without running anything.
 
 ## Triage order
 

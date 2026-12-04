@@ -111,6 +111,13 @@ class ProcessRecord:
                 "instance_key": self.instance_key}
 
 
+#: Why ``lookup_detail`` answered as it did.
+HIT = "hit"
+UNKNOWN_PID = "unknown_pid"
+REUSE_BOUNDARY = "reuse_boundary"
+AMBIGUOUS = "ambiguous"
+
+
 @dataclass
 class ProcessTableStats:
     observed_starts: int = 0
@@ -123,6 +130,15 @@ class ProcessTableStats:
     resolved_from_proc: int = 0
     unresolved: int = 0
     generation_mismatch: int = 0
+    #: Two generations of one pid both matched the moment. Possible only
+    #: because `alive_at` widens each window by its clock tolerance at both
+    #: ends, so consecutive generations overlap by up to twice it. Counted
+    #: rather than silently resolved toward the newest (KF-76).
+    generation_ambiguous: int = 0
+    #: The table positively knew the pid had been reused across the moment,
+    #: so the `/proc` fallback was refused instead of answering with the
+    #: pid's current occupant (KF-77).
+    refused_reused_pid: int = 0
 
     def to_dict(self) -> dict:
         return dict(vars(self))
@@ -263,19 +279,41 @@ class ProcessTable:
 
     def lookup(self, pid: int, moment: datetime) -> ProcessRecord | None:
         """The generation of ``pid`` that was running at ``moment``."""
+        return self.lookup_detail(pid, moment)[0]
+
+    def lookup_detail(self, pid: int,
+                      moment: datetime) -> tuple[ProcessRecord | None, str]:
+        """``lookup`` plus *why* it answered that way.
+
+        ``lookup`` alone returned ``None`` for three different situations,
+        and the caller could not tell them apart. That mattered because two
+        of them mean "the current occupant of this pid is provably the
+        wrong answer" while the third means "we have no information", and
+        `resolve` was treating all three as the third (KF-77).
+        """
         with self._lock:
             generations = list(self._by_pid.get(pid, ()))
         if not generations:
-            return None
+            return None, UNKNOWN_PID
         matching = [r for r in generations if r.alive_at(moment)]
         if not matching:
             # The pid is known, but no generation covers this time. That is
             # a reuse boundary, and answering with the current occupant would
             # attribute one workload's connection to another.
             self.stats.generation_mismatch += 1
-            return None
-        # The newest generation that could have been running.
-        return matching[-1]
+            return None, REUSE_BOUNDARY
+        if len(matching) > 1:
+            # More than one generation of one pid cannot genuinely have been
+            # running at one moment; the overlap is an artefact of the clock
+            # tolerance. Returning `matching[-1]` resolved it toward the
+            # newest, which is the direction this module exists to prevent:
+            # a connection made by the generation that was really running
+            # was attributed to the one that replaced it -- including at
+            # moments up to the tolerance BEFORE the newer one started
+            # (KF-76). Ambiguity is refused instead.
+            self.stats.generation_ambiguous += 1
+            return None, AMBIGUOUS
+        return matching[0], HIT
 
     def resolve(self, observation: NetworkObservation, *,
                 fall_back_to_proc: bool = True) -> NetworkObservation:
@@ -292,7 +330,16 @@ class ProcessTable:
         if process.confidence is AttributionConfidence.NONE or process.pid <= 0:
             return observation
 
-        record = self.lookup(process.pid, observation.observed_at)
+        record, outcome = self.lookup_detail(process.pid,
+                                             observation.observed_at)
+        if outcome in (REUSE_BOUNDARY, AMBIGUOUS):
+            # The table knows this pid did not belong to one process across
+            # this moment. `/proc` can only report the current occupant,
+            # which is the misattribution the generation check just caught
+            # -- so falling through to it would undo that check three lines
+            # after making it, and label the result CORRELATED (KF-77).
+            self.stats.refused_reused_pid += 1
+            return observation
         if record is not None and record.uid is not None:
             self.stats.resolved_from_table += 1
             return replace(observation, process=replace(

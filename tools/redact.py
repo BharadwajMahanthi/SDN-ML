@@ -94,7 +94,13 @@ _SECRET_NAME = re.compile(
     r"(?<![A-Za-z0-9])(pass(?:word|wd|phrase)?|pwd|secret(?:[_-]?key)?|token|"
     r"api[_-]?key|apikey|access[_-]?key|private[_-]?key|credential|auth)"
     r"(?![A-Za-z0-9])"
-    r"(?P<sep>\s*[:=]\s*|\s+)"
+    # `[ \t]+`, not `\s+`: crossing a newline made a keyword at end of line
+    # consume the first token of the NEXT line as its value, so Python's
+    # bare `pass` statement was an assignment whose value was whatever
+    # followed it (KF-72). No syntax assigns across a line break without a
+    # separator. The `[:=]` branch still may, because `password:\n  value`
+    # is real YAML.
+    r"(?P<sep>\s*[:=]\s*|[ \t]+)"
     r"(?P<value>\"[^\"\n]*\"|'[^'\n]*'|[^\s#;,)\]}]+)"
 )
 
@@ -103,8 +109,22 @@ _SECRET_NAME = re.compile(
 # left UNREDACTED -- the dangerous direction. With `$`, a trailing newline
 # would let `hunter2\n` masquerade as a placeholder (KF-43).
 _NOT_A_LITERAL = re.compile(
-    r"\A(None|True|False|null|nil|undefined|\"\"|''|\$\{?[A-Za-z_][A-Za-z0-9_]*\}?|"
-    r"[A-Za-z_][A-Za-z0-9_]*[.(][A-Za-z0-9_.()\[\]'\"]*)\Z"
+    r"\A(None|True|False|null|nil|undefined|\"\"|''|"
+    r"\$\{?[A-Za-z_][A-Za-z0-9_]*\}?)\Z"
+)
+
+# An attribute chain or call: `self.config.value`, `os.environ.get`,
+# `settings.DEBUG`, `cfg.get("x")`. Matching means the value is a reference
+# to a secret rather than the secret, so it is left UNREDACTED -- the
+# dangerous direction, which is why the shape is checked per segment below
+# rather than with one permissive character class.
+# `_SECRET_NAME`'s value group stops at `)` and `]`, so a call or subscript
+# arrives truncated (`os.environ["PW`). The suffix is therefore matched
+# loosely; what is checked strictly is the identifier chain before it.
+_REFERENCE_CHAIN = re.compile(
+    r"\A(?P<chain>[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)"
+    r"(?P<call>\s*[(\[].*)?\Z",
+    re.DOTALL,
 )
 
 # '/' and '.' are deliberately excluded: including them made this rule match
@@ -137,6 +157,50 @@ _IDENTIFIERISH = re.compile(
 # *inside* a segment and so is not matched here.
 
 
+def _is_quoted(value: str) -> bool:
+    """Whether the value is a quoted literal, as opposed to bare code."""
+    return (len(value) >= 2 and value[0] in "\"'" and value[-1] == value[0])
+
+
+def _is_reference_chain(value: str) -> bool:
+    """Whether a dotted value is code referring to a secret, not the secret.
+
+    The previous test was "an identifier followed by a dot, then any run of
+    word characters, dots and parens". That accepted
+    ``wJalr.UtnFEMI.K7MDENG.bPxRfiCYEXAMPLEKEY`` -- the canonical AWS
+    example with dots instead of slashes -- so a real credential containing
+    a dot was declared a reference and passed through completely
+    unredacted, while the same value without dots was masked (KF-70).
+
+    Every segment must now look like a real identifier by the same
+    ``_IDENTIFIERISH`` test that already discriminates a slug from a
+    mixed-case secret, and the de-dotted value must not itself look
+    high-entropy. ``K7MDENG`` fails the first (capitals and a digit with no
+    separator); ``self.config.value`` passes both.
+    """
+    m = _REFERENCE_CHAIN.match(value.strip())
+    if not m:
+        return False
+    # A bare identifier with neither a dot nor a call is not a reference --
+    # it is an unquoted literal. Accepting one would leave
+    # `password = hunter2longvalue` unredacted, which is the whole point of
+    # the rule.
+    if "." not in m.group("chain") and m.group("call") is None:
+        return False
+    segments = m.group("chain").split(".")
+    if not all(_IDENTIFIERISH.match(seg) for seg in segments):
+        return False
+    # Backstop: a chain of individually-plausible segments can still be a
+    # secret cut up by dots. Judge the joined value the way a bare token
+    # would be judged.
+    joined = "".join(segments)
+    if (_ENTROPY_CANDIDATE.fullmatch(joined)
+            and _charclass_variety(joined) >= 3
+            and _shannon(joined) >= 3.0):
+        return False
+    return True
+
+
 def _charclass_variety(token: str) -> int:
     return sum(
         bool(re.search(pattern, token))
@@ -158,6 +222,27 @@ def _shannon(text: str) -> float:
 _PROSE_WORD = re.compile(r"\A[A-Za-z]{1,15}\Z")
 
 
+#: Punctuation that surrounds a word in prose, markdown or a code comment
+#: without being part of it: quotes, sentence punctuation, backticks,
+#: emphasis asterisks and brackets. Stripped before asking whether a value
+#: is a word, because `` `login` `` and ``*header*`` are words.
+_WORD_PUNCTUATION = "\"'`*_~()[]{}<>.,;:!?-"
+
+
+def _bare_word(value: str) -> str:
+    """The word inside a value's surrounding punctuation.
+
+    Narrow by construction: this only ever *adds* to the set of values
+    eligible for the prose exemptions below, and those exemptions already
+    require a short, digit-free, alphabetic word. A credential wrapped in
+    backticks after `password ` -- `` password `swordfish` `` -- is
+    exempted by this, which is the same residual risk the 15-character
+    prose-word cap already accepts for whitespace separators, not a new
+    one.
+    """
+    return value.strip(_WORD_PUNCTUATION)
+
+
 def _is_prose_after_whitespace(value: str) -> bool:
     """Whether a whitespace-separated value is a following word, not a secret.
 
@@ -170,7 +255,56 @@ def _is_prose_after_whitespace(value: str) -> bool:
     A flag marker (``--password hunter2``) is still an assignment, and is
     handled by the caller, which is why this only sees the bare-prose case.
     """
-    return bool(_PROSE_WORD.match(value.strip("\"'")))
+    bare = _bare_word(value)
+    if _PROSE_WORD.match(bare):
+        return True
+    # A snake/kebab identifier is a word in prose too: "Pass first_install
+    # to ..." is a sentence, not an assignment. Restricted to values that
+    # actually carry a separator, and length-capped: accepting any
+    # `_IDENTIFIERISH` value exempted `passphrase correcthorsebatterystaple`,
+    # because a bare run of letters of any length matches that pattern and a
+    # real passphrase is exactly that shape. `_PROSE_WORD`'s 15-character cap
+    # is the existing guard against it and must not be routed around.
+    if len(bare) > 20 or not any(c in bare for c in "_-"):
+        return False
+    return bool(_IDENTIFIERISH.match(bare)) and not any(c.isdigit()
+                                                        for c in bare)
+
+
+#: A sentence continues after the value: at least two more words on the
+#: same line. `password: hunter2` has none; "The auth: boundary is the
+#: load-bearing property" has four.
+_CONTINUES_AS_PROSE = re.compile(r"\A[ \t]+[A-Za-z][A-Za-z'’,-]*"
+                                 r"(?:[ \t]+[A-Za-z0-9][^\s]*)+")
+
+
+def _is_prose_after_colon(value: str, haystack: str, end: int) -> bool:
+    """Whether a colon-separated value is prose rather than an assignment.
+
+    KF-34 exempted prose only when the separator was whitespace, so an
+    ordinary sentence using a colon after "auth", "token", "secret",
+    "credential" or "private_key" stayed a HIGH finding and the memory
+    store refused the whole record -- the same defect KF-34 fixed, in the
+    one separator it did not cover (KF-71).
+
+    A colon is a real assignment in YAML, so the exemption is deliberately
+    narrower than the whitespace one: the value must be a single short
+    alphabetic word *and* the sentence must continue after it. A config
+    line ends at its value, so `password: hunter2` and `password: swordfish`
+    are both still masked.
+
+    Residual risk, stated rather than hidden: a YAML value that is a short
+    alphabetic word followed by two or more further words on the same line
+    -- `password: correct horse battery` -- is exempted and would pass
+    through unredacted. That shape is a passphrase in an unquoted YAML
+    scalar; it is not covered, and the entropy rule does not reach it
+    either.
+    """
+    if not _PROSE_WORD.match(_bare_word(value)):
+        return False
+    line_end = haystack.find("\n", end)
+    rest = haystack[end:] if line_end == -1 else haystack[end:line_end]
+    return bool(_CONTINUES_AS_PROSE.match(rest))
 
 
 def _looks_like_secret_value(value: str) -> bool:
@@ -178,6 +312,15 @@ def _looks_like_secret_value(value: str) -> bool:
     if len(stripped) < 4:
         return False
     if _NOT_A_LITERAL.match(value.strip()):
+        return False
+    # Only an *unquoted* value can be a code reference. A quoted one is a
+    # literal by construction, however much it looks like an attribute
+    # chain, and treating `"a.b.c"` as a reference would reopen KF-70.
+    #
+    # `stripped` cannot decide this: it removes quote characters from both
+    # ends, so `os.environ["PW` -- a truncated subscript, not a quoted
+    # value -- compares unequal and would be refused the exemption.
+    if not _is_quoted(value.strip()) and _is_reference_chain(value.strip()):
         return False
     return True
 
@@ -201,9 +344,34 @@ def redact(text: str) -> Result:
         value = m.group("value")
         if not _looks_like_secret_value(value):
             return m.group(0)
+        # `PASS = "PASS"` is a status constant naming itself. A credential
+        # is not equal to the name it is stored under.
+        if value.strip("\"'").casefold() == m.group(2).casefold():
+            return m.group(0)
+        # Bare `pass` is the Python statement and a shell counter far more
+        # often than a credential name: `pass=$((pass+1))`, `raise X("did
+        # not pass: ...")`, and a bare `pass` on its own line. The real
+        # credential spellings -- password, passwd, passphrase -- are
+        # unaffected. A bare `pass` still counts when it carries a flag
+        # (`--pass hunter2`) or a quoted value (`pass="hunter2"`), which
+        # are the shapes that actually assign a secret.
+        # ... but `pass` preceded by `_` or `-` is the tail of a compound
+        # credential name -- SUDO_PASS, DB_PASS, admin-pass -- and those
+        # assign secrets. Narrowing without this check left
+        # `SUDO_PASS=hunter2trustno1` unredacted, caught by the safe_exec
+        # output test.
+        name_start = m.start(2)
+        glued = name_start > 0 and out[name_start - 1] in "_-"
+        if m.group(2).casefold() == "pass" and not glued \
+                and not m.group("flag") and not _is_quoted(value.strip()):
+            return m.group(0)
         separator_is_whitespace = not any(c in m.group("sep") for c in ":=")
         if separator_is_whitespace and not m.group("flag") and \
                 _is_prose_after_whitespace(value):
+            return m.group(0)
+        if ":" in m.group("sep") and "=" not in m.group("sep") \
+                and not m.group("flag") \
+                and _is_prose_after_colon(value, out, m.end()):
             return m.group(0)
         findings.append(Finding("assigned_secret", line_of(m.start(), out), HIGH))
         prefix = m.group(0)[: m.start("value") - m.start(0)]

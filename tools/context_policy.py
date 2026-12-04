@@ -136,11 +136,27 @@ def _display(path: str | os.PathLike[str]) -> str:
 
 
 def _any_match(rel: PurePosixPath, patterns: tuple[str, ...]) -> bool:
-    text = rel.as_posix()
-    parts = rel.parts
-    for pattern in patterns:
+    """Match a path against screening patterns, case-insensitively.
+
+    Case-insensitive on every platform, not only where the filesystem is
+    (KF-69). ``fnmatch`` is case-sensitive on POSIX, so ``secrets/**``
+    refused ``secrets/ca.key`` and allowed ``SECRETS/ca.key`` -- which on
+    macOS's default case-insensitive APFS opens the same bytes. The gateway
+    was therefore serving the exact files the policy names.
+
+    Folding unconditionally rather than probing the filesystem: these are
+    denylist patterns, so the only cost of folding on a case-sensitive
+    filesystem is refusing a differently-cased path that happens not to be
+    the protected one, and the only cost of *not* folding is disclosing a
+    protected file. Those are not comparable. It also means the behaviour
+    does not depend on which machine the gateway runs on.
+    """
+    text = rel.as_posix().casefold()
+    parts = tuple(part.casefold() for part in rel.parts)
+    for raw in patterns:
+        pattern = raw.casefold()
         if "/" in pattern:
-            if fnmatch.fnmatch(text, pattern):
+            if fnmatch.fnmatchcase(text, pattern):
                 return True
             if pattern.endswith("/**"):
                 prefix = pattern[:-3]
@@ -150,7 +166,7 @@ def _any_match(rel: PurePosixPath, patterns: tuple[str, ...]) -> bool:
                 if f"/{prefix}/" in f"/{text}/":
                     return True
         else:
-            if any(fnmatch.fnmatch(part, pattern) for part in parts):
+            if any(fnmatch.fnmatchcase(part, pattern) for part in parts):
                 return True
     return False
 

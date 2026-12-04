@@ -1288,3 +1288,383 @@ fourth case for an unrelated reason, hiding the property under test.
   along a path where X was not checked, and the way to find these is to ask
   which configuration the tests construct versus which one the entry point
   constructs. Here they differed, and only the entry point ships.
+
+### KF-66 — the cost check queried one region out of eighteen
+
+- **Found while answering a question about AWS credits**, not by a test:
+  `check_cloud` had no tests at all, which is how three defects fit into
+  fourteen lines (KF-66, KF-67, KF-68).
+- **The defect.** `base = ["aws", "--profile", "sdnguard", "--region",
+  "ap-south-1"]` was shared by every query, so `aws_instances` and
+  `aws_volumes` described one region and reported on the account. An
+  instance running in any of the other seventeen enabled regions was
+  reported as `OK — 0 instance(s) not terminated`.
+- **Why it mattered here specifically.** $271.07 of $280 in promotional
+  credit was consumed, $248.21 of it EC2 compute — instances left running,
+  not experiments. The check whose entire purpose is noticing that was
+  blind to 94% of the account while printing `OK`.
+- **Evidence.** A test double for the `aws` CLI reporting three instances
+  and four volumes in `us-east-1`: the old code returned
+  `OK  aws_instances  0 instance(s) not terminated`.
+- **Fix**: the enabled-region list is asked for (`ec2 describe-regions`,
+  deliberately *not* `--all-regions`) and every region is queried. Regions
+  holding something are named individually in the detail.
+- **Found while fixing it, by running it.** `--all-regions` lists regions
+  the account has not opted into. Those cannot hold a billable resource,
+  and a query against one blocks until the timeout rather than erroring —
+  the first live run died with `TimeoutExpired` on `me-south-1`, which
+  would have aborted every remaining check in the verifier. Both are now
+  handled: enabled regions only, and a timeout is recorded as an
+  unqueryable region rather than propagating.
+- **Also found by running it, and not fixed here.** The `sdnguard` role is
+  authorized for `ec2:DescribeInstances` in `ap-south-1` only, so the
+  profile the verifier uses *structurally cannot* audit the account. The
+  old check concealed this by only ever asking the one region it was
+  permitted to ask. This is now a FAIL marked `EXTERNAL_ACTION_REQUIRED`
+  naming the IAM change needed; the account-wide sweep that found the
+  account clean used the root default credentials, not this profile, and
+  that distinction is the finding.
+- **Generalised** (doctrine §52): the family is *a check whose scope is
+  narrower than the claim in its own output*. A query pinned to one region,
+  one host, one interface or one address family, reporting in the language
+  of "the account", "the host" or "all traffic". KF-55 was the same family
+  for IPv4-only protections. The test is to ask what the check would have
+  to query to earn the noun in its message, then make it query that or
+  narrow the noun.
+
+### KF-67 — a failed query was read as a count of zero
+
+- **The defect.** `check_cloud` discarded the exit code of every `aws`
+  call. The status came from `out.strip() in ("0", "")`, so a call that
+  failed with no output produced `OK` and the detail `? instance(s) not
+  terminated` — the check printed a literal question mark where the count
+  belongs and called it a pass.
+- **Why it survived.** A real failing `aws` invocation writes to stderr,
+  and `_run` concatenates stderr into `out`, so the usual failure happened
+  to land on `WARN`. The guard was the error text, not the code: a failure
+  killed by a signal, OOMed, or wrapped by something that swallows stderr
+  returns no output and passes.
+- **Evidence.** A double exiting 255 with no output:
+  `OK  aws_instances  ? instance(s) not terminated`.
+- **Fix**: the exit code is checked; a non-numeric payload on exit 0 is
+  also refused, because exit 0 carrying `None` means the query changed
+  shape rather than that the answer is zero. An unqueryable region makes
+  the whole check FAIL rather than contributing 0 to a sum, since 0 from a
+  region that errored is indistinguishable from a region that is empty.
+- **Generalised**: this is the KF-56 family — *a predicate that cannot
+  reach one of its two outcomes*, here "I could not look" collapsing into
+  "there is nothing there". Absence of an answer must never share a code
+  path with an answer of zero. Fourth instance of this family (KF-56,
+  KF-61, KF-63, KF-67); it is now the most common defect shape in this
+  repository.
+
+### KF-68 — the credential check inspected the one profile that was healthy
+
+- **The defect.** `aws_credential_type` ran `sts get-caller-identity
+  --profile sdnguard` and passed when the ARN contained `assumed-role`. It
+  does, correctly — that profile is a temporary session. Meanwhile this
+  machine's *default* credential chain resolves to
+  `arn:aws:iam::…:root`: account-root long-lived access keys (KF-19),
+  usable by any process on the machine, held by everything that does not
+  name a profile. The one tool whose job is surfacing blockers could not
+  see the largest standing one.
+- **Why it survived.** The check asked a question it could already answer
+  favourably. Reading the code is what resolved the apparent contradiction
+  between `aws_credential_type: temporary session` and
+  `sts get-caller-identity` returning `:root` on the same machine.
+- **Fix**: `aws_default_credentials` is a separate check that asks the
+  default chain, with `AWS_PROFILE` explicitly unset so it cannot be
+  answered by a profile nobody named. Root → FAIL naming KF-19,
+  long-lived non-root → WARN, no identity at all → OK (the desired state),
+  temporary session → OK. The two checks must disagree when the machine is
+  in this state, and a test pins that.
+- **Not fixed here**: the keys themselves. Rotating and deleting account
+  root access keys requires the account owner.
+- **Generalised**: the family is *a security check scoped to the
+  configuration the project controls, reporting on the environment the
+  project runs in*. Asking "is our profile safe" and printing "credentials
+  are temporary". For every such check, enumerate the other ways the same
+  capability can be obtained — here, the default chain, an instance
+  profile, and an environment variable — and either check them or say
+  which ones are out of scope.
+
+## Defects found triaging the audit backlog (2026-12-04)
+
+Five confirmed from the `docs/AUDIT_BACKLOG.md` rows, each reproduced by
+execution with a negative control before any fix. Two of them were each
+other's cause.
+
+### KF-69 — blocked-path screening was case-sensitive on a case-insensitive filesystem
+
+- **Audit row 22**, confirmed by execution.
+- **The defect.** `_any_match` used `fnmatch.fnmatch`, which is
+  case-sensitive on POSIX, against caller-supplied paths. So the gateway
+  refused `secrets/ca.key` and **allowed** `SECRETS/ca.key`.
+- **Why that is a disclosure, not a cosmetic miss.** macOS's default APFS
+  is case-insensitive. `open("SECRETS/ca.key")` returns the bytes of
+  `secrets/ca.key`. The gateway was therefore serving the exact files the
+  policy names, through a spelling the policy did not recognise — on the
+  Tier 1 development platform, which AGENTS.md makes first-class.
+- **Evidence.** Measured before the fix: `SECRETS/key.txt`,
+  `Secrets/Key.txt`, `PATENT/a.md`, `lab.PEM`, `lab.Pem`, `ID_RSA`,
+  `.SSH/id`, `datasets/PRIVATE/a` — all ALLOWED. Their lowercase spellings
+  were all refused. Eight of twelve probes bypassed the boundary.
+- **Why some variants did not.** `captures/x.PCAP` and `.AWS/credentials`
+  were refused, each by a *different* pattern that happened to match in
+  lowercase. Partial coverage by coincidence is what made this hard to
+  notice: the bypass was not uniform.
+- **Fix**: both path and patterns are `casefold()`ed and matched with
+  `fnmatchcase`. Folded unconditionally rather than probing the
+  filesystem — these are denylist patterns, so folding on a case-sensitive
+  filesystem can only refuse an unprotected path with a protected
+  spelling, while not folding discloses a protected file. Those costs are
+  not comparable, and the behaviour must not depend on which machine the
+  gateway runs on.
+- **Generalised**: the family is *a security comparison performed in a
+  namespace more precise than the one the resource actually lives in*.
+  Case here; elsewhere Unicode normalisation, trailing dots and spaces,
+  symlinks, `..` segments, and percent-encoding. Any denylist compared
+  against a caller-supplied string needs the comparison done in the
+  namespace the kernel will resolve, not the one the string is written in.
+
+### KF-70 — a literal secret containing a dot was treated as a code reference
+
+- **Audit row 50**, confirmed by execution.
+- **The defect.** `_NOT_A_LITERAL`'s last alternative was
+  `[A-Za-z_][A-Za-z0-9_]*[.(][A-Za-z0-9_.()\[\]'"]*` — an identifier, then
+  a dot or paren, then any run of word characters, dots and parens.
+  Matching it means "this is a reference to a secret, not the secret", so
+  the value is left **unredacted**.
+- **Evidence.** `AWS_SECRET = wJalrXUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY` was
+  masked. The same credential written
+  `wJalr.UtnFEMI.K7MDENG.bPxRfiCYEXAMPLEKEY` was passed through
+  completely. So was `password = Correct.Horse.Battery.Staple.99`. One
+  character defeated the rule.
+- **Fix**: every dot-separated segment must satisfy `_IDENTIFIERISH`, the
+  pattern that already exists to tell a slug from a mixed-case secret, and
+  the de-dotted value must not itself look high-entropy. `K7MDENG` fails
+  the first (capitals and a digit with no separator); `self.config.value`
+  passes both. Quoted values are literals by construction and never get
+  the exemption.
+- **Two regressions this caused, caught by the existing tests.**
+  `password = os.environ["PW"]` — the value arrives truncated at `]`, so
+  stripping quote characters from both ends made a non-quoted value
+  compare as quoted; and `self.auth_token = get_token()` — a bare call has
+  no dot, so requiring one rejected it. Both are now explicit: quoting is
+  tested by matching delimiters, and a reference needs a dot *or* a call.
+- **Generalised**: this is the KF-24 family — *a heuristic exemption whose
+  pattern is broader than the thing it means to exempt*. An exemption in a
+  redactor fails open by definition, so its pattern must be the narrowest
+  description of the safe case, never a convenient superset. The test is
+  to take the canonical secret and ask what single character makes it
+  match the exemption.
+
+### KF-71 — ordinary prose using a colon was a HIGH finding
+
+- **Audit row 51**, confirmed by execution.
+- **The defect.** KF-34 exempted prose from the `assigned_secret` rule,
+  but only when the separator was whitespace. A colon stayed a hard
+  assignment, so *"The auth: boundary is the load-bearing property"* was a
+  HIGH finding and the memory store refused the whole record — the same
+  failure KF-34 fixed, in the one separator it did not cover.
+- **Fix**: a colon-separated value is exempt when it is a single short
+  alphabetic word **and** the sentence continues after it with two or more
+  further words. Deliberately narrower than the whitespace exemption,
+  because a colon is a real assignment in YAML: a config line ends at its
+  value, so `password: hunter2` and `password: swordfish` are both still
+  masked, verified as negative controls.
+- **Residual risk, stated rather than hidden**: an unquoted YAML scalar
+  that is a short alphabetic word followed by two or more words —
+  `password: correct horse battery` — is exempted and passes through. That
+  shape is not covered, and the entropy rule does not reach it either.
+
+### KF-72 — a keyword at end of line consumed the next line as its value
+
+- **Found while fixing KF-73**, not in the audit.
+- **The defect.** `_SECRET_NAME`'s separator alternative was `\s+`, which
+  matches a newline. So Python's bare `pass` statement was read as an
+  assignment whose value was the first token of the *following* line. No
+  syntax assigns across a line break without a separator.
+- **Impact.** Noise, not disclosure — but noise is what caused KF-73. Of
+  26 files the committed-secrets check flagged on re-admitting the rule,
+  this one defect accounted for the largest share.
+- **Fix**: the bare-whitespace branch is `[ \t]+`. The `[:=]` branch may
+  still cross a newline, because `password:\n  value` is real YAML.
+- **Also narrowed here**: bare `pass` is the Python statement and a shell
+  counter far more often than a credential name (`pass=$((pass+1))`,
+  `did not pass: ...`), so it now needs a flag or a quoted value to count.
+  `password`, `passwd` and `passphrase` are untouched.
+- **A regression this caused, caught by the suite**: `pass` preceded by
+  `_` or `-` is the tail of a compound credential name, and narrowing
+  without that distinction left `SUDO_PASS=hunter2trustno1` unredacted.
+  Caught by `test_secret_in_command_output_is_redacted` and
+  `test_secret_in_a_checkpoint_is_refused` — the two tests that assert the
+  redactor protects the two boundaries that matter. Both were doing their
+  job; the narrowing was wrong and is now conditioned on the preceding
+  character.
+
+### KF-73 — the committed-secrets check discarded its only credential rule
+
+- **Audit row 27**, confirmed by execution.
+- **The defect.** `check_secrets` filtered its findings with
+  `real = [f for f in result.findings if f.kind != "assigned_secret"]`.
+  That is the only rule that detects a credential assigned to a
+  secret-named variable — the commonest shape a committed credential
+  actually takes. The check could not fail on it.
+- **Evidence.** A planted `API_SECRET = "wJalrXUtnFEMI…EXAMPLEKEY"`
+  produced exactly one finding, of kind `assigned_secret`, which the
+  filter removed: status `OK`. After the fix, `FAIL`, with a clean tree as
+  the negative control returning `OK`.
+- **Why it was excluded, and why that is the real lesson.** The rule
+  over-fired on ordinary prose (KF-71) and on keywords at end of line
+  (KF-72). The response was to discard every finding the rule produced,
+  which converted a false-positive problem into a blind spot. **Suppressing
+  a noisy security rule is not tuning it**; it removes the rule while
+  leaving its name in the code, so the check still reads as covering the
+  shape it no longer detects.
+- **Fix**: the two over-firing causes are fixed, the rule is admitted, and
+  the genuine fixtures are named individually in `EXPECTED_SECRET_SHAPES`
+  with a reason each. False positives went 26 → 0 across the tracked tree.
+  The allowlist's staleness check then correctly reported one allowance as
+  unnecessary, which is evidence that the allowlist cannot quietly grow.
+- **Generalised** (doctrine §53): the family is *a filter that removes a
+  whole finding class to control noise*. Any `!=` or `not in` applied to a
+  finding kind, severity or rule name inside a security check is this
+  defect until proven otherwise. The permitted form is an allowlist of
+  named instances with a justification each, which an allowance-staleness
+  check can audit; the forbidden form is dropping the class.
+
+### KF-74 — one valid-JSON non-object permanently bricked the memory journal
+
+- **Audit row 23**, confirmed by execution in an isolated store.
+- **The defect.** `tools/memory.py::_json_list` is annotated
+  `list[dict]` and enforces nothing: it parses `--blocker`, `--decision`
+  and `--test` with `json.loads` and appends whatever comes back. A bare
+  string serialises fine and passes the bucket scan, then
+  `Record.unresolved_blockers` calls `.get` on it and raises
+  `AttributeError` — inside `rebuild_index`, which `checkpoint` calls
+  **after** the journal append has already committed.
+- **Measured sequence.** (1) a well-formed checkpoint, `validate() == []`;
+  (2) `blockers=["just a string"]` raises `AttributeError` — *and the line
+  is already on disk*; (3) `rebuild_index()` raises, `validate()` still
+  returns `[]`; (4) **a later well-formed checkpoint is refused with the
+  same error.** Permanent.
+- **Why this is severe out of proportion to its cause.** AGENTS.md §3
+  requires every session to checkpoint, and says the obligation survives
+  context compaction. A journal that refuses all writes is a denial of the
+  governance facility itself, and `validate()` — the integrity check whose
+  entire job is noticing this — reported a healthy journal. An integrity
+  check that calls a bricked store healthy is worse than no check.
+- **Fix, in three layers, because one was not enough.**
+  1. `_validate_payload` rejects a non-object entry in any of `tests`,
+     `decisions`, `blockers` **before** the append. This is the commit
+     point, and the old code validated size and secrets here but not type.
+  2. `unresolved_blockers` skips non-dict entries instead of raising, and
+     a new `malformed_entries()` reports them. A journal damaged *before*
+     the guard existed must stay readable: raising made `rebuild_index`
+     fail, which made every later checkpoint fail. Verified by planting
+     the exact record the old code would have written — the store indexes,
+     reports, and accepts new records.
+  3. `validate()` emits `MALFORMED_RECORD_FIELD`, so existing damage is
+     visible rather than silent.
+  The CLI also refuses with a message naming the flag the caller typed.
+- **Generalised** (doctrine §54): the family is *a type annotation standing
+  in for a validation at a trust boundary*, and the aggravating factor is
+  *validation ordered after the commit point*. Anything written to durable
+  storage must be validated before the write, not by the first reader; and
+  a reader of durable data must tolerate what earlier versions could
+  write, because the data outlives the code that rejected it. 34 tests
+  cover all three fields against six non-object types in both directions.
+
+### KF-75 — the control-byte injection test injected no control bytes
+
+- **Audit row 16**, confirmed by execution.
+- **The defect.** `test_control_bytes_in_comm_cannot_reach_an_observation`
+  parametrised `"worker\\nfake"`, `"worker\\x00"` and `"\\u202eworker"`.
+  Double-escaped in the source, those are the literal strings
+  `worker\nfake`, `worker\x00` and `‮worker` — a backslash and a
+  letter, pure printable ASCII. No control byte was ever injected, so both
+  assertions (`"\n" not in comm`, `"\x00" not in comm`) were unreachable.
+- **The security property holds.** Measured with *real* control bytes —
+  newline, NUL, tab, CR, ESC, and U+202E — the normalizer refuses all six
+  and produces no observation. So this is a test defect, not a product
+  vulnerability, and that distinction is recorded rather than blurred.
+- **Fix**: single-escaped parameters, three more cases (CR, ESC, DEL), an
+  assertion over the whole C0 range plus DEL rather than two specific
+  bytes, and a negative control — `test_a_clean_comm_still_produces_an_observation`
+  — because with no case reaching the assertions a normalizer that refused
+  *everything* would also have passed.
+- **Generalised**: this is the KF-56 family again, reached by a different
+  route — not a predicate that cannot fail, but a *fixture that cannot
+  exercise it*. For any test asserting that dangerous input is handled,
+  assert first that the input is dangerous: a fuzz or injection corpus
+  needs a test that its own payloads contain what they claim. Escaping in
+  a parametrize list is invisible at review because the source and the
+  intent read identically.
+
+### KF-76 — pid-reuse windows overlapped, and the tie went to the newer process
+
+- **Audit row 8**, confirmed by execution, and the finder understated it.
+- **The defect.** `ProcessRecord.alive_at` widens the generation's window
+  by its 2-second clock tolerance at **both** ends: `moment + tolerance <
+  first_seen` and `moment - tolerance > exited_at`. Two consecutive
+  generations of one pid therefore both answer "alive" across a window up
+  to twice the tolerance, and `lookup` returned `matching[-1]` — the
+  newest.
+- **Measured.** Generation A (uid 1001, `victim`) alive T0..T0+10;
+  generation B (uid 1002, `attacker`) from T0+10. Before the fix, `lookup`
+  returned `attacker` at **every** probed moment from T0+8 to T0+12 — so a
+  connection made by `victim` at T0+9.5 was attributed to `attacker`, and
+  at T0+8 and T0+9 the answer was a process that **did not yet exist**.
+  This is the precise misattribution direction the module exists to
+  prevent, which is why the tolerance docstring's claim that it is "slack
+  on *our* arithmetic, not a grace period" was not true of the newer
+  record's start.
+- **Fix**: more than one matching generation is ambiguity, not a tie to
+  break. `lookup_detail` returns no record and counts
+  `generation_ambiguous`; `resolve` leaves the observation `PID_ONLY`.
+  Two generations of one pid cannot genuinely have been running at one
+  moment, so any multi-match is an artefact of the tolerance and the only
+  honest answer is "cannot say".
+- **Negative control**: a non-overlapping lookup still resolves, to
+  `victim` before the boundary and `attacker` well after it. Without it,
+  refusing every lookup would satisfy the tests above.
+- **Generalised**: the family is *a tolerance applied symmetrically to an
+  asymmetric risk*. Slack that admits an earlier record is conservative;
+  the same slack admitting a *later* one invents history. Any window
+  comparison where one direction means "not yet existing" needs the
+  tolerance on one end only — and where two records can both match, the
+  tie-break must be refusal, never recency.
+
+### KF-77 — a detected reuse boundary fell straight through to /proc
+
+- **Audit row 9**, confirmed by execution.
+- **The defect.** `lookup` returned `None` for three different situations:
+  the pid is unknown; the pid is known but no generation covers the moment
+  (a reuse boundary, counted as `generation_mismatch`); and — after KF-76
+  — the moment is ambiguous. `resolve` could not tell them apart, so after
+  counting a mismatch it called `enrich_pid`, which can only report the
+  pid's **current occupant**, and labelled the result `CORRELATED`.
+- **So the check undid itself three lines after making it.** The comment
+  above the mismatch counter states that "answering with the current
+  occupant would attribute one workload's connection to another"; the code
+  then did exactly that, with a confidence label whose enum definition is
+  "the PID was resolved against a process table".
+- **Measured.** `generation_mismatch` incremented from 0 to 1 and the
+  observation still came back `CORRELATED` with the new occupant's uid.
+- **Fix**: `lookup_detail` returns the reason alongside the record, and
+  `resolve` refuses the `/proc` fallback for `reuse_boundary` and
+  `ambiguous`, counting `refused_reused_pid`. For those two outcomes the
+  table positively knows the current occupant is the wrong answer — this
+  is not missing information, it is contrary information.
+- **Negative control, and the one that keeps the fix honest**: a pid the
+  table never saw still falls back to `/proc` and still earns
+  `CORRELATED`. That is the case the fallback exists for, and disabling it
+  wholesale would have been the same defect in the other direction —
+  exactly the trap recorded in KF-65.
+- **Generalised**: the family is *a sentinel return value collapsing
+  distinguishable outcomes, where one of them is a security decision*. A
+  bare `None` meaning both "no information" and "information that
+  contradicts the fallback" guarantees the caller takes the unsafe branch.
+  Any function whose `None` can mean "I checked and the answer is no" must
+  return the reason, and the caller must branch on it.

@@ -325,3 +325,96 @@ def test_health_reports_the_residual_limitation(tmp_path):
     docstring."""
     limitation = _table(tmp_path).health()["limitation"]
     assert "in-kernel" in limitation
+
+
+# --- KF-76 and KF-77: pid reuse must not resolve toward the newer process ---
+
+def _generations(table: ProcessTable, *, pid: int = 4242) -> None:
+    """Two consecutive generations of one pid, the second replacing the
+    first the instant it exits. This is the pid-reuse case the module
+    exists for, built directly so the test does not depend on /proc."""
+    old = ProcessRecord(pid=pid, uid=1001, start_ticks=100, comm="victim",
+                        exe="/usr/bin/victim", first_seen=T0,
+                        exited_at=T0 + timedelta(seconds=10))
+    new = ProcessRecord(pid=pid, uid=1002, start_ticks=200, comm="attacker",
+                        exe="/usr/bin/attacker",
+                        first_seen=T0 + timedelta(seconds=10))
+    with table._lock:
+        table._by_pid[pid] = [old, new]
+
+
+@pytest.mark.parametrize("offset", [8.0, 9.0, 9.5, 10.0, 10.5, 11.0, 12.0])
+def test_an_overlapping_generation_is_refused_not_resolved(tmp_path, offset):
+    """`alive_at` widens each window by its 2s clock tolerance at BOTH
+    ends, so consecutive generations of one pid overlap by up to 4s, and
+    `lookup` returned `matching[-1]` -- the newest. A connection made by
+    the process that was really running was therefore attributed to the one
+    that replaced it, which is the exact misattribution direction this
+    module exists to prevent. Measured before the fix: every offset in this
+    list resolved to `attacker`, including t0+8 and t0+9, two seconds
+    before that process existed at all."""
+    table = _table(tmp_path)
+    _generations(table)
+    moment = T0 + timedelta(seconds=offset)
+    record, outcome = table.lookup_detail(4242, moment)
+    assert record is None
+    assert outcome == "ambiguous"
+    assert table.stats.generation_ambiguous >= 1
+
+
+def test_an_unambiguous_generation_still_resolves(tmp_path):
+    """Negative control. Refusing every overlapping lookup is only correct
+    if a non-overlapping one still answers."""
+    table = _table(tmp_path)
+    _generations(table)
+    record, outcome = table.lookup_detail(4242, T0 + timedelta(seconds=2))
+    assert outcome == "hit"
+    assert record is not None and record.comm == "victim"
+    record, outcome = table.lookup_detail(4242, T0 + timedelta(seconds=30))
+    assert outcome == "hit"
+    assert record is not None and record.comm == "attacker"
+
+
+def test_an_ambiguous_observation_is_not_attributed_to_either(tmp_path):
+    table = _table(tmp_path)
+    _generations(table)
+    observation = _observation(4242, T0 + timedelta(seconds=9.5))
+    resolved = table.resolve(observation)
+    assert resolved.process.confidence is AttributionConfidence.PID_ONLY
+    assert table.stats.refused_reused_pid == 1
+    assert table.stats.resolved_from_proc == 0
+
+
+def test_a_detected_reuse_boundary_does_not_fall_back_to_proc(tmp_path):
+    """`lookup` returned None both for "pid unknown" and for "pid known,
+    reused across this moment". `resolve` could not tell them apart, so
+    after counting a generation_mismatch it asked /proc, which can only
+    report the pid's CURRENT occupant -- undoing the generation check three
+    lines after making it, and labelling the result CORRELATED."""
+    _proc(tmp_path, 4242, uid=1002, start_ticks=200)
+    table = _table(tmp_path)
+    with table._lock:
+        table._by_pid[4242] = [
+            ProcessRecord(pid=4242, uid=1001, start_ticks=100, comm="victim",
+                          exe="/usr/bin/victim", first_seen=T0,
+                          exited_at=T0 + timedelta(seconds=10))]
+    # Long after that generation exited: a reuse boundary, not ignorance.
+    observation = _observation(4242, T0 + timedelta(seconds=600))
+    resolved = table.resolve(observation)
+    assert resolved.process.confidence is AttributionConfidence.PID_ONLY, (
+        "the current occupant of a reused pid is provably the wrong answer")
+    assert table.stats.generation_mismatch == 1
+    assert table.stats.refused_reused_pid == 1
+    assert table.stats.resolved_from_proc == 0
+
+
+def test_a_genuinely_unknown_pid_still_falls_back_to_proc(tmp_path):
+    """The negative control that keeps the fix honest: refusing the
+    fallback for a *known* reuse boundary must not disable it for a pid the
+    table never saw, which is the case the fallback exists for."""
+    _proc(tmp_path, 7777, uid=1500, start_ticks=5550000)
+    table = _table(tmp_path)
+    resolved = table.resolve(_observation(7777, T0 + timedelta(seconds=5)))
+    assert resolved.process.confidence is AttributionConfidence.CORRELATED
+    assert table.stats.resolved_from_proc == 1
+    assert table.stats.refused_reused_pid == 0

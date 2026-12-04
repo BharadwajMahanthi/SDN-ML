@@ -50,6 +50,16 @@ def _json_list(values: list[str] | None, flag: str) -> list[dict]:
             parsed = json.loads(raw)
         except json.JSONDecodeError as exc:
             raise SystemExit(f"{flag} must be JSON: {exc}") from exc
+        # Valid JSON is not enough: the store journals a list of objects,
+        # and a bare string or number here used to be written and then
+        # break every later checkpoint (KF-74). The store refuses this too;
+        # the point of refusing here as well is a message that names the
+        # flag the caller actually typed.
+        if not isinstance(parsed, dict):
+            raise SystemExit(
+                f"{flag} must be a JSON object, e.g. "
+                f"{flag} '{{\"id\": \"...\", \"what\": \"...\"}}' -- got a "
+                f"{type(parsed).__name__}")
         out.append(parsed)
     return out
 

@@ -319,8 +319,30 @@ class Record:
         known = {f for f in Record.__dataclass_fields__}
         return Record(**{k: v for k, v in obj.items() if k in known})
 
+    def malformed_entries(self) -> list[str]:
+        """Entries that should be objects and are not.
+
+        Reported rather than raised. A journal damaged before the guard in
+        `_validate_payload` existed must stay readable: raising here made
+        `rebuild_index` fail, which made every later checkpoint fail, which
+        is a permanent denial of the one facility AGENTS.md requires every
+        session to use (KF-74).
+        """
+        out = []
+        for field_name in ("tests", "decisions", "blockers"):
+            entries = getattr(self, field_name)
+            if not isinstance(entries, list):
+                out.append(f"{field_name} is {type(entries).__name__}")
+                continue
+            for position, entry in enumerate(entries):
+                if not isinstance(entry, dict):
+                    out.append(f"{field_name}[{position}] is "
+                               f"{type(entry).__name__}")
+        return out
+
     def unresolved_blockers(self) -> list[dict]:
-        return [b for b in self.blockers if not b.get("resolved", False)]
+        return [b for b in self.blockers
+                if isinstance(b, dict) and not b.get("resolved", False)]
 
 
 @dataclass
@@ -504,6 +526,12 @@ class MemoryStore:
                         f"{bucket.name} seq={record.sequence} after {previous_sequence}"))
                 previous_sequence = max(previous_sequence, record.sequence)
                 max_sequence = max(max_sequence, record.sequence)
+                malformed = record.malformed_entries()
+                if malformed:
+                    issues.append(ValidationIssue(
+                        "MALFORMED_RECORD_FIELD",
+                        f"{bucket.name} {record.record_id} "
+                        f"{', '.join(malformed)}"))
                 if not (bucket.start_day <= record.effective_day <= bucket.end_day):
                     issues.append(ValidationIssue(
                         "RECORD_IN_WRONG_BUCKET",
@@ -596,7 +624,29 @@ class MemoryStore:
 
     # -- checkpoint ------------------------------------------------------
 
+    #: Record fields that are lists of objects. A non-object entry in any of
+    #: them is valid JSON, so it survives serialisation and the scan, and
+    #: then raises AttributeError in `unresolved_blockers` -- which
+    #: `rebuild_index` calls *after* the journal append has already
+    #: committed. The result was a journal that accepted one bad entry and
+    #: then refused every later checkpoint, while `validate()` reported no
+    #: issues (KF-74).
+    _OBJECT_LIST_FIELDS = ("tests", "decisions", "blockers")
+
     def _validate_payload(self, payload: dict) -> str:
+        for field_name in self._OBJECT_LIST_FIELDS:
+            entries = payload.get(field_name) or []
+            if not isinstance(entries, list):
+                raise ForbiddenContent(
+                    f"{field_name} must be a list of objects, got "
+                    f"{type(entries).__name__}; nothing was written")
+            for position, entry in enumerate(entries):
+                if not isinstance(entry, dict):
+                    raise ForbiddenContent(
+                        f"{field_name}[{position}] must be a JSON object, got "
+                        f"{type(entry).__name__}. A non-object here is valid "
+                        f"JSON and would be journalled, then break every "
+                        f"later checkpoint; nothing was written")
         line = json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n"
         size = len(line.encode("utf-8"))
         if size > self.policy.quota.max_record_bytes:

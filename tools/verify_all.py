@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -47,6 +48,28 @@ class Check:
 def _run(args: list[str], root: Path, timeout: int = 900) -> tuple[int, str]:
     proc = subprocess.run(args, cwd=root, capture_output=True, text=True,
                           timeout=timeout, check=False)
+    return proc.returncode, (proc.stdout + proc.stderr).strip()
+
+
+def _run_env(args: list[str], root: Path, timeout: int = 900,
+             env: dict[str, str | None] | None = None) -> tuple[int, str]:
+    """``_run`` with the ability to unset an inherited variable.
+
+    A value of ``None`` removes the name rather than setting it empty: an
+    empty ``AWS_PROFILE`` is not the same as an absent one, and the cloud
+    checks need to ask what the credential chain does with no profile named
+    at all.
+    """
+    if not env:
+        return _run(args, root, timeout)
+    merged = dict(os.environ)
+    for name, value in env.items():
+        if value is None:
+            merged.pop(name, None)
+        else:
+            merged[name] = value
+    proc = subprocess.run(args, cwd=root, capture_output=True, text=True,
+                          timeout=timeout, check=False, env=merged)
     return proc.returncode, (proc.stdout + proc.stderr).strip()
 
 
@@ -132,9 +155,21 @@ EXPECTED_SECRET_SHAPES = {
     "tests/tools/test_redact.py": "the canonical AWS example, asserted to be redacted",
     "development/tests/core/test_events.py": "fuzz alphabet strings",
     "docs/KNOWN_FAILURES.md": "KF-24 documents the AWS example verbatim",
+    "docs/AUDIT_BACKLOG.md":
+        "closed rows quote the credential shapes they were reproduced with",
     "tests/memory/test_quota_and_concurrency.py":
         "fabricated AWS key id, asserting the memory store refuses it",
     "tools/redact.py": "the redactor's own docstring cites the AWS example",
+    "tests/tools/conftest.py":
+        "FAKE_PASSWORD written into fixture .env and config.sh trees",
+    "tests/tools/test_repo_query.py":
+        "FAKE_PASSWORD planted in a fixture note, asserted to be redacted",
+    "tests/tools/test_safe_diff_and_test.py":
+        "FAKE_PASSWORD planted in a fixture .env, asserted to be redacted",
+    "tools/safe_exec.py":
+        "the `mysql -pSECRET` example in the command-line redaction comment",
+    "tests/tools/test_safe_exec.py":
+        "FAKE_PASSWORD echoed by a subprocess, asserted to be redacted",
 }
 
 #: Files permitted to contain a private-key *header* because the body is
@@ -165,9 +200,16 @@ def check_secrets(root: Path) -> Check:
         if len(text) > 400_000:
             continue
         result = redact(text)
-        real = [f for f in result.findings if f.kind != "assigned_secret"]
-        if real:
-            findings.append(f"{name}: {sorted({f.kind for f in real})}")
+        # `assigned_secret` is INCLUDED. Excluding it (KF-72) made this
+        # check blind to `API_SECRET = "..."` -- a credential assigned to a
+        # secret-named variable, which is the commonest shape a committed
+        # credential actually takes, and the only shape this rule detects.
+        # It was excluded because the rule over-fired on ordinary prose; the
+        # fix was to stop it over-firing (KF-71), not to discard every
+        # finding it produces.
+        if result.findings:
+            findings.append(
+                f"{name}: {sorted({f.kind for f in result.findings})}")
     unexpected = [f for f in findings
                   if f.split(":")[0] not in EXPECTED_SECRET_SHAPES]
     if unexpected:
@@ -184,25 +226,196 @@ def check_secrets(root: Path) -> Check:
                  f"{len(findings)} known fixture(s), nothing unexpected")
 
 
-def check_cloud(root: Path) -> list[Check]:
+#: The profile the project's own automation uses. Deliberately an assumed
+#: role, so its credentials expire.
+CLOUD_PROFILE = "sdnguard"
+
+
+def _aws_regions(root: Path, runner) -> tuple[list[str], str]:
+    """Every region this account can hold a billable resource in.
+
+    Asked rather than hardcoded: a region list baked into a tool goes stale
+    silently, and the failure mode is the one this whole check exists to
+    prevent -- a running instance nobody is looking at.
+    """
+    # Not --all-regions. That lists regions the account has not opted into,
+    # which cannot hold a billable resource and cannot be reached either:
+    # a query against a disabled region blocks until the timeout rather
+    # than returning an error. Enabled regions are the whole cost surface.
+    code, out = runner(["aws", "--profile", CLOUD_PROFILE, "--region",
+                        "ap-south-1", "ec2", "describe-regions",
+                        "--query", "Regions[].RegionName",
+                        "--output", "text"], root, 120)
+    if code != 0:
+        return [], out.splitlines()[-1] if out else f"exit {code}"
+    names = sorted(out.split())
+    if not names:
+        return [], "the region list came back empty"
+    return names, ""
+
+
+def _count_everywhere(root: Path, runner, regions: list[str], args: list[str],
+                      ) -> tuple[int, list[str], list[str], list[str]]:
+    """Run one counting query in every region.
+
+    Returns the total, the regions that held something, the regions that
+    could not be reached, and the regions that refused. The last two are why
+    this does not return a bare number: a region that errored contributes 0
+    to a sum, which is indistinguishable from a region that is genuinely
+    empty.
+    """
+    total = 0
+    holding: list[str] = []
+    unreachable: list[str] = []
+    denied: list[str] = []
+    for region in regions:
+        try:
+            code, out = runner(["aws", "--profile", CLOUD_PROFILE,
+                                "--region", region, *args], root, 60)
+        except subprocess.TimeoutExpired:
+            # Letting this propagate would abort every remaining check in
+            # the run, turning one slow region into no verification at all.
+            unreachable.append(f"{region} (timed out)")
+            continue
+        text = out.strip().splitlines()[-1].strip() if out.strip() else ""
+        if code != 0:
+            # Kept apart from a transport failure because the remedy is
+            # different and is not ours: an authorization gap is an IAM
+            # change only an account owner can make, and it does not clear
+            # up on a retry.
+            if "UnauthorizedOperation" in out or "AccessDenied" in out:
+                denied.append(region)
+            else:
+                unreachable.append(region)
+            continue
+        try:
+            count = int(text)
+        except ValueError:
+            # Exit 0 with something that is not a number means the query
+            # changed shape or the output was truncated. Not an answer.
+            unreachable.append(region)
+            continue
+        total += count
+        if count:
+            holding.append(f"{region}={count}")
+    return total, holding, unreachable, denied
+
+
+def _resource_check(name: str, noun: str, root: Path, runner,
+                    regions: list[str], args: list[str]) -> Check:
+    total, holding, unreachable, denied = _count_everywhere(
+        root, runner, regions, args)
+    # Fail rather than warn, in both cases. The purpose of this check is to
+    # be the thing that notices spend, and a check that cannot see part of
+    # the account has not noticed anything about that part.
+    if denied:
+        return Check(name, FAIL,
+                     f"EXTERNAL_ACTION_REQUIRED: profile {CLOUD_PROFILE!r} is "
+                     f"not authorized to list {noun}s in {len(denied)} of "
+                     f"{len(regions)} region(s), so no account-wide {noun} "
+                     f"count is attestable. Its IAM role needs read-only "
+                     f"describe permission in every enabled region; until "
+                     f"then this tool cannot see spend outside "
+                     f"{', '.join(sorted(set(regions) - set(denied)))}. "
+                     f"Denied: {denied[:4]}"
+                     + (f" (+{len(denied) - 4} more)" if len(denied) > 4 else ""))
+    if unreachable:
+        return Check(name, FAIL,
+                     f"{len(unreachable)} of {len(regions)} region(s) could "
+                     f"not be queried, so no {noun} count is attestable: "
+                     f"{unreachable[:4]}")
+    if total:
+        return Check(name, WARN,
+                     f"{total} {noun}(s) across {len(regions)} region(s): "
+                     f"{holding}")
+    return Check(name, OK,
+                 f"no {noun}s in any of {len(regions)} region(s)")
+
+
+def _identity(root: Path, runner, profile: str | None) -> tuple[int, str]:
+    args = ["aws"]
+    if profile:
+        args += ["--profile", profile]
+    args += ["--region", "ap-south-1", "sts", "get-caller-identity",
+             "--query", "Arn", "--output", "text"]
+    # AWS_PROFILE in the environment would silently answer a different
+    # question than the one being asked, which is the whole defect this
+    # argument exists to avoid.
+    code, out = runner(args, root, 120, {"AWS_PROFILE": None} if not profile
+                       else None)
+    return code, out.strip().splitlines()[-1].strip() if out.strip() else ""
+
+
+def check_cloud(root: Path, *, runner=None) -> list[Check]:
+    """AWS state that costs money or grants standing access.
+
+    Three things went wrong here before this was tested (KF-66, KF-67,
+    KF-68), and they share a shape: the check reported OK for a question it
+    had not actually asked. One region was queried out of roughly seventeen;
+    a failed query produced no count and was read as a count of zero; and
+    only the project's own profile was inspected, so long-lived root keys
+    sitting in the machine's default credentials were invisible to the one
+    tool whose job is surfacing blockers.
+    """
+    run = runner if runner is not None else _run_env
     checks: list[Check] = []
-    base = ["aws", "--profile", "sdnguard", "--region", "ap-south-1"]
-    code, out = _run(base + ["ec2", "describe-instances", "--filters",
-                             "Name=instance-state-name,Values=pending,running,stopping,stopped",
-                             "--query", "length(Reservations[].Instances[])",
-                             "--output", "text"], root, 120)
-    checks.append(Check("aws_instances", OK if out.strip() in ("0", "") else WARN,
-                        f"{out.strip() or '?'} instance(s) not terminated"))
-    code, out = _run(base + ["ec2", "describe-volumes", "--query",
-                             "length(Volumes)", "--output", "text"], root, 120)
-    checks.append(Check("aws_volumes", OK if out.strip() in ("0", "") else WARN,
-                        f"{out.strip() or '?'} volume(s)"))
-    code, out = _run(base + ["sts", "get-caller-identity", "--query", "Arn",
-                             "--output", "text"], root, 120)
-    is_temp = "assumed-role" in out
-    checks.append(Check("aws_credential_type", OK if is_temp else FAIL,
-                        "temporary session" if is_temp
-                        else "NOT a temporary session"))
+
+    regions, why = _aws_regions(root, run)
+    if not regions:
+        # Without a region list, nothing below can be scoped honestly.
+        return [Check("aws_regions", FAIL,
+                      f"could not enumerate regions, so no account-wide "
+                      f"statement is possible: {why}"),
+                Check("aws_instances", NOT_APPLICABLE,
+                      "not attempted: the region list is unavailable"),
+                Check("aws_volumes", NOT_APPLICABLE,
+                      "not attempted: the region list is unavailable")]
+    checks.append(Check("aws_regions", OK, f"{len(regions)} region(s) in scope"))
+
+    checks.append(_resource_check(
+        "aws_instances", "instance", root, run, regions,
+        ["ec2", "describe-instances", "--filters",
+         "Name=instance-state-name,Values=pending,running,stopping,stopped",
+         "--query", "length(Reservations[].Instances[])", "--output", "text"]))
+    checks.append(_resource_check(
+        "aws_volumes", "volume", root, run, regions,
+        ["ec2", "describe-volumes", "--query", "length(Volumes)",
+         "--output", "text"]))
+
+    code, arn = _identity(root, run, CLOUD_PROFILE)
+    if code != 0:
+        checks.append(Check("aws_credential_type", FAIL,
+                            f"could not determine the identity of profile "
+                            f"{CLOUD_PROFILE!r}: {arn or f'exit {code}'}"))
+    else:
+        temp = "assumed-role" in arn
+        checks.append(Check("aws_credential_type", OK if temp else FAIL,
+                            f"profile {CLOUD_PROFILE!r} is "
+                            f"{'a temporary session' if temp else 'NOT a temporary session'}"))
+
+    # A separate question from the one above, and the one that was missing.
+    # `--profile sdnguard` is what this repository's tooling uses; the
+    # default credential chain is what everything else on the machine uses,
+    # including a stray script or a compromised process.
+    code, default_arn = _identity(root, run, None)
+    if code != 0:
+        checks.append(Check("aws_default_credentials", OK,
+                            "the default credential chain resolves to no "
+                            "identity, which is the desired state"))
+    elif default_arn.endswith(":root"):
+        checks.append(Check("aws_default_credentials", FAIL,
+                            "the default credential chain resolves to ACCOUNT "
+                            "ROOT long-lived keys (KF-19); these grant "
+                            "unrestricted, non-expiring access to any process "
+                            "on this machine and must be rotated and deleted"))
+    elif "assumed-role" in default_arn:
+        checks.append(Check("aws_default_credentials", OK,
+                            "the default credential chain resolves to a "
+                            "temporary session"))
+    else:
+        checks.append(Check("aws_default_credentials", WARN,
+                            "the default credential chain resolves to "
+                            "long-lived non-root credentials"))
     return checks
 
 
