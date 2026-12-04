@@ -1136,3 +1136,89 @@ KF-54 put a commit on `main` around the gate entirely.
 **`branch_matches_task` abstains rather than passes** on `main`. A check that
 reports success when it did not run is worse than one that says it did not
 apply, and the task identity is still verified — by the memory checkpoint.
+
+## ADR-060 — `REPORTED` is a capability status, and a profile claim requires an artifact that records that platform
+
+**Status**: accepted, 2026-12-05.
+
+**Problem.** `docs/capabilities.json` had three statuses — `SUPPORTED`,
+`NOT_RUN`, `NOT_IMPLEMENTED` — and assigned reference profiles by hand.
+Two things followed, both found by triaging the audit backlog:
+
+1. Nothing compared a profile claim against what the cited artifacts
+   recorded. Measured on first implementation: **eight of ten** `SUPPORTED`
+   capabilities claimed a profile that none of their cited artifacts
+   recorded, including four claiming `REF-HOST` on REF-DEV evidence —
+   exactly the promotion ADR-055 forbids (KF-78).
+2. `check_capabilities` validated only evidence tokens beginning with
+   `docs/`, so a capability whose evidence was free prose naming no file
+   passed the gate that exists to refuse a claim with no evidence, and so
+   did every bare filename in a comma list (KF-79).
+
+Two capabilities — `HOST_PROCESS_TELEMETRY` and `SDN_TOPOLOGY_DETECTION` —
+were `SUPPORTED` on prose alone. Neither is a false claim: the runs
+happened and the numbers were recorded. But no artifact in this repository
+substantiates either, so neither can be re-derived, and `SUPPORTED` means
+something stronger than that.
+
+**Current approach before this ADR.** Such a capability had two available
+labels and both were wrong. `SUPPORTED` overstates — there is nothing to
+check. `NOT_RUN` understates, and is false: it was run.
+
+**Proposal.** Adopt `REPORTED` from the status vocabulary AGENTS.md §4
+already defines for claims ("REPORTED (inherited)"), and bind profile
+claims to evidence:
+
+- `REPORTED` means the measurement was made and recorded, and **no
+  artifact in this repository substantiates it**. It requires an
+  `evidence` string and at least one `limitations` entry saying why the
+  evidence is absent, and it **may not claim a profile** — a profile claim
+  is a statement about evidence, and the premise of this status is that the
+  evidence is not here. What was originally asserted is preserved in
+  `claimed_profiles_unevidenced` so the downgrade is legible rather than
+  silent.
+- `SUPPORTED` additionally requires that every profile it claims is
+  recorded by at least one cited artifact, enforced by
+  `check_capability_profiles`.
+
+**Why a reader and not a lookup table.** The new check derives each
+artifact's profile from the artifact itself. A hand-maintained
+artifact-to-profile table is the condition KF-52's fix was meant to
+remove, and it would drift from the artifacts without anything noticing.
+The cost is that the reader must handle the five shapes the artifacts
+actually use for this — `environment` as a dict, as a list of strings,
+absent with top-level `kernel`/`machine`, a free-text `profiles` map, and
+nothing at all. That inconsistency is the underlying defect; the reader
+makes it visible instead of fatal, and an artifact recording nothing
+supports no profile claim, which is the correct answer.
+
+**Benefits.** The difference between "we ran it and kept the proof" and
+"we ran it and wrote down the result" becomes a status rather than a
+footnote. Promotion from REF-DEV to REF-HOST stops being possible by
+editing one field.
+
+**Costs and risks.** `SUPPORTED` drops from 10 to 8. That is a reduction
+in claimed capability with no change in the software, which is the correct
+direction but makes the product look weaker than last week's document
+said. The profile reader is a heuristic over strings and will need
+extending as artifacts change shape; it fails toward "no profile
+recorded", which refuses a claim rather than granting one.
+
+**Migration.** Done in one commit: citations added where the evidence
+existed and was merely uncited (`NETWORK_TELEMETRY_TRACEFS`,
+`NETWORK_SENSOR_LIVENESS`, `EGRESS_POLICY_DETECTION`), one profile claim
+withdrawn where the artifact records no platform
+(`SIGNED_INSTALL_UPDATE_ROLLBACK`, REF-DEV removed), and two capabilities
+moved to `REPORTED`.
+
+**Evidence.** `check_capability_profiles` passes with 8 SUPPORTED claims
+matched to their artifacts' recorded platforms; it failed with six
+problems before the corrections. Tests in
+`tests/tools/test_capability_profiles.py` drive both directions, including
+a capability claiming REF-HOST on a REF-DEV artifact and the inverse.
+
+**What this does not establish.** Nothing about whether the underlying
+measurements were correct — only that a profile claim is now bound to an
+artifact that records that platform. The two `REPORTED` capabilities
+remain unsubstantiated here; restoring them needs an artifact from a real
+run, not a status edit.

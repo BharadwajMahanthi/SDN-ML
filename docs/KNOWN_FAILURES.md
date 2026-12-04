@@ -1680,3 +1680,177 @@ other's cause.
   contradicts the fallback" guarantees the caller takes the unsafe branch.
   Any function whose `None` can mean "I checked and the answer is no" must
   return the reason, and the caller must branch on it.
+
+## Claim-inflation defects found triaging rows 17–21 and 26 (2026-12-05)
+
+Six confirmed. They are one defect wearing five faces: **nothing bound a
+profile claim to an artifact that recorded that platform**, so every
+document was free to say REF-HOST about a REF-DEV run, and three of them
+did. ADR-060 records the structural fix.
+
+### KF-78 — eight of ten SUPPORTED capabilities claimed a profile no artifact recorded
+
+- **Audit row 21**, confirmed by execution, and far wider than the two
+  capabilities the row named.
+- **The defect.** `docs/capabilities.json` assigns reference profiles by
+  hand and nothing checked them. Measured when
+  `check_capability_profiles` was first written:
+
+  | capability | claimed | its artifacts record |
+  |---|---|---|
+  | `HOST_PROCESS_TELEMETRY` | REF-HOST | *nothing — prose evidence, no artifact* |
+  | `NETWORK_TELEMETRY_TRACEFS` | REF-DEV, REF-HOST | REF-DEV |
+  | `NETWORK_SENSOR_LIVENESS` | REF-DEV, REF-HOST | REF-DEV |
+  | `EGRESS_POLICY_DETECTION` | REF-DEV, REF-HOST | REF-HOST |
+  | `SDN_TOPOLOGY_DETECTION` | REF-DEV | *nothing — prose evidence* |
+  | `SIGNED_INSTALL_UPDATE_ROLLBACK` | REF-DEV, REF-HOST | REF-HOST |
+
+- **Why it survived: there was no schema to check against.** The artifacts
+  record their platform in **five different shapes** — `environment` as a
+  dict, `environment` as a list of strings, no `environment` with
+  top-level `kernel`/`machine`, a free-text `profiles` map, and nothing at
+  all. A checker could not have been written without first reading all
+  fifteen artifacts, which is why nobody wrote one.
+- **The corrections are not all downgrades, and that matters.** Three
+  claims were true and merely uncited: `v2-host-04g` records REF-HOST and
+  names `NETWORK_TELEMETRY_TRACEFS` in its own environment block, and
+  carries a `sensor_liveness` section; `v2-host-04f` and `v2-rel-01`
+  produce `network.egress_policy_violation` findings on REF-DEV. Citations
+  added. One claim was withdrawn (`SIGNED_INSTALL_UPDATE_ROLLBACK` no
+  longer claims REF-DEV, because `v2-rel-02` records no platform). Two
+  became `REPORTED`. **Reading the evidence before editing the claim is
+  the whole method**: a blanket downgrade would have been as inaccurate as
+  the inflation, and would have been KF-65 in the other direction.
+- **Fix**: `check_capability_profiles` derives each artifact's profile
+  from the artifact itself and fails when a claimed profile is recorded by
+  none of the cited ones. A reader rather than a lookup table, because a
+  table is the hand-maintenance KF-52's fix was meant to remove.
+  `SUPPORTED` went 10 → 8 with no change to the software.
+- **Generalised** (doctrine §55): the family is *a claim about where
+  something was measured, stored separately from the measurement*. Any
+  field asserting scope — profile, platform, environment, version,
+  tenant — must be derivable from the evidence it refers to, or it is
+  prose that happens to sit in a JSON file. The test is to ask what would
+  change if the field were edited to something false, and the answer here
+  was nothing.
+
+### KF-79 — the capability gate validated only evidence paths beginning with `docs/`
+
+- **Audit row 26**, confirmed by execution with a negative control.
+- **The defect.** `check_capabilities` ended with
+  `if token.startswith("docs/") and not (root / token).exists()`. So
+  evidence that named no file at all was never checked, and neither was
+  any bare filename — which is the form **every second item of every
+  comma list** took in this file.
+- **Measured.** `evidence: "we tried it once and it seemed fine"` → `OK`.
+  `evidence: "v2-this-file-never-existed.json"` → `OK`. The same
+  non-existent file written `docs/evidence/v2-this-file-never-existed.json`
+  → `FAIL`. The gate was one string prefix away from working, and ADR-056
+  states its purpose is to refuse a claim whose evidence file does not
+  exist.
+- **Fix**: `evidence_artifacts()` extracts every `*.json` token in any of
+  the three spellings used, resolves bare names against `docs/evidence/`,
+  and a `SUPPORTED` capability naming no artifact is now a problem rather
+  than a pass.
+- **Generalised**: the KF-73 family — *a validator whose filter excludes
+  the cases it exists to catch*. A guard conditioned on the well-formed
+  shape of its input checks only inputs that were already fine.
+
+### KF-80 — A1's denial table was scoped to REF-HOST, where no denial was attempted
+
+- **Audit row 18**, confirmed by reading both cited artifacts.
+- **The defect.** The A1 section "What was physically attempted, and
+  defeated" was headed "On `REF-HOST` (Ubuntu 24.04.4, kernel
+  7.0.0-1012-aws, x86_64) and `REF-DEV` unless stated", and no row stated
+  otherwise. But `v2-safe-04-unauthorized.json`, which holds all eight
+  physical denials, records `Linux 6.12.76-linuxkit` / `aarch64` —
+  **REF-DEV**. And the REF-HOST artifact it cites alongside,
+  `v2-host-04g`, has `authorization: {outcome: "applied", reasons: []}` —
+  a **positive control**, with no denial cases at all.
+- **So the load-bearing claim of the whole document asserted that thirteen
+  malicious actions were defeated on the reference profile, where zero
+  were attempted.** A1 is the privileged-response boundary — the one
+  property AGENTS.md calls load-bearing — which makes this the most
+  consequential of the six.
+- **Fix**: the scope is stated plainly, naming the artifact and its
+  recorded kernel, and saying that no unauthorized request has been
+  physically attempted on REF-HOST.
+- **Not fixed**: running the denial suite on REF-HOST. That needs an EC2
+  instance and is the single highest-value piece of outstanding evidence
+  in the project; $8.92 of credit remains and a focused run costs well
+  under $1.
+
+### KF-81 — thirteen actions listed as physically attempted, eight of them were
+
+- **Audit row 19**, confirmed by enumerating the artifact.
+- **The defect.** The A1 table listed 13 malicious actions under a heading
+  saying "physically attempted". The artifact contains 8 cases:
+  `metadata_endpoint`, `protected_service_name`, `root_uid`,
+  `stale_request`, `ttl_beyond_policy`, `uid_outside_allowlist`,
+  `whole_internet`, `wrong_boot`. The other five — replaying a granted
+  request, inventing an action type, adding a permission-shaped field,
+  claiming to be the core in the body, and flooding — exist only in the
+  unit and property suites.
+- **The document contradicted itself two paragraphs apart**: the table
+  listed 13 while the prose below said "for all **eight** physical
+  unauthorized requests". The inflated sentence is the one a reader takes
+  away, and the correct number was sitting underneath it.
+- **A fourteenth row now exists.** "submit a stale or future-dated
+  request" was one row covering two attacks; only `stale_request` is in
+  the artifact. One row spanning two cases reads as physical evidence for
+  both, so it is split.
+- **Fix**: an `evidence` column on every row, `physical, REF-DEV (<case
+  name>)` or `tests only`, with the distinction defined in the text —
+  AGENTS.md classes test-held refusals as `SUPPORTED_BY_STATIC_ANALYSIS`,
+  never `VERIFIED`.
+- **Generalised**: the family is *a table under a heading that asserts a
+  stronger evidence class than its weakest row*. A heading applies to
+  every row, so either every row earns it or each row carries its own
+  class. Count the rows against the artifact.
+
+### KF-82 — A3 claimed six substitution refusals on both profiles
+
+- **Audit row 17**, confirmed by reading the harness and the artifact.
+- **The defect.** A3 opened "Physically attempted and refused on both
+  profiles:" and listed six attacks. All six are recorded in
+  `v2-rel-02-signed-install.json`, **which has no `environment` key at
+  all** — no kernel, no machine, nothing. They cannot be attributed to any
+  profile, let alone two. `refhost_release_validation.py` implements
+  exactly one of the six, `untrusted_key_refused`.
+- **The document again carried its own correction**: the very next
+  sentence said "On `REF-HOST` the same genuine artifact was refused
+  against a key file that did not contain its signer", which is the one
+  case. The sentence before it claimed all six on both.
+- **Fix**: A3 states that the six are recorded in an artifact with no
+  platform, that one of them was physically attempted on REF-HOST, and
+  that the remaining five are `SUPPORTED_BY_STATIC_ANALYSIS`.
+  `SIGNED_INSTALL_UPDATE_ROLLBACK` now claims REF-HOST only, with the
+  limitation recorded in `capabilities.json`.
+- **Why the artifact was not retro-labelled.** Adding an `environment` to
+  a record of a past run would be writing evidence rather than keeping it.
+  AGENTS.md: never falsify evidence to preserve an existing design. The
+  artifact stays as it is and the claim moves to match it.
+
+### KF-83 — the release-grade table promoted three REF-DEV results to REF-HOST
+
+- **Audit row 20**, confirmed against `capabilities.json` and the
+  artifacts.
+- **The defect.** `docs/CURRENT_STATE.md`'s table headed "Release-grade
+  status for the **Ubuntu/x86_64 profile**" marked five blockers "closed".
+  Three were not closed on that profile: the short-lived attribution gap
+  (measured on REF-DEV, and by a harness the shipped agent does not
+  resemble — KF-65 had already made the capability `NOT_RUN` without this
+  table being updated), IPv6 containment (`IPV6_EGRESS_CONTAINMENT` is
+  `SUPPORTED` on REF-DEV alone), and signed install/update/rollback (five
+  of six substitutions unattributable to any platform).
+- **Why a table like this is especially dangerous.** AGENTS.md §1 requires
+  every session to read `CURRENT_STATE.md` before proposing anything, so an
+  overstated row here propagates into every later session's premises. One
+  such row had already outlived the KF-65 correction by two commits.
+- **Fix**: an explicit "on which profile" column, three rows restated as
+  not closed or partially closed, and a summary sentence naming what *is*
+  evidenced on REF-HOST and what is not.
+- **Generalised**: the family is *a status table whose heading supplies a
+  scope its rows do not repeat*. Combined with KF-81 this is now a pattern
+  worth a standing rule: **a scope stated once in a heading is inherited
+  by rows nobody re-checks.** Put the scope in the row.

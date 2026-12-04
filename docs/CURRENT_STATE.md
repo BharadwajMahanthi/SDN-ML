@@ -1033,13 +1033,25 @@ bootstrap entry-user key was deleted afterwards.
 
 ## Release-grade status for the Ubuntu/x86_64 profile
 
-| blocker | state |
-|---|---|
-| short-lived attribution gap | **closed** — 0/40 to 40/40, generations handle PID reuse |
-| IPv4 + IPv6 bounded containment | **closed** — both families enforced and verified; KF-55 fixed |
-| signed install / update / rollback | **closed** — six substitutions refused, including a genuine older release |
-| clean REF-HOST installation | **closed** |
-| long soak and resource limits | **closed for 15 minutes**; multi-hour NOT_RUN |
+**Corrected 2026-12-05 (KF-83).** Three rows of this table said "closed"
+on the strength of REF-DEV runs or of an artifact that records no platform.
+The table is headed with a profile, so a row that does not name its profile
+reads as a claim about that one. ADR-055 forbids exactly this promotion.
+
+| blocker | state | on which profile |
+|---|---|---|
+| short-lived attribution gap | **NOT closed** — the 0/40 → 40/40 measurement came from `fullchain_experiment.py`, which builds its own `ProcessTable`; the shipped `annulon-agent` wires none, so `LIVE_PROCESS_ATTRIBUTION` is `NOT_RUN` (KF-65) | measured on REF-DEV only |
+| IPv4 bounded containment | **closed** | REF-DEV and REF-HOST |
+| IPv6 bounded containment | **not closed on REF-HOST** — `IPV6_EGRESS_CONTAINMENT` is `SUPPORTED` on REF-DEV alone; KF-55 is fixed in code and evidenced on REF-DEV | REF-DEV only |
+| signed install / update / rollback | **partially closed** — six substitutions refused, but recorded in an artifact with no platform; one of the six (untrusted signing key) was physically attempted on REF-HOST | REF-HOST for one of six; the rest unattributable |
+| clean REF-HOST installation | **closed** | REF-HOST |
+| long soak and resource limits | **closed for 15 minutes**; multi-hour NOT_RUN | REF-DEV and REF-HOST |
+
+So the honest summary of this profile is: containment of IPv4 egress,
+clean installation, truthful degradation under load and signed-install
+refusal of an untrusted key are evidenced **on REF-HOST**. IPv6
+containment, the attribution gap and five of the six substitution refusals
+are **not**.
 
 **Accepted for release, with the limitation stated rather than removed:**
 `NETWORK_TELEMETRY_EBPF` remains NOT_RUN. Its advantage over the process
@@ -1265,3 +1277,68 @@ against `capabilities.json`, which needs no kernel and no AWS; rows 7, 10
 and 11 are delivery-path correctness in network normalisation and egress
 assessment. Reproduce each by execution with a negative control before any
 fix, per ADR-049.
+
+## The claim-inflation cluster, closed (2026-12-05)
+
+Audit rows 17, 18, 19, 20, 21 and 26, closed as KF-78…KF-83. Reproduction
+across the whole triage now stands at **17 of 17**.
+
+These six were one defect wearing five faces: **nothing bound a profile
+claim to an artifact that recorded that platform.** Every document was
+therefore free to say REF-HOST about a REF-DEV run, and three did.
+
+The most consequential is KF-80. A1's section "What was physically
+attempted, and defeated" was headed "On `REF-HOST` … and `REF-DEV`", and
+no row said otherwise — but all eight physical denials are recorded in
+`v2-safe-04-unauthorized.json`, which records `Linux 6.12.76-linuxkit` /
+`aarch64`, and the REF-HOST artifact cited beside it holds an
+**authorized** request being applied, with no denial case at all. A1 is
+the privileged-response boundary, the one property AGENTS.md calls
+load-bearing, so the document claimed thirteen malicious actions defeated
+on the reference profile where **zero were attempted**.
+
+### What changed in the claims
+
+`SUPPORTED` capabilities went **10 → 8**, with no change to the software:
+
+- `HOST_PROCESS_TELEMETRY` and `SDN_TOPOLOGY_DETECTION` → **`REPORTED`**
+  (ADR-060), a new status for a measurement that was made and written down
+  but has no artifact in this repository. Not `NOT_RUN` — it was run — and
+  not `SUPPORTED`, because nothing here substantiates it.
+- `SIGNED_INSTALL_UPDATE_ROLLBACK` → REF-HOST only. The six substitution
+  attacks are recorded in an artifact with no platform field at all.
+- `NETWORK_TELEMETRY_TRACEFS`, `NETWORK_SENSOR_LIVENESS` and
+  `EGRESS_POLICY_DETECTION` → **citations added, claims unchanged.** Their
+  evidence existed and was simply uncited.
+
+That last line is the method, not a footnote: three of six corrections
+were missing citations rather than false claims. A blanket downgrade would
+have been as inaccurate as the inflation, and would have repeated KF-65 in
+the other direction.
+
+`tools/verify_all.py` gained `check_capability_profiles`, which derives
+each artifact's recorded platform from the artifact itself — the artifacts
+use five different shapes for it — and fails when a claimed profile is
+recorded by none of the cited ones. 14 checks now, 0 failed. 2823 tests.
+
+### What this did not establish
+
+Nothing about whether the underlying measurements were right; only that a
+profile claim is now bound to an artifact recording that platform. The two
+`REPORTED` capabilities stay unsubstantiated here, and restoring them
+needs a real run, not a status edit.
+
+**The highest-value outstanding evidence in the project is now one REF-HOST
+run of the unauthorized-request suite.** A1 rests on eight denials that
+have only ever executed on REF-DEV. $8.92 of AWS credit remains and a
+focused run costs well under $1 — the historical burn was idle instances,
+not experiments.
+
+### Exact next action
+
+Continue the triage with the remaining `high` rows: 4, 7, 10, 11, 15. Row
+4 is a REF-HOST validation check that cannot fail (`"sensor_available"`
+tested as a substring of output); rows 7, 10 and 11 are delivery-path
+correctness in egress assessment and network normalisation; row 15 is a
+version-comparison inversion in the release path. Reproduce each by
+execution with a negative control before any fix, per ADR-049.

@@ -519,6 +519,134 @@ def check_invariants(root: Path) -> Check:
                  f"{len(invariants)} invariant(s), all mapped to existing tests")
 
 
+#: Strings that identify a reference profile in whatever an artifact
+#: actually recorded. The artifacts use five different shapes for this --
+#: `environment` as a dict, as a list of strings, absent with top-level
+#: `kernel`/`machine`, a free-text `profiles` map, or nothing at all --
+#: which is precisely why nothing compared a profile claim against the
+#: evidence before now (KF-78).
+_PROFILE_MARKERS = {
+    "REF-DEV": ("ref-dev", "linuxkit"),
+    "REF-HOST": ("ref-host", "-aws", "ubuntu"),
+}
+
+
+def artifact_platform_text(document: dict) -> str:
+    """Everything an evidence artifact says about what it ran on.
+
+    Deliberately a reader over the shapes that exist rather than a
+    hand-maintained artifact-to-profile table: a table is the condition
+    KF-52 was supposed to remove, and it would drift from the artifacts
+    silently. An artifact that records nothing yields "" here, and cannot
+    support any profile claim -- which is the correct answer, not a gap to
+    paper over.
+    """
+    parts: list[str] = []
+    environment = document.get("environment")
+    if isinstance(environment, dict):
+        parts += [str(v) for v in environment.values()]
+    elif isinstance(environment, list):
+        parts += [str(v) for v in environment]
+    elif isinstance(environment, str):
+        parts.append(environment)
+    # Recorded at the top level instead (v2-host-04a).
+    for key in ("kernel", "machine", "distribution"):
+        if key in document:
+            parts.append(str(document[key]))
+    # A free-text map of what each phase ran on (v2-pkg-01).
+    profiles = document.get("profiles")
+    if isinstance(profiles, dict):
+        parts += [str(v) for v in profiles.values()]
+    elif isinstance(profiles, list):
+        parts += [str(v) for v in profiles]
+    # A nested phase carrying its own environment (v2-rel-03's soak).
+    for value in document.values():
+        if isinstance(value, dict) and isinstance(value.get("environment"), dict):
+            parts += [str(v) for v in value["environment"].values()]
+    return " ".join(part for part in parts if part)
+
+
+def artifact_profiles(document: dict) -> set[str]:
+    """Which reference profiles this artifact records having run on."""
+    text = artifact_platform_text(document).lower()
+    return {name for name, markers in _PROFILE_MARKERS.items()
+            if any(marker in text for marker in markers)}
+
+
+def evidence_artifacts(reference: str) -> list[str]:
+    """The artifact filenames an evidence string names.
+
+    Accepts `docs/evidence/x.json`, `docs/x.json` and a bare `x.json`,
+    because the file uses all three. The old check validated only tokens
+    beginning with `docs/`, so a bare filename -- the second item of every
+    comma list -- was never checked at all, and prose naming no file was
+    not checked either (KF-79).
+    """
+    out: list[str] = []
+    for token in reference.replace(",", " ").split():
+        token = token.strip().rstrip(".;")
+        if token.endswith(".json"):
+            out.append(Path(token).name)
+    return out
+
+
+def check_capability_profiles(root: Path) -> Check:
+    """Every claimed profile must be recorded by a cited artifact.
+
+    `capabilities.json` assigns profiles by hand. Nothing compared those
+    assignments against what the cited artifacts say they ran on, so a
+    capability measured only on REF-DEV could claim REF-HOST -- the
+    promotion ADR-055 forbids -- and a reader had no way to tell. Eight of
+    ten SUPPORTED capabilities failed this check when it was first run.
+    """
+    path = root / "docs" / "capabilities.json"
+    if not path.is_file():
+        return Check("capability_profiles", FAIL, "docs/capabilities.json missing")
+    try:
+        document = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError) as exc:
+        return Check("capability_profiles", FAIL, f"unreadable: {exc}")
+
+    recorded: dict[str, set[str]] = {}
+    for artifact in (root / "docs" / "evidence").glob("*.json"):
+        try:
+            recorded[artifact.name] = artifact_profiles(
+                json.loads(artifact.read_text()))
+        except (OSError, json.JSONDecodeError):
+            recorded[artifact.name] = set()
+
+    problems: list[str] = []
+    checked = 0
+    for entry in document.get("capabilities", []):
+        if entry.get("status") != "SUPPORTED":
+            continue
+        identifier = entry.get("id", "<no id>")
+        claimed = set(entry.get("profiles") or [])
+        cited = evidence_artifacts(str(entry.get("evidence", "")))
+        if not cited:
+            problems.append(
+                f"{identifier}: SUPPORTED with no evidence artifact, only prose")
+            continue
+        missing_files = [name for name in cited if name not in recorded]
+        if missing_files:
+            problems.append(f"{identifier}: cites absent {missing_files}")
+            continue
+        checked += 1
+        evidenced: set[str] = set()
+        for name in cited:
+            evidenced |= recorded[name]
+        for profile in sorted(claimed - evidenced):
+            problems.append(
+                f"{identifier}: claims {profile}, but none of {cited} "
+                f"records it (they record {sorted(evidenced) or 'no platform'})")
+    if problems:
+        return Check("capability_profiles", FAIL,
+                     f"{len(problems)} problem(s): {problems[:2]}")
+    return Check("capability_profiles", OK,
+                 f"{checked} SUPPORTED capability claim(s) match their "
+                 f"artifacts' recorded platforms")
+
+
 def check_capabilities(root: Path) -> Check:
     """No capability may claim SUPPORTED without evidence that exists.
 
@@ -551,11 +679,36 @@ def check_capabilities(root: Path) -> Check:
             for name in entry.get("profiles", []):
                 if name not in known_profiles:
                     problems.append(f"{identifier}: unknown profile {name}")
-            # An evidence value that names a file must name one that is there.
+            # An evidence value that names a file must name one that is
+            # there -- and must name one at all. The old form tested only
+            # tokens beginning with `docs/`, so prose evidence and every
+            # bare filename in a comma list went unchecked (KF-79).
             reference = str(entry.get("evidence", ""))
-            for token in reference.replace(",", " ").split():
-                if token.startswith("docs/") and not (root / token).exists():
-                    problems.append(f"{identifier}: missing {token}")
+            named = evidence_artifacts(reference)
+            if not named:
+                problems.append(
+                    f"{identifier}: evidence names no artifact file")
+            for name in named:
+                if not (root / "docs" / "evidence" / name).exists():
+                    problems.append(f"{identifier}: missing {name}")
+        elif status == "REPORTED":
+            # An inherited measurement: the work was done and the number
+            # written down, but no artifact in this repository
+            # substantiates it (AGENTS.md section 4). It must still say
+            # what it rests on, and it must NOT claim a profile -- a
+            # profile claim is a statement about evidence, and the point of
+            # this status is that the evidence is not here (ADR-060).
+            if not entry.get("evidence"):
+                problems.append(f"{identifier}: REPORTED with no evidence")
+            if entry.get("profiles"):
+                problems.append(
+                    f"{identifier}: REPORTED but claims a profile; use "
+                    f"claimed_profiles_unevidenced to record what was "
+                    f"originally asserted")
+            if not entry.get("limitations"):
+                problems.append(
+                    f"{identifier}: REPORTED without stating why the "
+                    f"evidence is absent")
         elif status in ("NOT_RUN", "NOT_IMPLEMENTED"):
             if entry.get("profiles"):
                 problems.append(
@@ -732,7 +885,8 @@ def main(argv: list[str] | None = None) -> int:
     checks = [check_worktree(root), check_branches(root), check_memory(root),
               check_firewall(root), check_boundaries(root), check_secrets(root),
               check_key_material(root), check_invariants(root),
-              check_capabilities(root), check_signature_backend(root),
+              check_capabilities(root), check_capability_profiles(root),
+              check_signature_backend(root),
               check_main_tip_gated(
                   root, local_evidence=not args.no_local_evidence),
               check_assurance_case(root),

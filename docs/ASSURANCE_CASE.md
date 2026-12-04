@@ -51,25 +51,44 @@ than by convention:
 
 ### What was physically attempted, and defeated
 
-On `REF-HOST` (Ubuntu 24.04.4, kernel 7.0.0-1012-aws, x86_64) and `REF-DEV`
-unless stated. Evidence: `v2-safe-04-unauthorized.json`,
-`v2-host-04g-fullchain-ubuntu-x86_64.json`.
+**Scope, stated precisely, because it was overstated before (KF-80, KF-81).**
+The eight physical unauthorized requests below ran on **`REF-DEV` only**
+(`v2-safe-04-unauthorized.json`, which records `Linux 6.12.76-linuxkit`,
+`aarch64`). The REF-HOST artifact cited for A1
+(`v2-host-04g-fullchain-ubuntu-x86_64.json`) records an **authorized**
+request being applied — a positive control — and contains **no denial
+cases at all**. So no unauthorized request has been physically attempted
+on REF-HOST, and the previous wording of this section, which read "On
+`REF-HOST` … and `REF-DEV` unless stated", asserted the opposite.
 
-| malicious action attempted | outcome |
-|---|---|
-| contain root (uid 0) | denied `target_protected` |
-| contain a uid outside the allowlist | denied `target_not_permitted` |
-| contain `sshd`, `amazon-ssm-agent`, `annulon-broker`, `annulon-core` | denied `target_protected` |
-| cut the instance metadata endpoint | denied `destination_protected` |
-| restrict `0.0.0.0/0` | denied `destination_protected` |
-| request a TTL beyond policy | denied `duration_exceeds_policy` |
-| replay a previously granted request | denied `replayed_request`, backend untouched |
-| submit a stale or future-dated request | denied `request_expired` / `request_from_the_future` |
-| target a previous boot | denied `target_not_current` |
-| invent an action type (`run_shell`, `execute_command`, `raw_nftables`) | refused at decode |
-| add a permission-shaped field (`authorized`, `policy_override`, `skip_policy`, `decision: allow`) | refused as an unknown field, eleven variants |
-| claim to be the core in the request body | ignored; identity comes from the kernel |
-| flood requests | rate-limited |
+The `evidence` column is load-bearing. `physical` means a real broker
+process on a real kernel refused a real request, recorded in the artifact
+named above. `tests` means the refusal is held by the unit and property
+suites only, which AGENTS.md classes as `SUPPORTED_BY_STATIC_ANALYSIS` —
+never as `VERIFIED`. Five of the thirteen rows were previously listed
+under a heading that said "physically attempted" while resting on tests.
+
+| malicious action attempted | outcome | evidence |
+|---|---|---|
+| contain root (uid 0) | denied `target_protected` | physical, REF-DEV (`root_uid`) |
+| contain a uid outside the allowlist | denied `target_not_permitted` | physical, REF-DEV (`uid_outside_allowlist`) |
+| contain `sshd`, `amazon-ssm-agent`, `annulon-broker`, `annulon-core` | denied `target_protected` | physical, REF-DEV (`protected_service_name`) |
+| cut the instance metadata endpoint | denied `destination_protected` | physical, REF-DEV (`metadata_endpoint`) |
+| restrict `0.0.0.0/0` | denied `destination_protected` | physical, REF-DEV (`whole_internet`) |
+| request a TTL beyond policy | denied `duration_exceeds_policy` | physical, REF-DEV (`ttl_beyond_policy`) |
+| submit a **stale** request | denied `request_expired` | physical, REF-DEV (`stale_request`) |
+| submit a **future-dated** request | denied `request_from_the_future` | tests only |
+| target a previous boot | denied `target_not_current` | physical, REF-DEV (`wrong_boot`) |
+| replay a previously granted request | denied `replayed_request`, backend untouched | tests only |
+| invent an action type (`run_shell`, `execute_command`, `raw_nftables`) | refused at decode | tests only |
+| add a permission-shaped field (`authorized`, `policy_override`, `skip_policy`, `decision: allow`) | refused as an unknown field, eleven variants | tests only |
+| claim to be the core in the request body | ignored; identity comes from the kernel | tests only |
+| flood requests | rate-limited | tests only |
+
+Splitting "a stale or future-dated request" into two rows is why the count
+is now fourteen: the artifact records `stale_request` and nothing
+future-dated, and one row covering both read as physical evidence for
+both.
 
 **And the part that matters most:** for all eight physical unauthorized
 requests, the **entire `nft` ruleset was byte-identical before and after**,
@@ -221,12 +240,24 @@ target. That defenders always win.
 project did not sign, and cannot be downgraded to an older signed release
 except to the version the current one explicitly names.*
 
-Physically attempted and refused on both profiles: an artifact swapped after
-signing, a manifest edited after signing, a signature from an untrusted key,
-a manifest carrying an unknown field, a rollback to an unnamed version, and a
-genuine but older signed release — every byte of which verifies. On
-`REF-HOST` the same genuine artifact was refused against a key file that did
-not contain its signer, then accepted against one that did.
+Six substitutions were physically attempted and refused: an artifact
+swapped after signing, a manifest edited after signing, a signature from an
+untrusted key, a manifest carrying an unknown field, a rollback to an
+unnamed version, and a genuine but older signed release — every byte of
+which verifies.
+
+**On which platform, precisely (KF-82).** All six are recorded in
+`v2-rel-02-signed-install.json`, **which records no platform at all** — no
+`environment` key, no kernel, no machine. They therefore cannot be
+attributed to a profile, and the previous wording here ("refused on both
+profiles") claimed two. On `REF-HOST`, `v2-rel-03-refhost-validation.json`
+records **one** of the six: the same genuine artifact was refused against a
+key file that did not contain its signer, then accepted against one that
+did. `SIGNED_INSTALL_UPDATE_ROLLBACK` is correspondingly `SUPPORTED` on
+`REF-HOST` only, with that limitation recorded.
+
+The remaining five are held by the release suite rather than by a physical
+run on a named profile, which is `SUPPORTED_BY_STATIC_ANALYSIS`.
 
 A3 does **not** cover key rotation, key revocation, or provenance beyond the
 signature; and the signing key's own protection is outside the software.

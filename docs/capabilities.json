@@ -9,13 +9,14 @@
     {
       "id": "HOST_PROCESS_TELEMETRY",
       "pack": "host",
-      "status": "SUPPORTED",
-      "profiles": [
-        "REF-HOST"
-      ],
+      "status": "REPORTED",
       "evidence": "netlink proc connector experiments; 500/500 short-lived execs with a passing negative control",
       "limitations": [
+        "no evidence artifact was retained; '500/500 short-lived execs with a passing negative control' is a reported measurement that cannot be re-derived from this repository, and no artifact binds it to REF-HOST",
         "requires CONFIG_CONNECTOR; absent on REF-DEV, where the sensor refuses to start rather than degrading"
+      ],
+      "claimed_profiles_unevidenced": [
+        "REF-HOST"
       ]
     },
     {
@@ -26,7 +27,7 @@
         "REF-DEV",
         "REF-HOST"
       ],
-      "evidence": "docs/evidence/v2-host-04c-network-sensor.json, v2-host-04e-adversarial.json",
+      "evidence": "docs/evidence/v2-host-04c-network-sensor.json, docs/evidence/v2-host-04e-adversarial.json, docs/evidence/v2-host-04g-fullchain-ubuntu-x86_64.json",
       "limitations": [
         "TCP connect semantics only; UDP is not covered",
         "post-start activity only; not a connection inventory",
@@ -54,7 +55,7 @@
         "REF-DEV",
         "REF-HOST"
       ],
-      "evidence": "docs/evidence/v2-host-04d-network-liveness.json",
+      "evidence": "docs/evidence/v2-host-04d-network-liveness.json, docs/evidence/v2-host-04g-fullchain-ubuntu-x86_64.json",
       "limitations": [
         "the probe is loopback; it proves the observation path, not external connectivity"
       ]
@@ -67,7 +68,7 @@
         "REF-DEV",
         "REF-HOST"
       ],
-      "evidence": "docs/evidence/v2-host-04g-fullchain-ubuntu-x86_64.json",
+      "evidence": "docs/evidence/v2-host-04g-fullchain-ubuntu-x86_64.json, docs/evidence/v2-host-04f-fullchain-docker.json, docs/evidence/v2-rel-01-attribution.json",
       "limitations": [
         "a deterministic allowlist only; no behavioural or statistical detection"
       ]
@@ -80,7 +81,7 @@
         "REF-DEV",
         "REF-HOST"
       ],
-      "evidence": "docs/evidence/v2-safe-03-containment.json, v2-host-04g-fullchain-ubuntu-x86_64.json",
+      "evidence": "docs/evidence/v2-safe-03-containment.json, docs/evidence/v2-host-04g-fullchain-ubuntu-x86_64.json",
       "limitations": [
         "scopes by uid, so a shared service account means collateral containment",
         "does not survive a reboot, by design (ADR-052)",
@@ -103,14 +104,15 @@
     {
       "id": "SDN_TOPOLOGY_DETECTION",
       "pack": "sdn",
-      "status": "SUPPORTED",
-      "profiles": [
-        "REF-DEV"
-      ],
+      "status": "REPORTED",
       "evidence": "OVS datapath and OpenFlow experiments; host crossover with a passing negative control",
       "limitations": [
+        "no evidence artifact was retained for the OVS/OpenFlow runs; the result is reported, not reproducible from this repository",
         "detection only; the SDN pack has no enforcement path and its findings offer no containment response",
         "not re-validated on REF-HOST"
+      ],
+      "claimed_profiles_unevidenced": [
+        "REF-DEV"
       ]
     },
     {
@@ -203,7 +205,6 @@
       "pack": "platform",
       "status": "SUPPORTED",
       "profiles": [
-        "REF-DEV",
         "REF-HOST"
       ],
       "evidence": "docs/evidence/v2-rel-02-signed-install.json, docs/evidence/v2-rel-03-refhost-validation.json",
@@ -213,7 +214,8 @@
         "key rotation and revocation are NOT_RUN",
         "artifacts are not published through a transparency log or provenance attestation",
         "downgrade protection depends on an unsigned local state file; absent or damaged state is refused rather than treated as a clean host, and a genuinely new host is affirmed explicitly with --first-install (KF-60)",
-        "rollback is restricted to the version the installed release named; an unrecorded target refuses rather than permitting any older signed release (KF-58)"
+        "rollback is restricted to the version the installed release named; an unrecorded target refuses rather than permitting any older signed release (KF-58)",
+        "the six substitution attacks are recorded in v2-rel-02-signed-install.json, which records no platform at all, so they cannot be attributed to a profile; REF-HOST rests on v2-rel-03, where one of the six (an untrusted signing key) was physically attempted"
       ]
     }
   ]

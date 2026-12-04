@@ -39,16 +39,16 @@ for triage. Do not cite it as evidence of a defect or of an absence of one.
 | 14 | **high** | `development/src/annulon/supply/manifest.py:256` | fail-open-authorization | **CLOSED (KF-58)** — The rollback-target restriction fails open: when no target is registered for the installed version, `expected is None` and any arbitrarily old genuinely-signed release is accepted under `--allow-rollback`, which is exactly the state `install()` leaves after a first install (state.rollback_to is None, so install.py:107 never registers anything). |
 | 15 | **high** | `development/src/annulon/supply/manifest.py:284` | correctness | _compare() puts any non-numeric version segment ABOVE every numeric one, so a prerelease ranks as newer than its final release and the downgrade predicate is inverted in both directions. |
 | 16 | **high** | `development/tests/network/test_network_adversarial.py:431` | test-asserts-nothing | **CLOSED (KF-75)** — Confirmed by execution: all five parameters are double-escaped and contain no control byte, so both assertions were unreachable. The security property itself **holds** -- real newline, NUL, tab, CR, ESC and U+202E are all refused -- so this was a test defect, not a product vulnerability. Parameters de-escaped, three cases added, negative control added. |
-| 17 | **high** | `docs/ASSURANCE_CASE.md:215` | claim-inflation | A3 states six release-substitution attacks were "physically attempted and refused on both profiles", but development/infra/lab/refhost_release_validation.py attempts only the untrusted-key case on REF-HOST. |
-| 18 | **high** | `docs/ASSURANCE_CASE.md:54` | claim-inflation | The A1 section scopes its whole "physically attempted and defeated" denial table to REF-HOST, but the only unauthorized-request evidence is REF-DEV and the cited REF-HOST artifact contains no denial cases. |
-| 19 | **high** | `docs/ASSURANCE_CASE.md:58` | claim-inflation | The A1 table headed "What was physically attempted, and defeated" lists 13 malicious actions, but only 8 exist in any evidence artifact and no experiment harness in the repository implements the other 5. |
-| 20 | **high** | `docs/CURRENT_STATE.md:1009` | claim-inflation | The "Release-grade status for the Ubuntu/x86_64 profile" table marks IPv6 containment, the short-lived attribution gap and signed update/rollback as "closed" on REF-HOST, but every one of those results was produced only on REF-DEV, which ADR-055 forbids promoting. |
-| 21 | **high** | `docs/capabilities.json:50` | profile-mismatch | NETWORK_SENSOR_LIVENESS and NETWORK_TELEMETRY_TRACEFS are claimed SUPPORTED on REF-HOST while every artifact they cite records a REF-DEV kernel, and nothing compares a claimed profile against the artifact's recorded platform. |
+| 17 | **high** | `docs/ASSURANCE_CASE.md:215` | claim-inflation | **CLOSED (KF-82)** — Confirmed: all six substitutions are recorded in v2-rel-02-signed-install.json, which has **no environment key at all**, so they cannot be attributed to any profile; the REF-HOST harness implements exactly one of the six. A3 restated; SIGNED_INSTALL_UPDATE_ROLLBACK now claims REF-HOST only. The artifact was deliberately not retro-labelled. |
+| 18 | **high** | `docs/ASSURANCE_CASE.md:54` | claim-inflation | **CLOSED (KF-80)** — Confirmed: v2-safe-04-unauthorized.json records `Linux 6.12.76-linuxkit` / aarch64 -- REF-DEV -- and the cited REF-HOST artifact has `authorization: {outcome: applied, reasons: []}`, a positive control with **zero denial cases**. The load-bearing A1 claim asserted 13 actions defeated on a profile where none was attempted. Scope restated; running the denial suite on REF-HOST is the outstanding evidence. |
+| 19 | **high** | `docs/ASSURANCE_CASE.md:58` | claim-inflation | **CLOSED (KF-81)** — Confirmed by enumerating the artifact: 8 cases exist, the table listed 13, and the prose two paragraphs below already said 'all eight'. Now 14 rows, each carrying an `evidence` column reading `physical, REF-DEV (<case>)` or `tests only`; 'stale or future-dated' split, since one row spanning two attacks read as physical evidence for both. |
+| 20 | **high** | `docs/CURRENT_STATE.md:1009` | claim-inflation | **CLOSED (KF-83)** — Confirmed: three of five rows claimed REF-HOST closure on REF-DEV or unattributable evidence -- the attribution gap (also already contradicted by KF-65), IPv6 containment, and five of six substitution refusals. An 'on which profile' column added and the three rows restated. |
+| 21 | **high** | `docs/capabilities.json:50` | profile-mismatch | **CLOSED (KF-78)** — Confirmed and much wider than stated: **8 of 10** SUPPORTED capabilities claimed a profile no cited artifact recorded, four of them REF-HOST on REF-DEV evidence. Root cause is that artifacts record their platform in five different shapes, so no checker could be written without reading all fifteen. check_capability_profiles now derives the profile from each artifact; SUPPORTED went 10 to 8 with no software change (ADR-060). |
 | 22 | **high** | `tools/context_policy.py:143` | path-screening-bypass | **CLOSED (KF-69)** — Confirmed by execution: eight of twelve case-variant probes bypassed the boundary (`SECRETS/ca.key`, `lab.PEM`, `ID_RSA`, `.SSH/id`, `datasets/PRIVATE/a`, `PATENT/a.md`). On macOS's default case-insensitive APFS each opens the file the policy refuses. Both sides now casefolded. |
 | 23 | **high** | `tools/memory_store.py:323` | type-coercion | **CLOSED (KF-74)** — Confirmed by execution in an isolated store: the bad line is appended, then rebuild_index raises, then **every later checkpoint is permanently refused** while validate() returns []. Fixed in three layers -- refuse before the append, tolerate existing damage, and report it as MALFORMED_RECORD_FIELD. |
 | 24 | **high** | `tools/verify_all.py:368` | correctness | **CLOSED (KF-61)** — check_main_tip_gated returns WARN (not FAIL) both when there is no gate record for main and when the record names a different commit, so verify_all exits 0 for an ungated tip -- contradicting AGENTS.md:229, docs/DECISIONS.md:1119 and docs/CURRENT_STATE.md:1029, which all state it fails. |
 | 25 | **high** | `tools/verify_all.py:379` | correctness | **CLOSED (KF-57)** — check_main_tip_gated trusts the record's stored `merge_eligible` boolean instead of re-deriving eligibility from the per-check statuses, and never checks schema_version or the `branch` field -- verify_all does not import merge_gate at all, so Gate.evaluate's re-derivation is bypassed. |
-| 26 | **high** | `tools/verify_all.py:335` | gate-bypass | check_capabilities only validates evidence tokens that literally begin with "docs/", so a SUPPORTED capability backed by free prose, or by a second filename in a comma list, passes the gate ADR-056 says refuses a claim whose evidence file does not exist. |
+| 26 | **high** | `tools/verify_all.py:335` | gate-bypass | **CLOSED (KF-79)** — Confirmed by execution with a negative control: prose evidence naming no file returned OK, a non-existent bare filename returned OK, and the same file written with a `docs/` prefix returned FAIL. Every second item of every comma list in capabilities.json was a bare filename and therefore unchecked. |
 | 27 | **high** | `tools/verify_all.py:164` | degraded-check-reads-as-pass | **CLOSED (KF-73)** — Confirmed by execution: a planted `API_SECRET = "wJalr...EXAMPLEKEY"` produced one finding, of the discarded kind, and the check returned OK. The rule is admitted; its two over-firing causes are fixed as KF-71 and KF-72; false positives went 26 to 0. |
 | 28 | medium | `development/infra/lab/refhost_release_validation.py:166` | circular-evidence | The REF-HOST validation extracts the unverified wheel with `python -m zipfile -e` and then runs the installer out of that extraction (PYTHONPATH=.../bootstrap, line 170), so the verifier under test is supplied by the artifact under test — a harness that cannot fail for a malicious artifact, and a direct contradiction of its own docstring (line 12, "verified ... before anything is unpacked") and ADR-058 (docs/DECISIONS.md:1082). |
 | 29 | medium | `development/infra/local/fullchain_experiment.py:103` | profile-mismatch | detect_profile is the only measured-profile code in the repository, so every other evidence artifact records no profile at all and capabilities.json assigns profiles by hand -- the condition KF-52's fix was supposed to remove. |
@@ -158,7 +158,30 @@ strong enough pattern to say the remaining rows deserve the same
 treatment, while remaining true that **none of them is evidence until
 reproduced** — the value of this file is the reproduction, not the claim.
 
-**Not yet triaged: 39 rows.** The highs among them are 4, 7, 10,
+### Third pass: the claim-inflation cluster
+
+Rows 17, 18, 19, 20, 21 and 26 closed as KF-80, KF-82, KF-81, KF-83,
+KF-78 and KF-79. **Running score on reproduction: 17 of 17.**
+
+These six were one defect wearing five faces: nothing bound a profile
+claim to an artifact recording that platform, so every document was free
+to say REF-HOST about a REF-DEV run, and three did — including the A1
+denial table, which is the load-bearing claim of the assurance case.
+ADR-060 records the structural fix, and `SUPPORTED` capabilities went
+10 → 8 with no change to the software.
+
+Two findings were understated by the finder. Row 21 named two
+capabilities; eight were affected. Row 18 described a scope error; the
+cited REF-HOST artifact contains no denial case at all, so the figure
+being promoted was not a weaker measurement but an absent one.
+
+Worth recording about method: three of the six corrections turned out to
+be **missing citations rather than false claims** — the REF-HOST evidence
+for `NETWORK_TELEMETRY_TRACEFS` and `NETWORK_SENSOR_LIVENESS` existed and
+was simply not cited. Reading the evidence before editing the claim is
+what separated those from the two that genuinely had none.
+
+**Not yet triaged: 33 rows.** The highs among them are 4, 7, 10,
 11, 15, 17, 18, 19, 20, 21 and 26. Rows 10, 11 and 7 concern network
 normalisation and egress assessment, which is where the delivery path
 already lost a capability claim (KF-65), and rows 17 to 21
