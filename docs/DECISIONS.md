@@ -1299,3 +1299,128 @@ against; `refvm.lima.yaml` is the pinned, reproducible replacement, and it
 mounts the source tree read-only so a run cannot rewrite the code it
 measures. Any x86_64 claim is now historical, and the assurance case must
 say so rather than implying the platform is still exercised.
+
+## ADR-062 — the in-kernel flow tier is a capability with per-platform adapters, and macOS gets a real one
+
+**Status**: accepted, V2-TEL-01.
+
+**Problem.** `NETWORK_TELEMETRY_EBPF` is `NOT_RUN`, and it is the only way
+to close the attribution window V2-REL-01 measured: 37 of 54 process starts
+could not be enriched because the process exited before `/proc` could be
+read, so a workload that connects and exits within milliseconds carries no
+uid. The capability is also misnamed. eBPF is a Linux mechanism; the
+requirement is *capture the connecting process's identity in the kernel, at
+the moment of the connect, without a userland race*. Naming the requirement
+after one operating system's implementation of it is the same error ADR-055
+forbids for profiles, one layer up.
+
+Separately, AGENTS.md declares macOS a first-class Tier 1 platform. The
+repository does not honour that. Three registered profiles (REF-DEV,
+REF-HOST, REF-VM) are all Linux, and exactly one source file under
+`annulon/` is platform-aware (`response/ipc.py`, the Darwin peer-credential
+path). The collectors are netlink and `/proc`; containment is nftables.
+Native macOS is undefined, unmeasured and unclaimed.
+
+**ALTERNATIVE_ANALYSIS.**
+
+*Required capability.* An ordered, kernel-emitted stream that binds a
+process identity (pid, and the uid in force at the time) to an outbound
+connection attempt and its destination, delivered without the observer
+having to read `/proc` or any other mutable userland state after the fact.
+
+*Why the current approach fails here.* `proc_connector` is netlink
+(`CN_IDX_PROC`) and `proc_poll` reads `/proc`. Neither exists on Darwin.
+eBPF does not exist on Darwin either, so the named implementation is
+unavailable, not merely inconvenient.
+
+| alternative | gives the capability? | cost / risk | testable? |
+|---|---|---|---|
+| EndpointSecurity (`libEndpointSecurity.dylib`) | **No.** Covers exec/fork/open and `UIPC_CONNECT` (unix domain); there is no TCP connect event | requires `com.apple.developer.endpoint-security.client`, an Apple-granted entitlement plus a signed system extension — owner authority we do not hold | would need a provisioning profile; not runnable here |
+| NetworkExtension `NEFilterDataProvider` | Yes — `sourceAppAuditToken` carries pid and pidversion at flow creation | same entitlement class plus a packaged system extension and user approval; also sits in the *enforcement* path, which would put the core on the data plane | not runnable here |
+| DTrace `syscall::connect:entry` | Partially | SIP restricts instrumenting signed/entitled binaries, so coverage is silently partial — the worst failure mode we have, a blind spot that reads as quiet; and it is a separate privileged tool whose text output we would parse | parseable but structurally incomplete |
+| `libproc` / `proc_pidfdinfo` polling | **No** | reproduces the exact race we are trying to remove | yes, and it is the negative control |
+| **BSM kernel audit via `/dev/auditpipe`** | **Yes** — `AUE_CONNECT` (32, class `nt`) carries `AUT_SUBJECT32` (auid, euid, ruid, pid, sid) and `AUT_SOCKINET32` (family, port, address) in one kernel-emitted record | root to read the device; enabling audit changes global host state; Apple has signalled deprecation; `audit_ioctl.h` is absent from the public SDK | **yes, and offline** — `libbsm`'s own token constructors produce real wire bytes in userland with no privilege, so the parser is tested against Apple-generated records rather than invented ones |
+
+*Recommended path: BSM.* It is the only alternative that supplies the
+capability without an entitlement we cannot obtain, and the only one whose
+wire format we can test against bytes the platform's own library produced.
+
+**Decision 1 — the capability is renamed to the requirement.**
+`NETWORK_TELEMETRY_EBPF` becomes `NETWORK_TELEMETRY_INKERNEL`, with
+per-platform adapters behind the existing `HostSensor` protocol and **one
+shared conformance suite** that every adapter must pass:
+
+    macOS     BSM kernel audit, /dev/auditpipe          <- this ADR
+    Linux     eBPF (or kprobe/tracepoint equivalent)    <- NOT_RUN
+    Windows   ETW kernel network + process correlation  <- NOT_IMPLEMENTED
+
+The old id is recorded as superseded rather than deleted, so the `NOT_RUN`
+history is not laundered into a `SUPPORTED` by a rename. A capability is
+claimed per platform; no adapter inherits another's evidence, exactly as
+ADR-055 requires of profiles.
+
+**Decision 2 — REF-MAC is a registered profile.**
+
+    REF-MAC   macOS on Apple silicon, native, no VM. Darwin kernel, real
+              root via the broker, BSM audit, pf. Tier 1 per AGENTS.md.
+
+**Decision 3 — one kernel interface serves both the process tier and the
+flow tier, and that is the reason to prefer it.** The same pipe carries
+`AUE_FORK` (2), `AUE_EXECVE` (23), `AUE_POSIX_SPAWN` (43190), `AUE_EXIT`
+(1) and the `setuid` family (class `pc`) alongside `AUE_CONNECT` (class
+`nt`). On Linux, the ordering of "this process started" against "this
+process connected" is an assumption across two independent sensors with
+independent queues. Here it is a property of a single kernel-ordered
+stream. The attribution window does not close because we added a faster
+sensor; it closes because the ordering stops being a race.
+
+`AUE_POSIX_SPAWN` is load-bearing and is the obvious porting hazard.
+`posix_spawn` is the dominant process-creation path on macOS, not the
+fallback it is on Linux. An adapter that handles only fork and exec would
+drop most process creation while reporting healthy — the KF-102 family,
+where a mis-recorded creation path yields universal ambiguity and the
+attribution refusal looks like the guard working correctly.
+
+**Decision 4 — reading telemetry and configuring audit are separate
+privileges, and the core gets neither.** Reading `/dev/auditpipe` requires
+root (`crw------- root:wheel`), unlike the Linux connector, which V2-REL-01
+measured working unprivileged. That difference must not quietly promote the
+core to root. Therefore:
+
+- *Enabling kernel auditing* is a documented, reversible host provisioning
+  step with global effect. It is never performed by the core, and never as
+  a side effect of starting a sensor.
+- *Opening the device* is done by the privileged broker, which passes a
+  **read-only file descriptor** to the core over the existing unix socket
+  (`SCM_RIGHTS`). The core can therefore read the stream and cannot
+  reconfigure, disable or redirect auditing — `auditon` and `setaudit_addr`
+  live in libSystem, not in the descriptor.
+
+This preserves the load-bearing property. A compromised core gains a
+read-only view of audit records it was already allowed to see, not the
+ability to turn auditing off. A sensor that cannot obtain the descriptor
+refuses to start and says so; it never falls back to polling while
+continuing to report the in-kernel tier.
+
+**Costs and risks, stated.**
+
+1. **Apple has signalled that the audit subsystem is deprecated.** There is
+   no `com.apple.auditd` launchd job on Darwin 27 — the binaries ship, the
+   service does not. The interface may be removed. Mitigation is the
+   adapter boundary itself: the conformance suite outlives the adapter, and
+   the entitled NetworkExtension path remains the documented successor if
+   the user ever holds a paid developer account.
+2. **`audit_ioctl.h` is not in the public SDK.** Per-pipe preselection
+   therefore depends on constants taken from the XNU source, which is an
+   undocumented interface. Treated under the AGENTS.md rule for
+   self-implemented infrastructure: the record parser is pure and gets
+   property, malformed-input, truncation, resource-bound and fuzz tests plus
+   golden fixtures, and the adapter degrades to global preselection — which
+   needs no ioctl — rather than guessing.
+3. **Enabling auditing is a global, observable change to the user's
+   machine.** It is reversible, it is documented, and it is not done
+   silently.
+4. **REF-MAC is not a Linux server.** It carries no Linux claim whatsoever.
+   Closing the attribution window on macOS does not close it on REF-VM;
+   `NETWORK_TELEMETRY_INKERNEL` stays `NOT_RUN` for Linux until a Linux
+   adapter passes the same suite.

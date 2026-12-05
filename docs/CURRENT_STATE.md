@@ -1560,3 +1560,108 @@ which is `NETWORK_TELEMETRY_EBPF` and remains `NOT_RUN`.
 This is aarch64. `REF-HOST` is frozen, so none of it carries an x86_64
 claim, and the eight unauthorized-request denials in the assurance case
 remain `REF-DEV`-only.
+
+## V2-TEL-01 — the in-kernel flow tier becomes a capability, and macOS gets an adapter
+
+**The capability was renamed, and its status was not changed by the
+rename.** `NETWORK_TELEMETRY_EBPF` is now
+`NETWORK_TELEMETRY_INKERNEL` (ADR-062). eBPF is a Linux mechanism; the
+requirement is *bind a process identity to an outbound connection using a
+record the kernel emitted at the connect, with no subsequent read of
+mutable userland state*. Earlier sections of this document use the old
+name; they are a log of what was true when written and are left as
+written. Per-platform adapter status lives in
+`annulon.collectors.inkernel.ADAPTERS`.
+
+    darwin   NOT_RUN           BSM kernel audit via /dev/auditpipe
+    linux    NOT_IMPLEMENTED   eBPF or kprobe equivalent
+    win32    NOT_IMPLEMENTED   ETW kernel network provider
+
+**REF-MAC is registered as a profile.** Native macOS on Apple silicon,
+no VM. Until this task the repository declared macOS a Tier 1 platform
+and had exactly one platform-aware source file (`response/ipc.py`, the
+Darwin peer-credential path); collectors were netlink and `/proc`, and
+containment was nftables. REF-MAC carries no Linux claim.
+
+**What was built.** A three-layer macOS adapter, privilege-free where it
+matters:
+
+| layer | module | privilege | assurance |
+|---|---|---|---|
+| wire format | `collectors/bsm/records.py` | none | 32 golden fixtures from Apple's libbsm; adversarial + fuzz; mutation 74/77 |
+| device | `collectors/bsm/auditpipe.py` | read-only fd | fault injection; mutation 29/31 |
+| sensor | `collectors/bsm/sensor.py` | none | mutation 63/63 |
+| contract | `collectors/inkernel.py` | — | shared conformance suite, all adapters |
+
+Every mutation survivor is named individually with its reason; none is
+averaged into a score.
+
+**Why BSM and not something else** (ADR-062 holds the full
+ALTERNATIVE_ANALYSIS). EndpointSecurity has no TCP connect event and
+needs an Apple-granted entitlement. NetworkExtension needs the same
+entitlement and sits in the enforcement path. DTrace is silently partial
+under SIP, which is the worst failure mode available — a blind spot that
+reads as quiet. BSM needs no entitlement, and its wire format can be
+tested offline against bytes the platform's own library produced.
+
+**The structural advantage, stated precisely.** One pipe carries
+`AUE_FORK`, `AUE_EXECVE`, `AUE_POSIX_SPAWN`, `AUE_EXIT` and the `setuid`
+family alongside `AUE_CONNECT`. On Linux the ordering of "this process
+started" against "this process connected" is an assumption across two
+sensors with independent queues; here it is a property of one
+kernel-ordered stream. The attribution window does not close because the
+sensor got faster — it closes because the ordering stops being a race.
+
+**The privilege split is the load-bearing part.** `/dev/auditpipe` is
+`crw------- root:wheel`, unlike the Linux connector, which V2-REL-01
+measured working unprivileged. That difference must not promote the core
+to root, so: the broker opens the device and passes a **read-only
+descriptor**; the core reads the stream and cannot reconfigure, disable or
+redirect auditing. Enabling kernel auditing is a separate, documented,
+reversible host provisioning step that the core never performs.
+
+### Status: NOT_RUN, and that is the honest word
+
+No audit record has been read from the real device. Reading it needs root
+and the audit subsystem enabled, and on Darwin 27 there is no
+`com.apple.auditd` launchd job — the binaries ship, the service does not.
+The conformance suite passing is a static, injected result. It is
+`SUPPORTED_BY_STATIC_ANALYSIS` for the parsing and normalisation layers
+and `NOT_RUN` for the capability, and a test
+(`test_the_registry_does_not_overclaim`) fails if any adapter is set to
+`VERIFIED` without that being changed deliberately.
+
+**What the live run must settle:**
+
+1. whether `AUE_CONNECT` records actually arrive on the pipe;
+2. the reconstructed auditpipe ioctl request numbers — the `_IOC`
+   *encoding* is verified against four real Darwin constants from the
+   standard library, but `bsm/audit_ioctl.h` is absent from the public
+   SDK, so the audit-specific request numbers are a hypothesis;
+3. whether the kernel's drop counter is readable, which decides whether
+   this tier can ever attest completeness;
+4. KF-107, the IPv6 destination port byte order;
+5. whether a process that connects and exits within microseconds is
+   attributed — the actual point of the tier.
+
+### Defects found and closed
+
+| KF | defect |
+|---|---|
+| KF-107 | libbsm omits an IPv6 port byte-order conversion it applies elsewhere; open, needs a kernel record to arbitrate |
+| KF-108 | the parser's loop-termination guard could never fire |
+| KF-109 | a hostile argument count could consume the record trailer |
+| KF-110 | a bounded drain would have discarded valid records as corruption under load |
+
+### macOS is not finished
+
+The in-kernel tier is one of four things REF-MAC needs. Still absent:
+
+* **containment** — `response/nftables.py` is Linux-only. The macOS
+  equivalent is `pf` with an anchor we own, and it does not exist.
+* **the broker's descriptor handover** — `SCM_RIGHTS` passing of the
+  audit descriptor is designed in ADR-062 and not yet implemented; the
+  sensor accepts a descriptor, and nothing passes it one.
+* **the process table fed from BSM** — the sensor emits the right event
+  vocabulary, but no agent wiring consumes it on Darwin.
+* **the live run**, above.

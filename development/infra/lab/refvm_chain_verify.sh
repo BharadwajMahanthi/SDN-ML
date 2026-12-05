@@ -219,7 +219,7 @@ record = {
             "Attribution is CORRELATED, never INSTANCE_BOUND: the table "
             "captures at process start and reads /proc shortly after, so the "
             "residual race only an in-kernel capture closes remains open "
-            "(NETWORK_TELEMETRY_EBPF, NOT_RUN).",
+            "(NETWORK_TELEMETRY_INKERNEL, NOT_RUN).",
 }
 pathlib.Path(sys.argv[1]).write_text(
     json.dumps(record, indent=2, sort_keys=True) + "\n")

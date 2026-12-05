@@ -328,7 +328,8 @@ class Chain:
     and the `/proc` read is milliseconds rather than seconds. That does not
     close the race — a process can still connect and exit inside one drain
     interval — and the residual gap is exactly what an in-kernel start time
-    would remove. It is the strongest argument for the `NETWORK_TELEMETRY_EBPF`
+    would remove. It is the strongest argument for the
+    `NETWORK_TELEMETRY_INKERNEL`
     tier, and it stays recorded as a limitation rather than being smoothed
     over by a slower workload.
     """

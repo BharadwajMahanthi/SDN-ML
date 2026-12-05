@@ -1,0 +1,428 @@
+{
+  "$comment": "Golden BSM fixtures. Bytes under provenance 'libbsm' were produced by Apple's own token serialisers via au_close_token and au_close_buffer, so they test our parser against the platform's writer rather than against our reading of the format. Regenerate with development/tests/collectors/bsm/generate_fixtures.py on macOS. Do not hand-edit the hex.",
+  "generated_on": "darwin",
+  "cases": [
+    {
+      "name": "subject32",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 36,
+        "pid": 4242,
+        "audit_uid": 501,
+        "effective_uid": 501,
+        "effective_gid": 20,
+        "real_uid": 501,
+        "real_gid": 20,
+        "session_id": 100001
+      },
+      "note": "",
+      "hex": "24000001f5000001f500000014000001f50000001400001092000186a10000000000000000"
+    },
+    {
+      "name": "subject32_ex_ipv6",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 122,
+        "pid": 777,
+        "audit_uid": 501,
+        "terminal_address": "2001:db8::1"
+      },
+      "note": "the _EX variants carry the address length in-stream; this is the token a hostile writer would use to walk a parser off the record",
+      "hex": "7a000001f5000001f500000014000001f50000001400000309000186a1000000000000001020010db8000000000000000000000001"
+    },
+    {
+      "name": "subject32_unset_auid",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 36,
+        "pid": 9,
+        "audit_uid": 4294967295,
+        "unset_audit_uid": true
+      },
+      "note": "-1 is BSM's 'no audit identity'. It must not normalise to 0, which is root.",
+      "hex": "24ffffffff000001f500000014000001f50000001400000009000186a10000000000000000"
+    },
+    {
+      "name": "process32",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 38,
+        "sets_subject": false
+      },
+      "note": "a PROCESS token is the target of an action, not its actor; it must never become the attribution",
+      "hex": "260000000000000000000000000000000000000000000004d2000000000000000000000000"
+    },
+    {
+      "name": "sockinet32",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 128,
+        "address": "192.0.2.77",
+        "port": 8080
+      },
+      "note": "",
+      "hex": "8000021f90c000024d"
+    },
+    {
+      "name": "sockinet128",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 129,
+        "address": "2001:db8::dead:beef",
+        "port_disputed": {
+          "big_endian": 47873,
+          "byte_swapped": 443,
+          "intended": 443
+        }
+      },
+      "note": "libbsm omits the port byte-order conversion here that it applies to sock_inet32 and socket_ex; unresolved until a kernel record arbitrates (KF-107)",
+      "hex": "81001ebb0120010db80000000000000000deadbeef"
+    },
+    {
+      "name": "sockunix",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 130,
+        "path": "/var/run/annulon.sock",
+        "is_unix_domain": true
+      },
+      "note": "",
+      "hex": "8200012f7661722f72756e2f616e6e756c6f6e2e736f636b00"
+    },
+    {
+      "name": "socket_ex_ipv4",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 127,
+        "address": "198.51.100.3",
+        "port": 9000,
+        "local_address": "10.0.0.5",
+        "local_port": 51000,
+        "socket_type": 2
+      },
+      "note": "carries both ends of the flow in one token",
+      "hex": "7f000200020004c7380a0000052328c6336403"
+    },
+    {
+      "name": "socket_ex_dgram",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 127,
+        "address": "198.51.100.3",
+        "port": 9000,
+        "socket_type": 1
+      },
+      "note": "BSM socket types are not the platform's SOCK_* values; libbsm maps SOCK_DGRAM (2 on Darwin) to BSM 1",
+      "hex": "7f000200010004c7380a0000052328c6336403"
+    },
+    {
+      "name": "return32_ok",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 39,
+        "return_status": 0,
+        "succeeded": true
+      },
+      "note": "",
+      "hex": "270000000000"
+    },
+    {
+      "name": "return32_refused",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 39,
+        "return_status": 13,
+        "succeeded": false
+      },
+      "note": "a refused connect is still an observation and must not be filtered out",
+      "hex": "270d0000000d"
+    },
+    {
+      "name": "return64_ok",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 114,
+        "return_status": 0,
+        "succeeded": true
+      },
+      "note": "",
+      "hex": "72000000000000000000"
+    },
+    {
+      "name": "exit_token",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 82,
+        "exit_status": 0
+      },
+      "note": "",
+      "hex": "520000000000000000"
+    },
+    {
+      "name": "path",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 35,
+        "record_path": "/usr/bin/curl"
+      },
+      "note": "",
+      "hex": "23000e2f7573722f62696e2f6375726c00"
+    },
+    {
+      "name": "text",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 40,
+        "texts": [
+          "annulon-test"
+        ]
+      },
+      "note": "",
+      "hex": "28000d616e6e756c6f6e2d7465737400"
+    },
+    {
+      "name": "opaque",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 41
+      },
+      "note": "",
+      "hex": "29000401020304"
+    },
+    {
+      "name": "arg32",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 45,
+        "arguments": [
+          [
+            1,
+            7,
+            "fd"
+          ]
+        ]
+      },
+      "note": "",
+      "hex": "2d01000000070003666400"
+    },
+    {
+      "name": "arg64",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 113,
+        "arguments": [
+          [
+            2,
+            3735928559,
+            "addr"
+          ]
+        ]
+      },
+      "note": "",
+      "hex": "710200000000deadbeef00056164647200"
+    },
+    {
+      "name": "iport",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 44
+      },
+      "note": "",
+      "hex": "2cfb20"
+    },
+    {
+      "name": "seq",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 47
+      },
+      "note": "",
+      "hex": "2f00000063"
+    },
+    {
+      "name": "in_addr",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 42
+      },
+      "note": "",
+      "hex": "2acb007105"
+    },
+    {
+      "name": "in_addr_ex",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 126
+      },
+      "note": "",
+      "hex": "7e0000001020010db8000000000000000000000002"
+    },
+    {
+      "name": "exec_args",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 60,
+        "exec_args": [
+          "curl",
+          "-s",
+          "http://example.test"
+        ]
+      },
+      "note": "",
+      "hex": "3c000000036375726c002d7300687474703a2f2f6578616d706c652e7465737400"
+    },
+    {
+      "name": "identity",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 237,
+        "signing_id": "com.apple.curl",
+        "team_id": "TEAMID1234"
+      },
+      "note": "a signing id is a claim the record carries, never a verification this parser performed",
+      "hex": "ed00000001000f636f6d2e6170706c652e6375726c0000000b5445414d49443132333400000014000102030405060708090a0b0c0d0e0f10111213"
+    },
+    {
+      "name": "record_connect_ipv4",
+      "kind": "record",
+      "provenance": "libbsm",
+      "event": 32,
+      "expect": {
+        "event": 32,
+        "event_name": "CONNECT",
+        "pid": 4242,
+        "effective_uid": 501,
+        "address": "192.0.2.77",
+        "port": 8080,
+        "attributable": true,
+        "succeeded": true
+      },
+      "note": "the record this whole tier exists to produce: identity bound to a destination, by the kernel, at the connect",
+      "hex": "140000004d0b002000006b1469780000024424000001f5000001f500000014000001f50000001400001092000186a100000000000000008000021f90c000024d27000000000013b1050000004d"
+    },
+    {
+      "name": "record_connect_ipv6_refused",
+      "kind": "record",
+      "provenance": "libbsm",
+      "event": 32,
+      "expect": {
+        "event": 32,
+        "pid": 4243,
+        "address": "2001:db8::dead:beef",
+        "attributable": true,
+        "succeeded": false
+      },
+      "note": "port omitted deliberately: see the sockinet128 token case and KF-107",
+      "hex": "14000000590b002000006b1469780000024424000001f5000001f500000014000001f50000001400001093000186a1000000000000000081001ebb0120010db80000000000000000deadbeef270d0000000d13b10500000059"
+    },
+    {
+      "name": "record_execve",
+      "kind": "record",
+      "provenance": "libbsm",
+      "event": 23,
+      "expect": {
+        "event": 23,
+        "event_name": "EXECVE",
+        "pid": 5150,
+        "path": "/usr/bin/curl",
+        "exec_args": [
+          "curl",
+          "http://example.test"
+        ]
+      },
+      "note": "",
+      "hex": "14000000730b001700006b1469780000024424000001f5000001f500000014000001f5000000140000141e000186a1000000000000000023000e2f7573722f62696e2f6375726c003c000000026375726c00687474703a2f2f6578616d706c652e746573740027000000000013b10500000073"
+    },
+    {
+      "name": "record_posix_spawn",
+      "kind": "record",
+      "provenance": "libbsm",
+      "event": 43190,
+      "expect": {
+        "event": 43190,
+        "event_name": "POSIX_SPAWN",
+        "pid": 5151,
+        "path": "/bin/sh"
+      },
+      "note": "the dominant process-creation path on macOS; an adapter that handles only fork and exec misses most creation while reporting healthy (ADR-062)",
+      "hex": "140000004f0ba8b600006b1469780000024424000001f5000001f500000014000001f5000000140000141f000186a100000000000000002300082f62696e2f73680027000000000013b1050000004f"
+    },
+    {
+      "name": "record_setuid",
+      "kind": "record",
+      "provenance": "libbsm",
+      "event": 200,
+      "expect": {
+        "event": 200,
+        "event_name": "SETUID",
+        "pid": 5152,
+        "audit_uid": 501,
+        "effective_uid": 0
+      },
+      "note": "audit_uid survives the transition and effective_uid does not; collapsing them would erase the escalation",
+      "hex": "14000000500b00c800006b1469780000024424000001f50000000000000014000000000000001400001420000186a100000000000000002d010000000000047569640027000000000013b10500000050"
+    },
+    {
+      "name": "record_exit",
+      "kind": "record",
+      "provenance": "libbsm",
+      "event": 1,
+      "expect": {
+        "event": 1,
+        "event_name": "EXIT",
+        "pid": 5153
+      },
+      "note": "",
+      "hex": "140000004d0b000100006b1469780000024424000001f5000001f500000014000001f50000001400001421000186a1000000000000000052000000000000000027000000000013b1050000004d"
+    },
+    {
+      "name": "record_minimal_no_tokens",
+      "kind": "record",
+      "provenance": "libbsm",
+      "event": 32,
+      "expect": {
+        "event": 32,
+        "attributable": false,
+        "size": 25
+      },
+      "note": "the smallest well-formed record; 18-byte header + 7-byte trailer, which is exactly the parser's minimum",
+      "hex": "14000000190b002000006b1469780000024413b10500000019"
+    },
+    {
+      "name": "record_no_subject",
+      "kind": "record",
+      "provenance": "libbsm",
+      "event": 32,
+      "expect": {
+        "event": 32,
+        "attributable": false
+      },
+      "note": "a record with no subject token yields no attribution and says so, rather than guessing",
+      "hex": "14000000280b002000006b146978000002448000021f90c000024d27000000000013b10500000028"
+    }
+  ]
+}

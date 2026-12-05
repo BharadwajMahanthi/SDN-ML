@@ -17,7 +17,8 @@ of the connect, which is strictly better and removes the last race. It also
 costs a compiler, BTF and a maintained probe. This reuses a sensor that has
 already been physically validated on the reference profile and needs
 nothing new — so it is what the evidence supports building now, and
-`NETWORK_TELEMETRY_EBPF` stays an honest NOT_RUN rather than a plan nobody
+`NETWORK_TELEMETRY_INKERNEL` (ADR-062; named for eBPF until then) stays
+an honest NOT_RUN rather than a plan nobody
 has measured.
 
 **PID reuse is handled by generation, not by hope.** The table keeps a short

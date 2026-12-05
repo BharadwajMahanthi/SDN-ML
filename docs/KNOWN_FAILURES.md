@@ -2614,3 +2614,159 @@ claimed as fixed. **The figure is not 60%.** Two of the mutations that
 matter — the fork/exec split and the reuse-boundary refusal — are killed,
 and the eight above are accounted for individually, which is the only form
 this number is allowed to take.
+
+### KF-107 — libbsm and the format disagree on an IPv6 port, and only the kernel can settle it
+
+`au_to_sock_inet32` and `au_to_socket_ex` emit socket ports that read
+correctly as big-endian, which is what a network-byte-order format
+specifies. `au_to_sock_inet128` does not: it copies `sin6_port` with no
+conversion, so for port 443 it emits `0xbb01` where every other socket
+token emits `0x01bb`.
+
+This was found by generating golden fixtures with Apple's own libbsm and
+discovering that the IPv6 record would not round-trip while the IPv4 one
+did. The temptation was to byte-swap that one token until the suite went
+green. That would have been the wrong layer: **libbsm is a userland
+writer, and the sensor does not read from libbsm.** The kernel writes
+audit records from its own implementation in `audit_bsm.c`. Tuning the
+parser to match a library we never read from, and then calling IPv6
+destination ports verified, would have been a measurement of the wrong
+thing.
+
+Resolution: the parser reads every port big-endian, as the format
+specifies. The fixture records both candidate values under
+`port_disputed` and asserts neither as correct. The IPv6 *address*
+decodes unambiguously either way, so the limitation is narrow — an IPv6
+destination is still attributable, only its port is unconfirmed.
+
+Status: open, and resolvable only by capturing a real kernel IPv6 connect
+record. `NETWORK_TELEMETRY_INKERNEL` must not claim IPv6 port fidelity
+until then.
+
+**Family.** A claim resting on a stand-in for the real source (§55, and
+the "no fakes in the delivery path" rule). The generalisation: wherever a
+fixture is produced by something other than the component we actually
+read from, the fixture validates our agreement with the *generator*, not
+with the source. That is still worth having — it caught three real bugs
+here — but what it licenses is narrower than it appears.
+
+### KF-108 — the loop-termination guard could never fire
+
+`parse_record`'s token loop carried an explicit forward-progress check:
+
+    before = reader.pos
+    next_token = reader.u8()        # pos is now before + 1
+    ...
+    if reader.pos <= before:
+        raise BsmParseError("token consumed nothing")
+
+`before` was captured *before* the token id was read, and reading the id
+always consumes a byte, so `reader.pos` was unconditionally greater than
+`before`. The guard could not reach its failing branch under any input.
+
+Found by mutation testing: both the comparison mutation and the
+body-deletion mutation survived, which is the signature of a dead
+predicate.
+
+A guard that cannot fire is worse than no guard, because it states that
+the invariant is enforced at that line when it is really structural —
+`remaining` is checked at the top of the loop and the id read strictly
+decreases it. A later reader trusting the guard might add a decoder that
+genuinely consumes nothing and assume it was covered.
+
+Resolution: the guard was removed and termination is demonstrated by a
+test that parses a 200-token record, with a comment stating why progress
+is structural.
+
+Status: closed.
+
+**Family.** KF-56 — a predicate that cannot reach one of its two
+outcomes. Third instance in this project. The generalisation being
+tested: every guard in security-critical code must have a test that
+reaches its failing branch, and if none can be written, the guard is
+either dead or the invariant lives elsewhere.
+
+### KF-109 — a hostile argument count could spend the trailer reserve
+
+`_read_exec_args` bounded an attacker-influenced string count against
+`reader.remaining`, with a comment stating that a declared four billion
+arguments "must cost nothing". `remaining` runs to the end of the record,
+trailer included, so a count that exceeded the token content but fitted
+within the trailer's 7 bytes passed the check and consumed the trailer as
+string content. Parsing then resumed inside what was left of it.
+
+The record was still refused — several bytes later, as an unknown token,
+with a diagnostic naming the wrong offset — so this was never a
+misattribution. But the bound did not mean what it said, and a decoder
+that can eat the structure delimiting the record is one decoder away from
+being able to eat the next record's header.
+
+Found by a boundary test written to kill a mutation survivor, which is
+the sequence working as intended: mutation pointed at the predicate, and
+writing the test to reach its boundary exposed that the predicate was
+wrong rather than merely untested.
+
+Resolution: `_TRAILER_SIZE` is named once and reserved. The count is
+bounded against `remaining - _TRAILER_SIZE`, and a test asserts that no
+successfully parsed record ends on anything but a trailer token,
+whatever the declared count.
+
+Status: closed.
+
+**Family.** §52 — a check narrower than the claim it is written under.
+The generalisation: every bound expressed against "bytes remaining" must
+state which bytes are already owed to something else.
+
+### KF-110 — a bounded drain would have discarded valid records as corruption
+
+`AuditPipe.drain` reads a chunk, parses as many records as the caller
+asked for, and carries the remainder to the next call. The first version
+decided what the remainder *was* by measuring it:
+
+    if len(remainder) > self.MAX_CARRY:
+        self.desyncs += 1
+        self._carry = b""          # discard
+    else:
+        self.partial_tails += 1
+        self._carry = remainder
+
+There are two reasons a remainder exists, and length cannot tell them
+apart:
+
+* **truncation** — the tail is a prefix of one incomplete record, so it
+  is structurally smaller than `MAX_RECORD_SIZE`. Carrying it over is
+  right.
+* **the record limit** — the tail is whole, valid, unparsed records, up
+  to a full `READ_CHUNK` of them. Discarding it destroys good telemetry.
+
+Under load, which is when a bounded drain actually binds, the second case
+is the normal one. A `drain(limit=1)` against a full read chunk would
+have dropped roughly 1700 records per call and recorded the loss as a
+*desynchronised stream* — so the sensor would have reported a framing
+fault, and an operator would have gone looking for corruption that was
+never there while the real cause was its own backpressure.
+
+The guard was also unreachable for the case it named. A truncated tail
+cannot exceed `MAX_RECORD_SIZE`, so the desynchronisation branch could
+only ever be entered by the limit case it then mishandled.
+
+Resolution: `_parse` returns *why* it stopped — `complete`, `truncated`,
+`limit` or `error` — and the caller branches on the reason rather than on
+the length. Nothing is ever discarded to keep the buffer small; instead
+`drain` applies backpressure, parsing what it already holds rather than
+reading more from the device while the buffer is full. A separate defect
+found alongside it: the early return on an idle pipe discarded the carry
+buffer, losing any record split across two reads whenever the next read
+was slow.
+
+Found by writing a test for the desynchronisation branch and discovering
+it could not be reached by the condition it described.
+
+Status: closed.
+
+**Family.** Two at once. §52 — a check narrower than its claim, here a
+length test standing in for a cause it cannot observe. And KF-108/KF-56 —
+a branch that cannot be reached by the condition it names. The
+generalisation being tested: wherever code infers *why* something
+happened from a measurement of *what* is left over, the reason must be
+returned by the thing that knows it.

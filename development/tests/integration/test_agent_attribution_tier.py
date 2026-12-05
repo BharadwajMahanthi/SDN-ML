@@ -265,29 +265,101 @@ class TestInstanceBoundIsNotClaimedByAnyProductionPath:
     The contract defines it as a start time captured at or near the moment
     of the event. The process table captures at process *start* and reads
     `/proc` shortly after, which leaves the residual race only an in-kernel
-    capture closes -- that is `NETWORK_TELEMETRY_EBPF`, an honest NOT_RUN.
+    capture closes -- that is `NETWORK_TELEMETRY_INKERNEL` (ADR-062,
+    formerly named after eBPF), still NOT_RUN on every platform.
+
+    The macOS BSM adapter added in V2-TEL-01 does not change this. It
+    removes the `/proc` join for the *uid*, but `AUT_SUBJECT32` carries no
+    process start time or generation, so a reused pid remains
+    indistinguishable and its ceiling is `CORRELATED`.
 
     So no production path may emit it, and a later session must not promote
     table hits to it in order to make a report look stronger. That would be
-    indistinguishable, in the output, from having built the eBPF tier.
+    indistinguishable, in the output, from having built the in-kernel tier.
     """
 
-    def test_no_module_assigns_instance_bound(self):
+    def test_no_module_uses_instance_bound(self):
+        """Checked against the parsed module rather than its text.
+
+        A line-level grep was the original form, and it had the wrong
+        failure modes in both directions. It flagged prose *documenting*
+        that the tier is not claimed -- which is the statement we want
+        written down -- and it would have passed a real assignment that
+        happened to share a line with an explanatory word.
+
+        The AST sees uses and not prose: a docstring or comment mentioning
+        the name produces no `Attribute` or `Name` node for it, while every
+        genuine reference does. String literals are checked too, so the
+        enum cannot be reached by value as `AttributionConfidence(
+        "instance_bound")`.
+        """
+        import ast
+
         offenders = []
         for path in SRC.rglob("*.py"):
-            for number, line in enumerate(
-                    path.read_text().splitlines(), start=1):
-                if "INSTANCE_BOUND" not in line:
-                    continue
-                # The enum's own definition and the membership test that
-                # makes it sufficient are the two legitimate mentions.
-                if path.name == "contract.py":
-                    continue
-                offenders.append(f"{path.relative_to(SRC)}:{number}: {line.strip()}")
+            # The enum's own definition and the membership test that makes
+            # it sufficient are the two legitimate uses.
+            if path.name == "contract.py":
+                continue
+            try:
+                tree = ast.parse(path.read_text())
+            except SyntaxError as exc:            # pragma: no cover
+                offenders.append(f"{path.relative_to(SRC)}: unparseable: {exc}")
+                continue
+            for node in ast.walk(tree):
+                where = getattr(node, "lineno", "?")
+                if isinstance(node, ast.Attribute) and (
+                        node.attr == "INSTANCE_BOUND"):
+                    offenders.append(
+                        f"{path.relative_to(SRC)}:{where}: attribute access")
+                elif isinstance(node, ast.Name) and (
+                        node.id == "INSTANCE_BOUND"):
+                    offenders.append(
+                        f"{path.relative_to(SRC)}:{where}: name reference")
+                elif isinstance(node, ast.Constant) and isinstance(
+                        node.value, str) and (
+                            node.value == "instance_bound"):
+                    offenders.append(
+                        f"{path.relative_to(SRC)}:{where}: enum value "
+                        f"literal")
         assert not offenders, (
             "INSTANCE_BOUND is reserved for the in-kernel capture tier "
-            "(NETWORK_TELEMETRY_EBPF, NOT_RUN); these paths reference it: "
+            "(NETWORK_TELEMETRY_INKERNEL, NOT_RUN); these paths use it: "
             + "; ".join(offenders))
+
+    def test_the_guard_would_catch_a_real_assignment(self):
+        """A guard that cannot fail is worth nothing (KF-56, KF-108).
+
+        The AST check is exercised against source that does what the
+        guard forbids, so the mechanism is demonstrated rather than
+        assumed.
+        """
+        import ast
+
+        def offending(source: str) -> bool:
+            tree = ast.parse(source)
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Attribute) and (
+                        node.attr == "INSTANCE_BOUND"):
+                    return True
+                if isinstance(node, ast.Name) and (
+                        node.id == "INSTANCE_BOUND"):
+                    return True
+                if isinstance(node, ast.Constant) and (
+                        node.value == "instance_bound"):
+                    return True
+            return False
+
+        assert offending(
+            "c = AttributionConfidence.INSTANCE_BOUND") is True
+        assert offending(
+            'c = AttributionConfidence("instance_bound")') is True
+        assert offending("from x import INSTANCE_BOUND; c = INSTANCE_BOUND")
+        # Prose must not trip it, or the honest documentation of the
+        # limitation becomes un-writable.
+        assert offending(
+            '"""Attribution is CORRELATED, never INSTANCE_BOUND."""') is False
+        assert offending("# INSTANCE_BOUND is not claimed here") is False
 
     def test_the_tier_is_still_defined_and_still_sufficient(self):
         """Reserving it must not mean deleting it."""
