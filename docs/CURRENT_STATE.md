@@ -1665,3 +1665,28 @@ The in-kernel tier is one of four things REF-MAC needs. Still absent:
 * **the process table fed from BSM** — the sensor emits the right event
   vocabulary, but no agent wiring consumes it on Darwin.
 * **the live run**, above.
+
+### A governance-tool fix fell out of this work
+
+`check_secrets` failed on the new parser with `assigned_secret`, because
+"token" is in the credential keyword list and is also BSM's name for
+every structural element of its wire format. Two of the four findings
+were a genuine defect: `_is_reference_chain` exempts code that *refers*
+to a secret, but required each dotted segment to pass `_IDENTIFIERISH`,
+which rejects a method name carrying a digit without a separator. So
+`reader.read()` was exempt and `reader.u8()` was not, for no reason
+relating to secrets.
+
+Fixed where a call or subscript suffix is present, since that is what
+proves the value is code — a literal credential cannot contain a
+parenthesis. The narrowing is confined to that case: widening
+`_IDENTIFIERISH` would also loosen the entropy rule, and relaxing the
+bare dotted case would exempt `password = hunter2.longvalue.trustno1`.
+Tests assert both directions, including the KF-70 dotted-AWS-key
+regression.
+
+The annotation over-fire (`token: bytes`) is **open**, recorded in
+KF-111, and currently escapes detection only by accident of length. The
+Annulon source was reworded rather than the rule widened; renaming the
+format's own terms to appease the scanner was rejected, because it would
+make the source lie about what it parses.
