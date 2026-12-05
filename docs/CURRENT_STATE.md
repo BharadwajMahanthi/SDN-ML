@@ -1697,3 +1697,42 @@ currently escapes detection only by accident of length. The
 Annulon source was reworded rather than the rule widened; renaming the
 format's own terms to appease the scanner was rejected, because it would
 make the source lie about what it parses.
+
+### The live run is one authorized command
+
+`development/infra/lab/refmac_audit_probe.sh` is the experiment that
+moves the darwin adapter off `NOT_RUN`, or shows it cannot be moved. It
+needs root, so it cannot be run from an agent session without the
+machine owner's password:
+
+    sudo bash development/infra/lab/refmac_audit_probe.sh
+
+It answers the five things the offline suite structurally cannot:
+
+1. do `AUE_CONNECT` records arrive on `/dev/auditpipe` at all;
+2. are the reconstructed auditpipe ioctl request numbers correct;
+3. is the kernel's drop counter readable — the single answer that decides
+   whether this tier can ever attest completeness, or whether absence
+   from it proves nothing permanently;
+4. KF-107, what byte order the *kernel* uses for an IPv6 port;
+5. whether a process that connects and exits within microseconds is
+   attributed, which is the entire point of the tier.
+
+It carries a positive control — the destination is a real listener, so
+the experiment can fail; V2-REL-01 initially aimed at an unroutable
+TEST-NET-3 address and measured nothing — and it runs 20 connect-and-exit
+workloads against 1 long-lived one, so a result of "20 of 20 attributed"
+is distinguishable from "the easy case worked".
+
+**What it changes on the machine, and how it is put back.** It creates
+`/etc/security/audit_control` (absent by default; only a `.example`
+ships), starts `auditd` directly, enables kernel auditing, and writes
+audit trails to a probe-specific directory under `/var/audit` rather than
+the system default. Cleanup runs from a trap, so it also runs on failure
+or interrupt: auditing terminated, `auditd` stopped, the control file
+removed or restored from backup, the trail directory deleted. Nothing
+persists across a reboot even if cleanup is skipped entirely, because no
+launchd job is installed.
+
+Until it runs, `NETWORK_TELEMETRY_INKERNEL` is `NOT_RUN` on every
+platform and nothing here may be cited as evidence.
