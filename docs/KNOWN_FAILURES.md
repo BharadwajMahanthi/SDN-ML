@@ -2204,3 +2204,413 @@ real**.
   will trip the entropy rule, and the identifier should move, not the rule.**
   Keep IAM statement ids, resource logical names and similar under ~26
   characters, or give them separators.
+
+## Defects found moving the reference platform and wiring the process tier (V2-REL-01)
+
+The platform change is ADR-061. Two of these defects were latent only
+because the EC2 host existed; the rest are in the shipped agent's own entry
+point and were found by mutation testing, not by reading.
+
+### KF-94 — a distribution name satisfied a reference-profile claim
+
+`_PROFILE_MARKERS["REF-HOST"]` in `tools/verify_all.py` was
+`("ref-host", "-aws", "ubuntu")`. A marker is matched against everything an
+artifact records about its platform, so the bare string `ubuntu` was enough.
+
+Measured, before any change:
+
+    artifact platform text                          attributed to
+    {"notes": "built on ubuntu"}                    REF-HOST
+    linuxkit kernel + image ubuntu:24.04            REF-DEV *and* REF-HOST
+    7.0.0-1012-aws, x86_64, REF-HOST/ubuntu-ec2     REF-HOST
+
+The second row is the defect in one line: `check_capability_profiles` exists
+to stop a REF-DEV result claiming REF-HOST — the promotion ADR-055 forbids —
+and it could be satisfied by a REF-DEV result. No new platform was needed to
+reach it; an Ubuntu container was enough, and the check reported
+`8 SUPPORTED capability claim(s) match their artifacts' recorded platforms`
+throughout.
+
+Not live in the sense that mattered: all fifteen artifacts attribute
+identically under strict markers, so no current claim rested on it. It would
+have become live immediately, because REF-VM is Ubuntu.
+
+Fix: a marker names a kernel flavour or an explicit profile label, never a
+distribution. `REF-HOST` is `("ref-host", "-aws")`, `REF-VM` is
+`("ref-vm", "ubuntu-lima")`. Generalised: **a platform marker must be a
+string only one platform can produce.** A distribution, a package version
+and a language runtime all fail that test.
+
+### KF-95 — the architecture in an evidence label came from the userland, not the kernel
+
+`detect_profile()` built its label with `os.uname().machine`, which reports
+the architecture of the *calling userland*. Emulation rewrites it. Measured
+on the development machine:
+
+    docker run --platform linux/amd64 alpine uname -m  ->  x86_64
+    docker run --platform linux/amd64 alpine uname -r  ->  6.12.76-linuxkit
+    /proc/cpuinfo in that container                    ->  x86 fields,
+                                                           "VirtualApple"
+
+So there is no cheap in-process source that contradicts it: cpuinfo is
+rewritten to match. The existing `linuxkit` branch catches that one case by
+kernel release, which is why this was latent rather than live — the only
+branch that *used* `machine` in a reference-profile name was the EC2 one.
+
+The live form is what the obvious REF-VM implementation would have been.
+Measured, with a branch written in the style of the three already there:
+
+    if release.endswith("-generic"):
+        return f"REF-VM/ubuntu-lima-{u.machine}"
+    # emulated amd64 userland on the aarch64 REF-VM kernel:
+    #   -> REF-VM/ubuntu-lima-x86_64
+
+An x86_64 reference-profile claim from an aarch64 kernel — and since losing
+REF-HOST is exactly what removed x86_64 from the project, that is precisely
+the claim someone would want and precisely the one that would be false.
+
+Fix: the architecture is not inferred in-process when something outside it
+has recorded one. `/etc/annulon/profile.json` is written by the VM's boot
+provisioner, as root, outside any emulated process; `detect_profile()`
+cross-checks kernel release and machine against it and returns
+`unclassified/attestation-disagreement` rather than preferring either side.
+Generalised: **a claim about where a measurement was taken must not be
+produced by the process being measured.** Same shape as ADR-054, where the
+detector does not decide its own collection health.
+
+Rejected: writing the attestation once at image build. A kernel upgrade then
+makes it disagree with the running kernel, and the refusal fires on
+maintenance rather than on a real problem. It is rewritten every boot.
+
+### KF-96 — the shipped agent's containment-proposal predicates were untested
+
+Mutation testing of `development/src/annulon/cli/agent.py` against every
+test directory that mentions containment (`integration`, `detect`,
+`response`) left three predicates in `turn()` undetected:
+
+    if finding.assessments[-1].outcome is not AssessmentOutcome.SUPPORTED:
+    if not self.propose:
+    if proposal.request is None:
+
+Broadening the test selection changed nothing, which is the finding: no test
+in the repository exercised the path from a finding to a broker request in
+the shipped entry point. What each inversion does:
+
+* the first proposes containment for findings the detector declined to
+  support — an action on evidence that does not carry it;
+* the second makes an agent deployed with `propose_containment: false`
+  propose containment, and an agent deployed to act observe instead.
+  Observe-only is the posture an operator picks when they do not yet trust
+  the detector, and it was enforced by one untested `not`;
+* the third hands `None` to the broker.
+
+The broker decides independently, so none of these is arbitrary privileged
+execution — that boundary is doing its job. "The broker would have caught
+it" is not a reason to leave the core's own predicate untested, because the
+two-independent-limits design in `ContainmentPolicy`'s own docstring only
+holds if both limits work.
+
+Fix: `development/tests/integration/test_agent_proposal_path.py`, driving
+real findings from the real detector and real proposals from the real
+`ContainmentPolicy`, with only the broker client stood in for. 18 of 21
+mutations now killed.
+
+### KF-97 — a configuration key could silently empty the allowlist
+
+Same mutation sweep, four `or` defaults undetected, of which one matters
+most: `for entry in config.get("workloads") or []`. Changed to `and`, it
+yields `[]` whenever workloads *are* configured. The allowlist loads empty,
+every destination is uncovered, the agent reports zero findings forever, and
+nothing in the report distinguishes that from a quiet host. A detector that
+cannot fire is the KF-56 family again, reachable here from one
+operator-supplied key.
+
+The other three set `host_id`, `boot_id` and the broker socket path. The
+first two form the scope of every `EntityRef` the agent emits
+(`host=<id>;boot=<id>`), so taking them from the wrong place attributes one
+host's findings to another.
+
+Fix: `TestTheConfigurationIsActuallyRead`, including a negative control that
+an empty allowlist covers nothing, so the positive test cannot pass by
+coincidence.
+
+### KF-98 — the report named an attribution tier that had not run
+
+Found by a test written for this change, before it was committed. The report
+line re-derived the condition that `turn()` had already decided:
+
+    "attribution": (self.table.health() if self.table is not None
+                    else self.resolver.stats.to_dict()),
+
+while resolution branched on `self.process_source is not None and
+self.table is not None`. An agent with a table but no process source
+resolves through late `/proc` and reported the *table's* health — a report
+naming a tier that had not run, which is KF-65 reappearing one line below
+the fix for KF-65.
+
+Fix: `turn()` records `used_table` once and both the branch and the report
+key off it. Generalised: **a condition that selects a code path and a
+condition that describes it must be the same expression, evaluated once.**
+Two copies drift, and the copy in the report is the one nobody tests.
+
+### Named survivors, not averaged
+
+Three mutations in `cli/agent.py` survive and are recorded rather than
+counted: `while not stopping["now"]`, the body of `if args.once:`, and the
+body of `if __name__ == "__main__":`. All three are process-lifecycle
+control in `main()`, which has no unit test; inverted, the agent either
+never loops or never exits, which is not a security semantic and does not
+fail quietly. They are a test-coverage gap in the CLI wrapper, stated here
+so the figure `18 of 21 killed` is not read as `86%`.
+
+One further mutation was killed only after a test was tightened, and the
+reason is worth keeping: deleting the body of the preflight guard in
+`_wire_process_tier` left every test passing, because `HostAgent.start()`
+re-runs preflight and raises with the same detail. Two independent refusals
+carried the same reason, so an assertion that merely looked for the reason
+was satisfied by either path. The guard is still correct and was not removed
+as redundant; the test now asserts which refusal produced the string. This
+is the third time in this project a test has passed while the guard under
+test was never reached (KF-77, and the egress survivor of KF-88).
+
+### KF-99 — a sensor declared a privilege requirement it did not have
+
+`ProcConnectorSensor.requires_root()` returned `True` with the comment
+"CAP_NET_ADMIN to join the multicast group". Measured on REF-VM (kernel
+6.8.0-147-generic, aarch64), using the project's own sensor rather than a
+reimplementation:
+
+    euid 501  preflight ok, start ok, 150 events for 50 processes,
+              every one matching a launched pid, negative control 0
+    euid 0    identical: 150 events, 150 matching, control 0
+
+So no elevation is needed on this kernel, and the architecture question this
+was blocking — whether the unprivileged core can feed the process table
+directly, or needs a privileged emit-only feeder beside the broker — is
+answered: **it can feed it directly, and the core stays unprivileged.**
+
+It still returns `True`. The requirement belongs to (kernel, configuration,
+capabilities) rather than to the sensor, kernels that refuse the bind with
+`EPERM` exist, and a lower bound that is sometimes wrong would have a
+deployment skip a working sensor or trust a broken one. It is now documented
+as a declared upper bound, with `preflight` named as the authority, and the
+`HostSensor` protocol says so too. Nothing gates on the value; it is
+recorded in evidence artifacts, which is why it had to stop reading as a
+fact about the host.
+
+A first attempt measured this with a hand-rolled netlink probe that received
+zero events as root as well as unprivileged. `cn_msg` is
+(idx, val, seq, ack, len, flags) and the probe packed something else. "The
+connector does not work" would have been a false finding drawn from a broken
+instrument, and the instrument was only caught because the root run was
+treated as a control rather than skipped.
+
+### KF-100 — the process table could not be fed by the only sensor that feeds it
+
+`ProcessTable.ingest()` read `getattr(event, "kind", "")`. The connector's
+`Event` carries **`event_type`**. So every real event was discarded here
+with no trace, and the docstring's claim — "accepts anything carrying a
+`kind` ... so the table is not coupled to one sensor's event class" — was
+true of no sensor that exists.
+
+Measured on REF-VM, with the agent wired and the sensor working: the
+connector delivered 150 events for 50 processes, and the table reported
+`observed_starts: 0`, `tracked_processes: 0`, `resolved_from_table: 0`, with
+every resolution falling back to late `/proc`. The 40-of-40 attribution
+figure cited for this tier came from the experiment harness, which calls
+`note_start` directly and so never crossed this boundary (KF-65 said the
+harness was the source; it did not say the boundary was impassable).
+
+Fix: `ingest` reads `event_type` or `kind`, in either an object or a dict,
+and **counts what it could not interpret** in
+`stats.ingest_uninterpretable`. Generalised: **a deliberately tolerant
+reader must count what it rejects.** Tolerance plus silence is
+indistinguishable from a quiet host, and that is how this survived.
+
+### KF-101 — the agent reported a fed table while the table was empty
+
+`attribution_tier` said "process_table: fed by the netlink process
+connector while processes are alive, so a table hit is CORRELATED and
+sufficient to name a workload" in the same report that carried
+`observed_starts: 0`.
+
+The string was an accurate description of the *wiring* and said nothing
+about the *feed*, and the difference is the entire claim. This is the third
+instance of one shape: KF-52 hard-coded a platform label, KF-65 hard-coded
+an attribution tier, and this described a component instead of measuring
+it.
+
+Fix: the tier appends the measured feed — starts ingested, resolutions from
+the table, resolutions from late `/proc` — and a table with zero starts
+reads as "treat this as PID_ONLY-grade until starts appear". Generalised:
+**a report about a capability must carry the measurement that would
+distinguish it from the capability being absent.**
+
+### KF-102 — an exec was recorded as a second process, so nothing could be attributed
+
+`ingest` routed both `.fork` and `.exec` to `note_start`, and `note_start`
+appends a generation. An ordinary process — fork, then exec — therefore
+produced **two generations of one pid**. `alive_at` widens each window by
+the clock tolerance at both ends, so the two overlapped, every lookup in
+that window was `generation_ambiguous`, and the reuse guard of KF-76
+refused to answer.
+
+Measured on REF-VM, three successive runs of the same scenario:
+
+    before any fix     25 starts, 18 lookups, 18 ambiguous, 18 refused,
+                        0 resolved from the table
+    start_ticks only   25 starts, 10 coalesced, 6 ambiguous, 6 refused,
+                       12 resolved from the table
+    fork/exec split    29 starts, 25 execs, 0 ambiguous, 0 refused
+
+The first fix coalesced two start notifications that carried the same
+kernel `start_ticks`. It worked whenever `/proc` enrichment succeeded and
+failed whenever it did not: under heavier churn, 42 of 54 starts were
+unenriched, `start_ticks` was `None` for both records, the coalescing
+condition was false, and the ambiguity returned at 40 of 40 lookups. A fix
+that depends on winning a race against process exit is not a fix.
+
+The real error was upstream and needed no inference: **the kernel already
+distinguishes fork from exec.** A fork creates a process; an exec replaces a
+process's image and keeps its pid and start time. `note_exec` now updates
+the live generation, refuses to fold when the kernel's start time proves a
+different instance (counting `generation_mismatch` instead), and falls back
+to `note_start` when nothing live exists — which also covers a sensor that
+reports exec but not fork.
+
+**The symptom was the safety guard appearing to work.** Refusing every
+attribution is safe and useless, and it reads in the stats exactly like a
+reuse guard earning its place. Generalised: **a guard firing on every input
+is a defect report, not a reassurance** — and a guard that fires on
+duplicates the system created itself is measuring its own bookkeeping.
+
+### KF-103 — the shipped agent never proved the network path, so it could never conclude anything
+
+`cli/agent.py` constructed a `NetworkLivenessMonitor` and called
+`consider()` on every observation. It never called `run()` — the method
+that fires a probe and waits for it to come back. So `monitor.status()`
+stayed `NEVER_PROBED` for the life of the process,
+`network_collection_health` appended "the network path has never been
+proved: absence of observations means nothing yet",
+`trustworthy_absence` was `False` forever, every finding came out
+`INCONCLUSIVE`, and **no containment could ever be proposed by the shipped
+agent.**
+
+Measured on REF-VM before the fix: a nine-second run with a working sensor
+produced 18 observations and 12 attributions from the process table, with
+`findings: 0` and `trustworthy_absence: false`. The detector was right to
+refuse — it was blind by its own measure — and the blindness was the
+agent's own omission rather than the host's.
+
+With the probe wired: `liveness: HEALTHY`, `trustworthy_absence: true`, and
+the same scenario produced supported findings, a broker authorization and
+real nftables rules.
+
+Fix: `maybe_prove_liveness` fires on the first turn and every
+`liveness_interval_seconds` after, down the same drain and the same
+normaliser as real traffic — a probe along a second path proves that path,
+not this one. The status is reported separately from
+`trustworthy_absence`, because a consumer seeing only `false` cannot tell a
+blind sensor from one nobody has asked yet. `liveness_enabled: false` is
+permitted and is safe in the only direction that matters: with no probe the
+monitor stays `NEVER_PROBED` and the detector refuses to conclude.
+
+### KF-104 — an experiment discarded the evidence that explained its own failure
+
+`fullchain_experiment.py` raised `RuntimeError` when a stage could not
+continue, and `main` replaced the entire report with a completion and a
+one-line reason. A run that stopped at DETECT therefore reported *that* it
+stopped and nothing about *why*: the attribution confidence, the table
+health, the observation count and the resolver stats were all computed and
+then thrown away. `Chain.detect` likewise returned only findings and
+dropped the `DetectionResult` counters, so zero findings could not be
+distinguished between "every observation unattributed", "every workload
+uncovered by a rule" and "a genuinely quiet host".
+
+Found by needing them: the first REF-VM run reported only "the detector
+produced no supported finding" and could not be diagnosed without changing
+the code. With both fixed, the same run reported
+`observations_considered: 9, unattributed_observations: 6,
+skipped_uncovered_workload: 3` — which named the cause immediately.
+
+Generalised: KF-91 required a finding to declare what it could not see. The
+same obligation applies to the **absence** of a finding, and to a failed
+experiment: the diagnostic value is highest exactly when the run did not
+work.
+
+### KF-105 — the reference experiment's table feed rests on a timing assumption
+
+`run_workload` notifies the table with `note_start(process.pid)` and then,
+after `time.sleep(0.15)`, calls `note_credential_change(pid)` to pick up
+the uid after `setpriv` drops privilege. The pid is right — `setpriv`
+execs in place rather than forking — but the privilege drop is caught by a
+fixed sleep rather than by an event.
+
+Measured on REF-VM: zero supported findings, with
+`unattributed_observations: 6` and `skipped_uncovered_workload: 3` — three
+observations attributed to a uid with no rule, which is what recording root
+instead of the workload produces. The same code reached `COMPLETE` on
+REF-HOST, so the assumption held on one platform and not on another, which
+is the condition ADR-055 exists to make visible.
+
+Not fixed here, and the reason is recorded rather than deferred silently:
+the production path no longer needs this harness. The shipped agent feeds
+the table from the connector, and the full chain was demonstrated through
+`annulon.cli.agent` and `annulon.cli.broker` instead. The harness's own
+feed remains a REF-HOST-era shortcut, and any future use of it on a new
+platform must re-establish the timing rather than inherit it.
+
+### KF-106 — `true` was a valid pid, and it meant init
+
+`note_start` and `note_exec` guarded with
+`if not isinstance(pid, int) or pid <= 0`. `isinstance(True, int)` is True
+in Python and `True > 0`, so a boolean passed the guard and was used as
+**pid 1**. A connection would have been attributed to init.
+
+Worse, `ingest` coerced before checking:
+
+    pid = int(pid)        # int(True) is 1
+
+so an event carrying `"pid": true` was *laundered into a plausible pid*
+before any downstream guard saw a boolean at all. The guards in
+`note_start` and `note_exec` would have rejected a boolean; they never got
+one. Found by a parametrised test that included `True` among the non-pid
+values, after mutation testing pointed at the guard.
+
+This is the same confusion as KF-90, where `schema_version: true` parsed as
+schema version 1. Two instances make it a family: **a numeric check that
+uses `isinstance(x, int)` admits booleans, and a coercion that runs before
+the type check manufactures valid input.** `note_exit` and
+`note_credential_change` had no pid guard at all.
+
+Fix: one shared `_usable_pid`, used by all four entry points, excluding
+`bool` explicitly; `ingest` refuses a boolean before coercing and counts it
+as uninterpretable. A negative control asserts pid 1 is still accepted when
+it is genuinely 1, because refusing init would be a different defect.
+
+### Named survivors in the process table, not averaged
+
+Mutation testing of `detect/process_table.py` after this work: **69 killed,
+46 survived of 115 applied.** The pre-change baseline on the pre-existing
+suite was 39 killed, 31 survived of 70. The new code added 45 mutation
+points; 37 were killed and 8 survive, each named here with why:
+
+* the `pid is None` early return in `note_exec` — an **equivalent mutant**.
+  Deleting its body lets a `None` pid through to `note_start`, which
+  applies the same `_usable_pid` guard and refuses it. The outcome is
+  identical, so no test can distinguish them. The guard is kept because
+  relying on a caller's guard is how one of them comes to differ.
+* `comm=details.comm or ""` and `exe=details.exe or previous.exe` — two
+  mutants on fields the contract documents as "useful for humans, never an
+  identity". Not security predicates.
+* four mutants on `enriched_live` — verified to be reported only, never
+  gating a decision anywhere in the tree.
+* `if len(generations) > 4` — the per-pid generation bound. `>` to `>=`
+  retains one fewer. The memory bound that matters is
+  `MAX_TRACKED_PROCESSES`, which is tested.
+
+The 22 surviving mutants outside the new code are pre-existing and are not
+claimed as fixed. **The figure is not 60%.** Two of the mutations that
+matter — the fork/exec split and the reuse-boundary refusal — are killed,
+and the eight above are accounted for individually, which is the only form
+this number is allowed to take.

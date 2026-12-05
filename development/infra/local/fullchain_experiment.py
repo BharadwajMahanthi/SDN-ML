@@ -100,20 +100,82 @@ def _distribution() -> str:
     return "unknown"
 
 
-def detect_profile() -> str:
+#: Written by the VM's own system provisioner at first boot, as root,
+#: outside any emulated process. See `ATTESTED_PROFILE` handling below.
+ATTESTED_PROFILE = Path("/etc/annulon/profile.json")
+
+
+def detect_profile(attested: Path | None = None) -> str:
     """Name the platform this actually ran on.
 
     The profile was a hard-coded string, and a reference run on EC2 produced
     an artifact labelled `docker-desktop-linux-vm` (KF-52). An evidence file
     that misnames its own platform is worse than no file: the whole point of
     a reference profile is that results are not transferable between them.
+
+    **A process is not the authority on its own architecture.**
+    `os.uname().machine` reports the architecture of the calling *userland*,
+    which emulation rewrites. Measured on the development machine: an amd64
+    container on an aarch64 `linuxkit` kernel reports `x86_64`, and
+    `/proc/cpuinfo` is rewritten to x86 fields to match, so there is no
+    cheap in-process source that contradicts it (KF-95). The `linuxkit`
+    branch catches that one case by kernel release, but the branch that
+    interpolates `machine` is the one every other kernel takes.
+
+    So the architecture is not inferred here when something outside this
+    process has recorded it. `ATTESTED_PROFILE` is written once by the VM's
+    system provisioner at boot; this function cross-checks it and refuses to
+    classify on disagreement rather than preferring either side. Same shape
+    as ADR-054 -- the thing being measured does not get to score itself.
     """
-    release = os.uname().release
+    path = ATTESTED_PROFILE if attested is None else attested
+    uname = os.uname()
+    record = _read_attestation(path)
+    if record is not None:
+        claimed_release = str(record.get("kernel_release", ""))
+        claimed_machine = str(record.get("kernel_machine", ""))
+        profile = str(record.get("profile", ""))
+        disagreements = []
+        if claimed_release and claimed_release != uname.release:
+            disagreements.append(
+                f"kernel_release attested {claimed_release!r} but this "
+                f"process sees {uname.release!r}")
+        if claimed_machine and claimed_machine != uname.machine:
+            disagreements.append(
+                f"kernel_machine attested {claimed_machine!r} but this "
+                f"process sees {uname.machine!r}")
+        if disagreements:
+            # Not resolved toward either value. One of them is wrong and
+            # nothing here can tell which, so naming a profile would be a
+            # guess wearing the costume of a measurement.
+            return ("unclassified/attestation-disagreement: "
+                    + "; ".join(disagreements))
+        if profile:
+            return profile
+
+    release = uname.release
     if "linuxkit" in release:
         return "REF-DEV/docker-desktop-linux-vm"
     if release.endswith("-aws") or os.path.exists("/sys/hypervisor/uuid"):
-        return f"REF-HOST/ubuntu-ec2-{os.uname().machine}"
-    return f"unclassified/{release}-{os.uname().machine}"
+        return f"REF-HOST/ubuntu-ec2-{uname.machine}"
+    # `machine` appears here, where the label already says the platform was
+    # not recognised. It is a description of what was seen, not a claim
+    # about a reference profile, and no capability can be claimed on it.
+    return f"unclassified/{release}-{uname.machine}"
+
+
+def _read_attestation(path: Path) -> dict | None:
+    """The attested platform record, or ``None`` if there is not one.
+
+    A malformed or non-object file is treated as absent rather than as an
+    error: the fallback below is honest on its own, and a crash here would
+    make a missing optional file fatal to every experiment.
+    """
+    try:
+        parsed = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
 
 
 def host_address() -> str:
@@ -287,6 +349,7 @@ class Chain:
         self.policy = ContainmentPolicy(host_id=HOST_ID, boot_id=BOOT_ID,
                                         duration=timedelta(seconds=20))
         self.findings: list = []
+        self.last_result = None
         self.resolved: list = []
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -328,12 +391,21 @@ class Chain:
         return taken
 
     def detect(self, observations) -> list:
-        """The detector's own conclusion. The harness contributes nothing."""
+        """The detector's own conclusion. The harness contributes nothing.
+
+        The result's counters are kept, not just its findings. Zero findings
+        has several causes that matter differently -- every observation
+        unattributed, every workload uncovered by a rule, or a genuinely
+        quiet host -- and discarding the counters made them one
+        indistinguishable outcome. That is KF-91's rule ("a finding must
+        declare what it could not see") applied to the absence of findings.
+        """
         health = network_collection_health(self.sensor.health(), self.monitor)
         result = self.detector.evaluate(
             observations, trustworthy_absence=health.trustworthy_absence,
             health_detail=health.blind_spot)
         self.findings.extend(result.findings)
+        self.last_result = result
         return result.findings
 
 
@@ -431,10 +503,14 @@ def run(ttl_seconds: int) -> dict:
                             .get("attribution_confidence") if supported else None),
             "resolver_stats": chain.resolver.stats.to_dict(),
             "process_table": chain.table.health(),
+            # Why there were no findings, when there are none.
+            "detection_counters": (chain.last_result.to_dict()
+                                   if chain.last_result is not None else None),
         }
         if not supported:
-            raise RuntimeError("the detector produced no supported finding; "
-                               "the chain cannot continue honestly")
+            raise IncompleteEvidence(
+                "the detector produced no supported finding; the chain "
+                "cannot continue honestly", report)
 
         # --- DECIDE: policy proposes, broker disposes ---------------------
         proposal = chain.policy.propose(supported[0])
@@ -648,12 +724,32 @@ def _completion(report: dict) -> str:
     return "COMPLETE" if all(required) else "EVIDENCE_INCOMPLETE"
 
 
+class IncompleteEvidence(RuntimeError):
+    """A stage could not continue honestly, carrying what was measured.
+
+    The partial report used to be discarded: `main` caught `RuntimeError`
+    and replaced the whole document with a completion and a one-line
+    reason, so a run that stopped at DETECT reported that it had stopped
+    and nothing about why -- the attribution confidence, the table health
+    and the observation count were all computed and then thrown away. An
+    experiment that cannot say why it failed has not measured anything.
+    """
+
+    def __init__(self, message: str, report: dict) -> None:
+        super().__init__(message)
+        self.report = report
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ttl", type=int, default=20)
     args = parser.parse_args()
     try:
         report = run(args.ttl)
+    except IncompleteEvidence as exc:
+        report = dict(exc.report)
+        report["completion"] = "EVIDENCE_INCOMPLETE"
+        report["reason"] = str(exc)
     except RuntimeError as exc:
         report = {"completion": "EVIDENCE_INCOMPLETE", "reason": str(exc)}
     print(json.dumps(report, indent=2, sort_keys=True, default=str))

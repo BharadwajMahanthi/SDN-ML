@@ -61,6 +61,17 @@ cases at all**. So no unauthorized request has been physically attempted
 on REF-HOST, and the previous wording of this section, which read "On
 `REF-HOST` … and `REF-DEV` unless stated", asserted the opposite.
 
+**`REF-HOST` is frozen as of 2026-12-05 (ADR-061),** so that gap cannot now
+be closed on it: the AWS credits funding the account are exhausted and no
+further run is possible. The two REF-HOST artifacts stay exactly as valid
+as they were — a measurement is not retracted by the funding ending — but
+the missing denial cases on an x86_64 host are no longer "not yet done".
+They are **unreachable until an x86_64 host exists again**, and any reader
+weighing A1 should treat the x86_64 half of it as historical rather than
+maintained. New host evidence comes from `REF-VM` (Ubuntu 24.04 aarch64,
+own kernel, real root), which is a different profile and carries no x86_64
+claim.
+
 The `evidence` column is load-bearing. `physical` means a real broker
 process on a real kernel refused a real request, recorded in the artifact
 named above. `tests` means the refusal is held by the unit and property

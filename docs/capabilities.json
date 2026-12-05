@@ -3,7 +3,8 @@
   "schema_version": 1,
   "profiles": {
     "REF-DEV": "Docker Desktop Linux VM, linuxkit kernel, aarch64, container. Development and integration evidence only.",
-    "REF-HOST": "Ubuntu LTS x86_64 on EC2 t3a.large, pinned AMI, SSM only, no inbound ports. The reference profile."
+    "REF-HOST": "Ubuntu LTS x86_64 on EC2 t3a.large, pinned AMI, SSM only, no inbound ports. FROZEN as of 2026-12-05 (ADR-061): the funding for that account is exhausted and no further run is possible. Existing artifacts remain valid about the platform they ran on; nothing new can be added, and any x86_64 claim is historical rather than maintained.",
+    "REF-VM": "Ubuntu 24.04 aarch64, own kernel and init, real root, on Apple Virtualization via Lima, image pinned by digest (development/infra/lab/refvm.lima.yaml). The reference profile for new host evidence. Weaker than REF-HOST -- not x86_64 and not a cloud host, so it carries no x86_64 claim -- and stronger than REF-DEV, which has no CONFIG_CONNECTOR and shares the host's container kernel. Platform identity is attested by a systemd unit running as root each boot, not self-reported by the experiment (KF-95)."
   },
   "capabilities": [
     {
@@ -53,9 +54,10 @@
       "status": "SUPPORTED",
       "profiles": [
         "REF-DEV",
-        "REF-HOST"
+        "REF-HOST",
+        "REF-VM"
       ],
-      "evidence": "docs/evidence/v2-host-04d-network-liveness.json, docs/evidence/v2-host-04g-fullchain-ubuntu-x86_64.json",
+      "evidence": "docs/evidence/v2-host-04d-network-liveness.json, docs/evidence/v2-host-04g-fullchain-ubuntu-x86_64.json, docs/evidence/v2-rel-01-refvm-agent-chain.json",
       "limitations": [
         "the probe is loopback; it proves the observation path, not external connectivity"
       ]
@@ -66,9 +68,10 @@
       "status": "SUPPORTED",
       "profiles": [
         "REF-DEV",
-        "REF-HOST"
+        "REF-HOST",
+        "REF-VM"
       ],
-      "evidence": "docs/evidence/v2-host-04g-fullchain-ubuntu-x86_64.json, docs/evidence/v2-host-04f-fullchain-docker.json, docs/evidence/v2-rel-01-attribution.json",
+      "evidence": "docs/evidence/v2-host-04g-fullchain-ubuntu-x86_64.json, docs/evidence/v2-host-04f-fullchain-docker.json, docs/evidence/v2-rel-01-attribution.json, docs/evidence/v2-rel-01-refvm-agent-chain.json",
       "limitations": [
         "a deterministic allowlist only; no behavioural or statistical detection"
       ]
@@ -79,13 +82,15 @@
       "status": "SUPPORTED",
       "profiles": [
         "REF-DEV",
-        "REF-HOST"
+        "REF-HOST",
+        "REF-VM"
       ],
-      "evidence": "docs/evidence/v2-safe-03-containment.json, docs/evidence/v2-host-04g-fullchain-ubuntu-x86_64.json",
+      "evidence": "docs/evidence/v2-safe-03-containment.json, docs/evidence/v2-host-04g-fullchain-ubuntu-x86_64.json, docs/evidence/v2-rel-01-refvm-agent-chain.json",
       "limitations": [
         "scopes by uid, so a shared service account means collateral containment",
         "does not survive a reboot, by design (ADR-052)",
-        "an IPv4-scoped rule covers IPv4 only; IPv6 is a separate action with its own coverage value, and both are now enforceable"
+        "an IPv4-scoped rule covers IPv4 only; IPv6 is a separate action with its own coverage value, and both are now enforceable",
+        "the REF-VM run verified containment by traffic rather than by the rule existing: the destination was reachable at baseline, the workload was BLOCKED while contained, a bystander uid stayed OPEN throughout, and traffic returned when the TTL expired. Applied is not verified, and these are two measurements"
       ]
     },
     {
@@ -187,17 +192,18 @@
     {
       "id": "LIVE_PROCESS_ATTRIBUTION",
       "pack": "host",
-      "status": "NOT_RUN",
-      "profiles": [],
-      "evidence": "docs/evidence/v2-rel-01-attribution.json",
+      "status": "SUPPORTED",
+      "profiles": [
+        "REF-VM"
+      ],
+      "evidence": "docs/evidence/v2-rel-01-refvm-agent-chain.json, docs/evidence/v2-rel-01-attribution.json",
       "limitations": [
-        "MEASURED IN THE EXPERIMENT HARNESS, NOT THE SHIPPED AGENT. The 40-of-40 figure comes from development/infra/local/fullchain_experiment.py, which constructs a ProcessTable and feeds it with direct note_start() calls. `annulon-agent` wires neither the table nor the netlink connector, so in the shipped path nothing records a start time, the pid-reuse guard never runs, and attribution cannot exceed PID_ONLY (KF-65)",
-        "the agent states this every turn as `attribution_tier` rather than leaving it to be inferred; findings on that path are INCONCLUSIVE, not SUPPORTED",
-        "the three pieces each have evidence separately -- the netlink connector in collectors/proc_connector.py has its own runs and tests -- but connector -> table -> resolver has never been run as one chain outside the harness",
-        "identity is captured when the process connector reports a start; a process that connects before that notification is processed is still unattributable",
-        "only an in-kernel capture at the moment of the connect removes that window, which is NETWORK_TELEMETRY_EBPF and remains NOT_RUN",
+        "REF-VM ONLY (Ubuntu 24.04 aarch64, kernel 6.8.0-147-generic). Not REF-HOST: that profile is frozen (ADR-061) and this has never run on x86_64. Not REF-DEV: linuxkit has no CONFIG_CONNECTOR",
+        "attribution reaches CORRELATED, never INSTANCE_BOUND. The table captures at process start and reads /proc shortly after, so the residual race remains; only an in-kernel capture at the moment of the connect closes it, which is NETWORK_TELEMETRY_EBPF and stays NOT_RUN. No production path emits INSTANCE_BOUND and a test asserts that none does",
+        "PARTIAL, and the figure is the point: 54 process starts ingested, 25 resolutions from the table, 6 from late /proc, 16 unresolved. 37 of 54 starts could not be enriched because the process exited before /proc could be read, so their records carry no uid and cannot name a workload",
+        "a process that connects and exits within milliseconds is therefore still unattributable. Measured: a workload connecting to a local service and exiting immediately produced zero attributions, and the same workload holding the connection for two seconds produced findings and containment",
         "the table is bounded by age and size, so a process older than the retention window falls back to a /proc read that can fail",
-        "measured on REF-DEV; not yet re-run on REF-HOST"
+        "scoped by uid, so a shared service account cannot be distinguished from the workload that shares it"
       ]
     },
     {

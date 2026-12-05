@@ -66,12 +66,32 @@ result on the development platform is not validation of the reference one.
 | id | profile | role |
 |---|---|---|
 | `REF-DEV` | Docker Desktop Linux VM, linuxkit kernel, aarch64, container | development and integration evidence |
-| `REF-HOST` | Ubuntu LTS x86_64 on EC2 `t3a.large`, pinned AMI, no inbound ports, SSM only | **the reference profile** |
+| `REF-HOST` | Ubuntu LTS x86_64 on EC2 `t3a.large`, pinned AMI, no inbound ports, SSM only | **frozen** — see below |
+| `REF-VM` | Ubuntu 24.04 aarch64, own kernel and init, real root, Apple Virtualization via Lima, image pinned by digest | **the reference profile for new host evidence** |
 
-`REF-DEV` results never promote a capability to `SUPPORTED` on `REF-HOST`.
-The kernel build, the architecture and container-versus-host isolation all
-differ, and each has already produced a different answer at least once
-(`CONFIG_CONNECTOR` absent on linuxkit; PID namespace mismatch).
+Results never promote between profiles. The kernel build, the architecture
+and container-versus-host isolation all differ, and each has already
+produced a different answer at least once (`CONFIG_CONNECTOR` absent on
+linuxkit; PID namespace mismatch).
+
+**`REF-HOST` is frozen (ADR-061).** The AWS credits funding that account are
+exhausted, so no further run is possible. The two artifacts recorded on it
+remain valid evidence about the platform they ran on — a measurement taken
+is not retracted by the funding ending — but nothing new can be added, and
+any obligation below that names `REF-HOST` is unreachable until an x86_64
+host exists again.
+
+**`REF-VM` is weaker than `REF-HOST` and stronger than `REF-DEV`.** Its own
+kernel, its own init and genuine root make kernel-coupled work real, which
+`REF-DEV` cannot host. It is not x86_64 and not a cloud host, so it carries
+no x86_64 claim and does not retire the need for one. Obligations closed
+only on `REF-VM` say `REF-VM`.
+
+Its platform identity is attested by a systemd unit that runs as root on
+every boot and writes `/etc/annulon/profile.json`; an experiment that
+disagrees with that record is `unclassified`, not relabelled. The
+architecture an experiment reads for itself is the architecture of its own
+userland, which emulation rewrites (KF-95).
 
 ## What closes each obligation
 

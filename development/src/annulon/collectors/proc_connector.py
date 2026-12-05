@@ -93,7 +93,30 @@ class ProcConnectorSensor:
         })
 
     def requires_root(self) -> bool:
-        return True          # CAP_NET_ADMIN to join the multicast group
+        """An upper bound, not a measurement. `preflight` is the authority.
+
+        Measured on REF-VM (kernel 6.8.0-147-generic, aarch64): an
+        unprivileged user (euid 501) passed preflight, started the sensor
+        and received 150 events for 50 spawned processes -- every one
+        matching a launched pid, with a negative control of 0. The same run
+        as root produced the identical 150. So joining CN_IDX_PROC needs no
+        CAP_NET_ADMIN on this kernel, and this returning True overstates it
+        (KF-99).
+
+        It still returns True, because the requirement is a property of
+        (kernel, configuration, capabilities) rather than of this sensor:
+        kernels that do refuse the bind with EPERM exist, and returning
+        False would understate it there. An upper bound that is sometimes
+        loose is safe; a lower bound that is sometimes wrong is not,
+        because it would have a deployment skip a sensor that works or
+        trust one that does not.
+
+        Nothing gates on this value -- `preflight` decides availability, and
+        it distinguishes the cases by attempting the bind. It is recorded in
+        evidence artifacts, which is why it has to be labelled as a declared
+        bound rather than read as a fact about the host.
+        """
+        return True
 
     def preflight(self) -> tuple[bool, str]:
         if not hasattr(socket, "AF_NETLINK"):

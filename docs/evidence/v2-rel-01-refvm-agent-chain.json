@@ -1,0 +1,55 @@
+{
+  "environment": {
+    "attested_by": "annulon-attest-platform.service, as root, each boot",
+    "entry_points": [
+      "annulon.cli.broker",
+      "annulon.cli.agent"
+    ],
+    "kernel": "6.8.0-147-generic",
+    "machine": "aarch64",
+    "profile": "REF-VM/ubuntu-lima-aarch64",
+    "sys_vendor": "Apple Inc."
+  },
+  "experiment": "refvm_agent_chain_verify",
+  "measurements": {
+    "attribution_tier": "process_table: fed by the netlink process connector while processes are alive, so a table hit is CORRELATED and sufficient to name a workload; MEASURED: 54 start(s) ingested, 25 resolution(s) from the table, 6 from late /proc",
+    "broker_applied": 4,
+    "journal_states": [
+      "applied",
+      "applying",
+      "released"
+    ],
+    "liveness": "HEALTHY",
+    "process_table": {
+      "coalesced_same_instance": 0,
+      "enriched_live": 17,
+      "enrichment_failed": 37,
+      "evicted_for_age": 0,
+      "evicted_for_size": 0,
+      "generation_ambiguous": 0,
+      "generation_mismatch": 0,
+      "ingest_uninterpretable": 0,
+      "observed_execs": 53,
+      "observed_exits": 52,
+      "observed_starts": 54,
+      "refused_reused_pid": 0,
+      "resolved_from_proc": 6,
+      "resolved_from_table": 25,
+      "unresolved": 16
+    },
+    "supported_findings": 4,
+    "trustworthy_absence": true,
+    "turns": 48
+  },
+  "note": "Traffic was measured by a prober that never consults Annulon. Attribution is CORRELATED, never INSTANCE_BOUND: the table captures at process start and reads /proc shortly after, so the residual race only an in-kernel capture closes remains open (NETWORK_TELEMETRY_EBPF, NOT_RUN).",
+  "obligations": [
+    "SAFE-FULLCHAIN-01 on REF-VM"
+  ],
+  "traffic": {
+    "baseline_bystander": "OPEN",
+    "baseline_workload": "OPEN",
+    "contained_bystander": "OPEN",
+    "contained_workload": "BLOCKED",
+    "recovered_workload": "OPEN"
+  }
+}

@@ -105,7 +105,19 @@ class HostSensor(Protocol):
     name: str
 
     def capabilities(self) -> frozenset[SensorCapability]: ...
-    def requires_root(self) -> bool: ...
+
+    def requires_root(self) -> bool:
+        """A declared upper bound on the privilege this sensor may need.
+
+        Not an answer about the current host: whether a kernel interface
+        needs elevated privilege depends on the kernel and its
+        configuration, not on the sensor. Implementations return True when
+        elevation is needed on *some* supported kernel, so a False here is
+        a promise and a True is only a possibility. `preflight` is what
+        answers the question for the host actually running (KF-99).
+        """
+        ...
+
     def preflight(self) -> tuple[bool, str]:
         """Can this run here? Checked before starting, never assumed."""
         ...

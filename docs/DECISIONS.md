@@ -1222,3 +1222,80 @@ measurements were correct — only that a profile claim is now bound to an
 artifact that records that platform. The two `REPORTED` capabilities
 remain unsubstantiated here; restoring them needs an artifact from a real
 run, not a status edit.
+
+## ADR-061 — REF-HOST is frozen, and local evidence comes from a named third profile
+
+**Status**: accepted, V2-REL-01.
+
+**Problem.** REF-HOST was defined by ADR-055 as Ubuntu LTS x86_64 on EC2.
+The AWS credits funding that account are exhausted, so the platform is
+unreachable and no further REF-HOST run can be made. Two of fifteen
+evidence artifacts record REF-HOST, and nine SUPPORTED capabilities cite
+them. The remaining host work — `LIVE_PROCESS_ATTRIBUTION`, which is
+`NOT_RUN` — needs a real kernel with real root, real nftables and real
+netlink, and this development machine is aarch64 with only Docker, whose
+container kernel is the aarch64 linuxkit VM regardless of container
+architecture.
+
+**Decision.** REF-HOST is frozen, not redefined, and a third profile is
+added:
+
+    REF-DEV    Docker Desktop Linux VM, linuxkit, aarch64, container
+               -> development and integration evidence
+    REF-HOST   Ubuntu LTS x86_64 on EC2, pinned AMI, SSM only
+               -> FROZEN. Existing artifacts remain valid evidence about
+                  the platform they ran on. No further runs are possible.
+    REF-VM     Ubuntu 24.04 aarch64, own kernel and init, real root, on
+               Apple Virtualization via Lima (pinned image digest)
+               -> the reference profile for new host evidence
+
+Renaming REF-HOST to mean the local VM was rejected. ADR-055's whole
+content is that results do not transfer between profiles; giving two
+different platforms one name performs exactly that transfer, and it would
+do it retroactively to artifacts already cited by nine capabilities.
+Evidence already collected is not invalidated by the funding running out —
+a measurement taken remains a measurement of the platform it was taken on.
+
+**REF-VM is weaker than REF-HOST and stronger than REF-DEV.** It has its
+own kernel, its own init and genuine root, so kernel-coupled work that
+REF-DEV cannot host runs here for real. It is not x86_64 and not a cloud
+host, so it does not carry an x86_64 claim and does not retire the need for
+one. Capabilities demonstrated only on REF-VM say REF-VM.
+
+**qemu x86_64 was rejected.** Full-system emulation would have preserved the
+architecture label and the ALLOW/DENY semantics, at 10-30x slowdown. The
+claim this platform exists to measure is "detected and contained within N
+seconds", and an emulated kernel cannot measure N. A profile that keeps the
+word x86_64 while making the number meaningless is worse than one that
+admits it is aarch64, because the first invites the promotion and the second
+forbids it.
+
+**The change activates two latent defects, both measured before this ADR
+was written.** Both are the family of a claim about where something was
+measured being decoupled from the measurement:
+
+* `_PROFILE_MARKERS["REF-HOST"]` in `tools/verify_all.py` includes the bare
+  string `"ubuntu"`, so a REF-HOST profile claim is satisfied by any
+  artifact whose platform text mentions Ubuntu, with no kernel, no
+  architecture and no host. Measured: an artifact whose only platform text
+  is the note `built on ubuntu` attributes to REF-HOST, and an Ubuntu
+  container on linuxkit attributes to REF-DEV *and* REF-HOST at once — the
+  promotion ADR-055 forbids, reachable today without any new platform. No
+  current artifact relies on it: all fifteen attribute identically under
+  strict markers, so tightening carries no regression (KF-94).
+* `detect_profile()` in `development/infra/local/fullchain_experiment.py`
+  builds its label from `os.uname().machine`, which userland emulation
+  rewrites. Measured on this machine: an amd64 container reports
+  `uname -m = x86_64` on kernel `6.12.76-linuxkit`, with `/proc/cpuinfo`
+  also rewritten to x86 fields. The `linuxkit` branch catches that case
+  first today, so it is latent rather than live, but the branch that uses
+  `machine` is the one every non-linuxkit kernel takes — which is what
+  REF-VM is (KF-95).
+
+**Consequences.** `ACCEPTANCE_CRITERIA.md` records three profiles.
+`capabilities.json` gains REF-VM as a claimable profile. The EC2 lab
+scripts in `development/infra/lab/` keep working but have no account to run
+against; `refvm.lima.yaml` is the pinned, reproducible replacement, and it
+mounts the source tree read-only so a run cannot rewrite the code it
+measures. Any x86_64 claim is now historical, and the assurance case must
+say so rather than implying the platform is still exercised.

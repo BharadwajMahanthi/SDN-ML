@@ -1441,3 +1441,122 @@ the `sdnguard` role correctly refuses to escalate itself
 (`cloudformation:UpdateStack` denied). Applying it requires root, which is
 owner-level. Until the owner runs the update, `check_cloud` keeps failing
 17 of 18 regions and that FAIL is accurate.
+
+## The reference platform moved, and the process tier is wired (2026-12-05)
+
+**AWS is gone.** The credits funding the account are exhausted, so `REF-HOST`
+— Ubuntu x86_64 on EC2 — is unreachable. `REF-HOST` is **frozen, not
+redefined** (ADR-061): its two evidence artifacts remain valid about the
+platform they ran on, and nine `SUPPORTED` capabilities continue to cite
+them. A measurement taken is not retracted by the funding ending. What is
+gone is the ability to take new ones, and with it any new x86_64 claim.
+
+**`REF-VM` replaces it for new host evidence.** Ubuntu 24.04 aarch64 with
+its own kernel, its own init and real root, on Apple Virtualization via
+Lima, image pinned by digest in `development/infra/lab/refvm.lima.yaml`.
+Verified: image digest
+`50e24e1fb79e89116e939d90aa7738f7af48c442fa1bc2510131e0b39c50348e` matched
+on download; kernel `6.8.0-147-generic aarch64`; `CONFIG_CONNECTOR=y` and
+`CONFIG_PROC_EVENTS=y`, so the netlink process connector is supported;
+`nft` usable as root. The source tree is mounted read-only so a run cannot
+rewrite the code it measures.
+
+qemu x86_64 was rejected rather than overlooked. It would have kept the
+architecture label and the ALLOW/DENY semantics at 10–30× slowdown, and the
+claim this platform exists to measure is "detected and contained within N
+seconds". A profile that keeps the word x86_64 while making the number
+meaningless invites exactly the promotion ADR-055 forbids.
+
+**`INSTANCE_BOUND` is not the attribution target, and that was a
+correction.** The contract defines it as a start time captured at or near
+the moment of the event, which only in-kernel capture achieves — that is
+`NETWORK_TELEMETRY_EBPF`, an honest `NOT_RUN`. No production path emits it,
+and a test now asserts that none does. The process-table tier's ceiling is
+`CORRELATED`, which is already `sufficient_for_workload_attribution` and is
+what turns a finding from `INCONCLUSIVE` into `SUPPORTED` so containment can
+be proposed at all. The end-to-end claim never needed `INSTANCE_BOUND`.
+
+**The shipped agent now wires the process tier (closes KF-65).**
+`cli/agent.py` constructs the netlink connector and a `ProcessTable`,
+drains process events into the table before resolving network observations,
+and reports the table's health rather than the late `/proc` resolver's.
+`attribution_tier` was a constant string asserting no table was wired; it
+now reports what was actually achieved, distinguishing *disabled by
+configuration* from *unavailable on this host*, with the preflight reason
+included. On macOS it reports `unavailable: AF_NETLINK unavailable on this
+platform; attribution cannot exceed PID_ONLY` — degraded, and saying so.
+
+**Five defects, all reproduced before being fixed** (KF-94…KF-98). Two were
+latent only because the EC2 host existed: a reference-profile marker that a
+distribution name could satisfy — measured, an Ubuntu container on linuxkit
+attributed to `REF-DEV` *and* `REF-HOST` at once, the promotion the check
+exists to prevent — and an evidence label whose architecture came from the
+calling userland, which emulation rewrites. Three were in the shipped
+agent's entry point, found by mutation testing rather than by reading: the
+predicates deciding whether containment is proposed at all were untested,
+including the `not self.propose` that makes `propose_containment: false`
+mean what it says.
+
+**Status of the end-to-end claim: `NOT_RUN`.** The wiring is
+`SUPPORTED_BY_STATIC_ANALYSIS` — 3161 tests pass, 18 of 21 mutations in
+`cli/agent.py` are killed with the three survivors named individually — and
+nothing here has yet been demonstrated against a real kernel. The next
+measurement is whether binding `CN_IDX_PROC` requires `CAP_NET_ADMIN` on
+the `REF-VM` kernel, because the answer decides whether the unprivileged
+core can feed the table directly or needs a privileged emit-only feeder
+beside the broker boundary.
+
+### The chain runs end to end on a real kernel (2026-12-05, V2-REL-01)
+
+`LIVE_PROCESS_ATTRIBUTION` moves from `NOT_RUN` to `SUPPORTED` on `REF-VM`,
+and DETECT → DECIDE → CONTAIN → VERIFY → RECOVER completed through
+`annulon.cli.agent` and `annulon.cli.broker` — the shipped entry points, not
+the experiment harness. Evidence:
+`docs/evidence/v2-rel-01-refvm-agent-chain.json`, reproducible with
+`development/infra/lab/refvm_chain_verify.sh`.
+
+Measured, with the prober never consulting Annulon:
+
+    stage       workload uid 501   bystander uid 0   nft drop rules
+    baseline    OPEN               OPEN              0
+    contained   BLOCKED            OPEN              3
+    recovered   OPEN               -                 0
+
+The baseline matters as much as the containment: the destination was a real
+listener on the host's own address, so it was reachable and `BLOCKED` is a
+result rather than the only possible outcome. An earlier attempt aimed at
+`203.0.113.9` — TEST-NET-3, unroutable — where a failed connect proves
+nothing and the experiment could not have failed. The bystander column is
+the negative control: containment is scoped to the workload.
+
+Four supported findings, all authorized and applied by the broker, journal
+states `applying → applied → released`, `liveness: HEALTHY`,
+`trustworthy_absence: true`, `generation_ambiguous: 0`.
+
+**Five defects stood between the code and this result, and all five were
+invisible to the test suite** (KF-99…KF-103, KF-106). The table could not be
+fed by the only sensor that feeds it, because `ingest` read `kind` while the
+connector emits `event_type`. An exec was recorded as a second process, so
+every ordinary process became ambiguous and the pid-reuse guard refused all
+attribution — the symptom being the guard appearing to work. The agent never
+fired a liveness probe, so `trustworthy_absence` was false for the life of
+the process and no finding could ever be `SUPPORTED`. `true` was accepted as
+pid 1. And the agent reported a fed table while the table was empty.
+
+Each was found by running the thing, not by reading it. The suite was green
+at 3110 tests throughout.
+
+**What is still not true.** Attribution is `CORRELATED`, never
+`INSTANCE_BOUND`: no production path emits the latter and a test asserts
+none does, because the start time is captured at process start rather than
+at the connect. It is also partial — 54 starts ingested, 25 resolutions from
+the table, 6 from late `/proc`, 16 unresolved, with 37 of 54 starts
+unenrichable because the process exited before `/proc` could be read. A
+workload that connects and exits within milliseconds is still
+unattributable; the same workload holding the connection for two seconds is
+detected and contained. Closing that window needs an in-kernel capture,
+which is `NETWORK_TELEMETRY_EBPF` and remains `NOT_RUN`.
+
+This is aarch64. `REF-HOST` is frozen, so none of it carries an x86_64
+claim, and the eight unauthorized-request denials in the assurance case
+remain `REF-DEV`-only.

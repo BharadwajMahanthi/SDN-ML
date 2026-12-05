@@ -53,6 +53,23 @@ MAX_TRACKED_PROCESSES = 32_768
 DEFAULT_RETENTION = timedelta(minutes=10)
 
 
+def _usable_pid(value) -> int | None:
+    """A pid from a sensor, or ``None``.
+
+    `isinstance(True, int)` is True in Python, so `not isinstance(pid, int)`
+    admits booleans and `True > 0`: a `pid` of `true` in a decoded event
+    became **pid 1**, and a connection would have been attributed to init.
+    The same confusion was KF-90, where `schema_version: true` parsed as
+    schema version 1 (KF-106).
+
+    Shared rather than repeated at each entry point, because four copies of
+    a boundary check are four chances for one of them to be the old shape.
+    """
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if value > 0 else None
+
+
 def _as_int(value) -> int | None:
     """A `/proc` field as an integer, or ``None`` when it is not one."""
     if isinstance(value, bool) or value is None:
@@ -139,6 +156,22 @@ class ProcessTableStats:
     #: so the `/proc` fallback was refused instead of answering with the
     #: pid's current occupant (KF-77).
     refused_reused_pid: int = 0
+    #: A second start notification for a pid that the kernel says is the
+    #: same process instance -- the exec after a fork. Folded into the
+    #: existing generation rather than recorded as a new one, because two
+    #: generations for one process made every normal process ambiguous and
+    #: therefore unattributable (KF-102).
+    coalesced_same_instance: int = 0
+    #: Exec notifications folded into an existing generation. An exec
+    #: replaces a process's image without creating a process, so it must
+    #: not add a generation (KF-102).
+    observed_execs: int = 0
+    #: Events `ingest` was handed and could not interpret. Counted because
+    #: this reader accepts several event shapes on purpose, and a tolerant
+    #: reader that drops silently is how it came to accept none of the real
+    #: ones (KF-100): every connector event was discarded for a year
+    #: because they carry `event_type` and this looked only for `kind`.
+    ingest_uninterpretable: int = 0
 
     def to_dict(self) -> dict:
         return dict(vars(self))
@@ -178,7 +211,8 @@ class ProcessTable:
         the process is known to exist. Everything downstream reads the record
         rather than `/proc`.
         """
-        if not isinstance(pid, int) or pid <= 0:
+        pid = _usable_pid(pid)
+        if pid is None:
             return None
         moment = when or self._clock()
         self.stats.observed_starts += 1
@@ -206,15 +240,122 @@ class ProcessTable:
             first_seen=moment, enriched_live=live)
         with self._lock:
             generations = self._by_pid.setdefault(pid, [])
-            generations.append(record)
-            # Two live generations of one pid cannot both be current; the
-            # older one must have exited even if we missed the notification.
-            if len(generations) > 1 and generations[-2].exited_at is None:
-                generations[-2] = replace(generations[-2], exited_at=moment)
-            if len(generations) > 4:
-                del generations[0]
+            previous = generations[-1] if generations else None
+            # **An exec is not a new process.** The connector reports fork
+            # and exec separately, and both arrive as a start, so an
+            # ordinary process -- fork, then exec -- produced two
+            # generations of one pid. `alive_at` widens each window by the
+            # clock tolerance at both ends, so the two then overlapped and
+            # every lookup landed on `generation_ambiguous` and was
+            # refused. Measured on REF-VM before this change: 25 starts
+            # ingested, 18 observations, 18 ambiguous, 18 refused, zero
+            # resolved -- the reuse guard of KF-76 firing on a duplicate
+            # this table created itself, and the symptom was the guard
+            # appearing to work (KF-102).
+            #
+            # `start_ticks` is the kernel's own process start time and does
+            # not change across exec, so it separates the two cases without
+            # guessing. Two notifications carrying the same pid and the
+            # same start time are the same process instance.
+            same_instance = (
+                previous is not None
+                and previous.exited_at is None
+                and record.start_ticks is not None
+                and previous.start_ticks == record.start_ticks)
+            if same_instance:
+                # Keep the earlier `first_seen`: the instance began then,
+                # and moving it forward would shrink the window a
+                # connection made between fork and exec falls in.
+                generations[-1] = replace(
+                    previous,
+                    uid=(record.uid if record.uid is not None
+                         else previous.uid),
+                    start_ticks=previous.start_ticks,
+                    comm=record.comm or previous.comm,
+                    exe=record.exe or previous.exe,
+                    enriched_live=previous.enriched_live or record.enriched_live)
+                self.stats.coalesced_same_instance += 1
+                record = generations[-1]
+            else:
+                generations.append(record)
+                # Two live generations of one pid cannot both be current;
+                # the older one must have exited even if we missed the
+                # notification.
+                if len(generations) > 1 and generations[-2].exited_at is None:
+                    generations[-2] = replace(generations[-2],
+                                              exited_at=moment)
+                if len(generations) > 4:
+                    del generations[0]
         self._evict(moment)
         return record
+
+    def note_exec(self, pid: int, *, when: datetime | None = None) -> ProcessRecord | None:
+        """Refresh the generation an exec replaced the image of.
+
+        An exec keeps the pid, keeps the kernel start time, and changes the
+        program. So it must update the existing generation rather than
+        create one: a second generation for the same running process makes
+        the pid ambiguous at every moment both windows cover, and the reuse
+        guard then refuses to attribute anything at all.
+
+        If there is no live generation, the process predates the table --
+        this is the first thing heard about it -- and the exec is recorded
+        as a start. That also covers a sensor that reports exec but not
+        fork, which must not end up with an empty table.
+        """
+        pid = _usable_pid(pid)
+        if pid is None:
+            return None
+        moment = when or self._clock()
+        with self._lock:
+            generations = self._by_pid.get(pid)
+            live = (generations[-1] if generations
+                    and generations[-1].exited_at is None else None)
+        if live is None:
+            return self.note_start(pid, when=moment)
+
+        self.stats.observed_execs += 1
+        details = enrich_pid(pid, capture_argv=False, root=self._proc_root)
+        with self._lock:
+            generations = self._by_pid.get(pid) or []
+            if not generations or generations[-1].exited_at is not None:
+                # It exited while `/proc` was being read. Leave the record
+                # as it stands: it is still true about the window it names.
+                return None
+            previous = generations[-1]
+            start_ticks = _as_int(details.start_ticks)
+            if (start_ticks is not None and previous.start_ticks is not None
+                    and start_ticks != previous.start_ticks):
+                # The kernel says this is a DIFFERENT process instance, so
+                # the pid was reused and the exit was missed. Not folded in:
+                # that is exactly the misattribution this module exists to
+                # prevent. Closed and recorded as a new generation.
+                self.stats.generation_mismatch += 1
+                generations[-1] = replace(previous, exited_at=moment)
+                record = ProcessRecord(
+                    pid=pid, uid=details.uid, start_ticks=start_ticks,
+                    comm=details.comm or "", exe=details.exe or "",
+                    first_seen=moment,
+                    enriched_live=details.uid is not None
+                    and start_ticks is not None)
+                generations.append(record)
+                if len(generations) > 4:
+                    del generations[0]
+                return record
+            # Same instance. Keep `first_seen`: the process began then, and
+            # moving it forward would shrink the window a connection made
+            # between fork and exec falls in.
+            updated = replace(
+                previous,
+                uid=details.uid if details.uid is not None else previous.uid,
+                start_ticks=(previous.start_ticks if previous.start_ticks
+                             is not None else start_ticks),
+                comm=details.comm or previous.comm,
+                exe=details.exe or previous.exe,
+                enriched_live=(previous.enriched_live
+                               or details.uid is not None))
+            generations[-1] = updated
+        return updated
 
     def note_credential_change(self, pid: int, *,
                                when: datetime | None = None) -> ProcessRecord | None:
@@ -229,6 +370,9 @@ class ProcessTable:
         So the current generation is closed and a new one opened. A lookup
         by event time then lands on whichever identity was in force.
         """
+        pid = _usable_pid(pid)
+        if pid is None:
+            return None
         moment = when or self._clock()
         details = enrich_pid(pid, capture_argv=False, root=self._proc_root)
         if details.uid is None:
@@ -242,6 +386,9 @@ class ProcessTable:
         return self.note_start(pid, when=moment)
 
     def note_exit(self, pid: int, *, when: datetime | None = None) -> None:
+        pid = _usable_pid(pid)
+        if pid is None:
+            return
         moment = when or self._clock()
         self.stats.observed_exits += 1
         with self._lock:
@@ -254,26 +401,71 @@ class ProcessTable:
     def ingest(self, event) -> None:
         """Feed a process-sensor event straight in.
 
-        Accepts anything carrying a `kind` ending in `.exec`, `.fork` or
-        `.exit` and a pid, so the table is not coupled to one sensor's event
-        class.
+        Accepts an event whose type ends in `.exec`, `.fork`, `.exit` or
+        `.credential_change` and which carries a pid, so the table is not
+        coupled to one sensor's event class.
+
+        **It read only `kind`, and the one real sensor carries
+        `event_type`.** `ProcConnectorSensor` emits `host.process.exec` and
+        friends in an `Event` whose field is `event_type`, so
+        `getattr(event, "kind", "")` was always empty and every real event
+        was dropped here without a trace. Measured on REF-VM before the
+        fix: the sensor delivered 150 events for 50 processes, the agent
+        wired the table, and the table recorded `observed_starts: 0` while
+        the report's `attribution_tier` said it was "fed by the netlink
+        process connector". The 40-of-40 attribution figure came from the
+        experiment harness, which calls `note_start` directly and so never
+        crossed this boundary (KF-100).
+
+        An event that matches nothing is now counted. The tolerance here is
+        deliberate -- a second sensor should not have to adopt one event
+        class -- but a tolerant reader that discards in silence cannot be
+        distinguished from a quiet host, which is the failure this project
+        keeps meeting.
         """
-        kind = str(getattr(event, "kind", "") or
-                   (event.get("kind", "") if isinstance(event, dict) else ""))
+        kind = ""
+        for attribute in ("event_type", "kind"):
+            value = getattr(event, attribute, None)
+            if value is None and isinstance(event, dict):
+                value = event.get(attribute)
+            if value:
+                kind = str(value)
+                break
         attributes = getattr(event, "attributes", None)
         if attributes is None and isinstance(event, dict):
             attributes = event.get("attributes", {})
         pid = (attributes or {}).get("pid")
+        # `int(True)` is 1, so coercing here LAUNDERED a boolean into a
+        # plausible pid and the downstream guards -- which do reject
+        # booleans -- never saw one. A coercion at a trust boundary has to
+        # refuse the types it cannot meaningfully convert before it
+        # converts, or it manufactures valid-looking input (KF-106).
+        if isinstance(pid, bool):
+            self.stats.ingest_uninterpretable += 1
+            return
         try:
             pid = int(pid)
         except (TypeError, ValueError):
+            self.stats.ingest_uninterpretable += 1
             return
         if kind.endswith(".exit"):
             self.note_exit(pid)
         elif kind.endswith(".credential_change"):
             self.note_credential_change(pid)
-        elif kind.endswith((".exec", ".fork")):
+        elif kind.endswith(".exec"):
+            # **An exec does not create a process.** Routing it to
+            # `note_start` alongside fork gave every ordinary process two
+            # generations of one pid, which `alive_at` then found
+            # ambiguous, so the reuse guard refused every lookup. Measured
+            # on REF-VM: 54 starts ingested, 40 lookups, 40 ambiguous, 40
+            # refused, zero resolved (KF-102). The kernel already
+            # distinguishes the two notifications; nothing had to be
+            # inferred.
+            self.note_exec(pid)
+        elif kind.endswith(".fork"):
             self.note_start(pid)
+        else:
+            self.stats.ingest_uninterpretable += 1
 
     # -- being read -------------------------------------------------------
 

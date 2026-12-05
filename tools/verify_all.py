@@ -525,9 +525,19 @@ def check_invariants(root: Path) -> Check:
 #: `kernel`/`machine`, a free-text `profiles` map, or nothing at all --
 #: which is precisely why nothing compared a profile claim against the
 #: evidence before now (KF-78).
+#:
+#: Each marker must be specific to ONE platform. `"ubuntu"` was a REF-HOST
+#: marker, and a distribution name is not a platform: measured, an artifact
+#: whose only platform text was the note `built on ubuntu` attributed to
+#: REF-HOST, and an Ubuntu container on linuxkit attributed to REF-DEV and
+#: REF-HOST at once -- so the check written to stop a REF-DEV result
+#: claiming REF-HOST could be satisfied by a REF-DEV result (KF-94). A
+#: marker now names a kernel flavour or an explicit profile label, both of
+#: which belong to one platform, and never a distribution.
 _PROFILE_MARKERS = {
     "REF-DEV": ("ref-dev", "linuxkit"),
-    "REF-HOST": ("ref-host", "-aws", "ubuntu"),
+    "REF-HOST": ("ref-host", "-aws"),
+    "REF-VM": ("ref-vm", "ubuntu-lima"),
 }
 
 
