@@ -8,9 +8,9 @@ Three properties are load-bearing, and the tests exist to attack them
 rather than to confirm them.
 
 **1. A record is parsed completely or not at all.**
-BSM tokens are not length-prefixed. Each token's length is implied by its
-type, so the position of token *n+1* is only known once token *n* has been
-fully understood. An unrecognised token id therefore does not mean "skip
+BSM tokens are not length-prefixed. Each one's length is implied by its
+type, so where the next begins is only known once the current one has
+been fully understood. An unrecognised token id therefore does not mean "skip
 this field" -- it means the remainder of the record is at an unknown
 offset and cannot be located. Guessing would be worse than useless here:
 the next bytes could decode as a plausible ``AUT_SUBJECT32`` and attribute

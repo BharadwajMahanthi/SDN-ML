@@ -2770,3 +2770,58 @@ a branch that cannot be reached by the condition it names. The
 generalisation being tested: wherever code infers *why* something
 happened from a measurement of *what* is left over, the reason must be
 returned by the thing that knows it.
+
+### KF-111 — the committed-secrets rule flagged a wire-format parser's own vocabulary
+
+`check_secrets` failed on two new files with `assigned_secret`. The
+trigger was the word **token**, which is in the rule's credential keyword
+list and is also BSM's name for every structural element of its wire
+format — Apple's own API is `token_t`, `AUT_*`, `au_close_token`.
+
+Four findings, three shapes:
+
+    records.py:694   token = reader.u8()          a call expression
+    records.py:733   next_token = reader.u8()     a call expression
+    records.py:12    token *n+1*                  prose
+    test_...py:230   def _wrap(token: bytes)      a type annotation
+
+The call-expression findings were a genuine defect in the rule.
+`_is_reference_chain` exists precisely to exempt code that *refers* to a
+secret from being read as the secret, and it required every dotted
+segment to pass `_IDENTIFIERISH`. That test accepts letters-only names
+and separator-bearing slugs, so an ordinary method name carrying a digit
+without a separator — `u8`, `u16`, `sha256`, `utf8`, `md5` — failed it.
+`reader.read()` was exempt and `reader.u8()` was not, for no reason
+relating to secrets.
+
+Resolution: where a call or subscript suffix is present, a segment need
+only be a Python identifier. A call or subscript is what proves the value
+is code, because a literal credential cannot contain a parenthesis or a
+bracket.
+
+**The narrowing was deliberately confined to that case.** Two wider fixes
+were available and both were rejected:
+
+* Widening `_IDENTIFIERISH` itself would also loosen the entropy rule,
+  which uses it to tell a slug from a secret.
+* Relaxing the *bare* dotted case would exempt
+  `password = hunter2.longvalue.trustno1`, which has no parenthesis to
+  prove it is code. A test asserts that shape is still caught, alongside
+  the KF-70 dotted-AWS-key regression.
+
+The prose and annotation findings were *not* fixed in the rule. They were
+reworded and renamed in the Annulon source. Annotations in particular
+(`token: bytes`) are a real residual over-fire — common in typed Python,
+and currently escaping detection only by accident of length, since `int`
+is under the four-character floor and `bytes` is not. Widening the colon
+branch is a larger change to a security-critical rule than this task
+should carry, so it is recorded here rather than done quietly.
+
+Status: closed for the call-expression defect; the annotation over-fire
+is open and recorded.
+
+**Family.** A screening rule whose vocabulary collides with a problem
+domain's vocabulary. The generalisation: the fix belongs on the *value*
+test, which can tell code from a credential, and never on the keyword
+list, which cannot. Renaming the domain's terms to appease the scanner
+would make the source lie about the format it parses.

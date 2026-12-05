@@ -142,6 +142,10 @@ _ENTROPY_CANDIDATE = re.compile(r"[A-Za-z0-9+_-]{32,}={0,2}")
 # "wJalrXUtnFEMI_K7MDENG_bPxRfiCYEXAMPLEKEY" is the canonical AWS example and
 # must NOT be treated as an identifier. Widening this rule to accept mixed
 # case once let that exact string through (KF-24).
+# A plain Python identifier. Used only where a call or subscript suffix has
+# already proved the value is code -- see `_is_reference_chain`.
+_PY_IDENTIFIER = re.compile(r"\A[A-Za-z_][A-Za-z0-9_]*\Z")
+
 _IDENTIFIERISH = re.compile(
     # \A/\Z rather than ^/$: a trailing newline would make a secret look
     # identifier-ish and leave it UNREDACTED, which is the dangerous
@@ -188,7 +192,30 @@ def _is_reference_chain(value: str) -> bool:
     if "." not in m.group("chain") and m.group("call") is None:
         return False
     segments = m.group("chain").split(".")
-    if not all(_IDENTIFIERISH.match(seg) for seg in segments):
+    # A *call or subscript* suffix is decisive on its own: `foo.u8(` is
+    # syntactically a call, and a literal credential cannot contain a
+    # parenthesis or a bracket. So where one is present, each segment need
+    # only be a Python identifier, rather than passing the stricter
+    # `_IDENTIFIERISH` slug test.
+    #
+    # That strictness was right for a *bare* dotted reference and wrong
+    # here. `_IDENTIFIERISH` accepts letters-only names and
+    # separator-bearing slugs, so an ordinary method whose name carries a
+    # digit without a separator -- `u8`, `u16`, `sha256`, `utf8`, `md5` --
+    # failed it, and `token = reader.u8()` was reported as an assigned
+    # secret while `token = reader.read()` was not. Found when a BSM
+    # wire-format parser, in which every structural element is called a
+    # token, tripped the committed-secrets gate on its own vocabulary.
+    #
+    # The relaxation is confined to the call case deliberately. Widening
+    # `_IDENTIFIERISH` itself would also loosen the entropy rule, and
+    # relaxing the bare dotted case would exempt
+    # `password = hunter2.longvalue.trustno1`, which has no parenthesis to
+    # prove it is code.
+    if m.group("call") is not None:
+        if not all(_PY_IDENTIFIER.match(seg) for seg in segments):
+            return False
+    elif not all(_IDENTIFIERISH.match(seg) for seg in segments):
         return False
     # Backstop: a chain of individually-plausible segments can still be a
     # secret cut up by dots. Judge the joined value the way a bare token

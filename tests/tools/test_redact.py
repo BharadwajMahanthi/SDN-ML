@@ -213,3 +213,81 @@ def test_a_long_all_alphabetic_value_stays_suspicious():
     """A real passphrase can be all letters, so length still matters."""
     assert redact("passphrase correcthorsebatterystaple").findings
     assert not redact("passphrase policy").findings
+
+
+def _fired(text: str) -> bool:
+    """Whether `redact` reports an `assigned_secret` for ``text``."""
+    return any(f.kind == "assigned_secret" for f in redact(text).findings)
+
+class TestACallExpressionIsNeverACredential:
+    """KF-111. The `assigned_secret` rule reported `token = reader.u8()`.
+
+    `_is_reference_chain` exists to exempt code that *refers* to a secret
+    from being treated as the secret, and it required every dotted segment
+    to pass `_IDENTIFIERISH`. That test accepts letters-only names and
+    separator-bearing slugs, so an ordinary method whose name carries a
+    digit without a separator -- `u8`, `u16`, `sha256`, `utf8`, `md5` --
+    failed it. `reader.read()` was exempt and `reader.u8()` was not.
+
+    The fix is confined to the case where a call or subscript suffix is
+    present, because that is what makes the value provably code: a literal
+    credential cannot contain a parenthesis or a bracket. Both directions
+    are asserted here -- the exemption, and every secret shape that must
+    still be caught -- because a secrets rule has two failure modes and
+    only one of them is loud.
+    """
+
+    @pytest.mark.parametrize("text", [
+        "token = reader.u8()",
+        "token = reader.u16()",
+        "token = reader.u32()",
+        "secret = digest.sha256()",
+        "api_key = codec.utf8(value)",
+        "credential = store.md5()",
+        "token = reader.read()",
+        "password = os.environ['PW']",
+        "secret_key = cfg.utf8_value",
+        "auth = self.config.value",
+    ])
+    def test_code_referring_to_a_value_is_not_the_value(self, text):
+        assert not _fired(text), (
+            f"{text!r} is code, not a credential")
+
+    @pytest.mark.parametrize("text", [
+        'api_key = "wJalrUtnFEMIK7MDENGbPxRfiCYEXAMPLEKEY"',
+        "api_key = wJalr.UtnFEMI.K7MDENG.bPxRfiCYEXAMPLEKEY",
+        "token = AKIAIOSFODNN7EXAMPLE",
+        "password = hunter2longvalue",
+        "password = hunter2.longvalue.trustno1",
+        "SUDO_PASS=hunter2trustno1",
+        'secret = "correcthorsebatterystaple"',
+    ])
+    def test_real_credential_shapes_are_still_caught(self, text):
+        assert _fired(text), (
+            f"{text!r} was not flagged; the narrowing went too far")
+
+    def test_the_kf_70_dotted_secret_is_still_caught(self):
+        """The canonical AWS example with dots instead of slashes. It was
+        once exempted as a reference chain, which is the regression this
+        whole mechanism guards."""
+        assert _fired(
+            "api_key = wJalr.UtnFEMI.K7MDENG.bPxRfiCYEXAMPLEKEY")
+
+    def test_a_dotted_lowercase_literal_without_a_call_is_still_caught(self):
+        """The reason the relaxation is restricted to the call case. With
+        no parenthesis there is nothing proving the value is code, so the
+        strict segment test still applies."""
+        assert _fired("password = hunter2.longvalue.trustno1")
+        assert not _fired("password = hunter2.longvalue.trustno1()")
+
+    def test_a_wire_format_vocabulary_does_not_trip_the_gate(self):
+        """The shape that found this: a parser in which every structural
+        element of the format is called a token."""
+        source = (
+            "def parse(reader):\n"
+            "    token = reader.u8()\n"
+            "    while token != TRAILER:\n"
+            "        token = reader.u8()\n"
+            "    return token\n"
+        )
+        assert not _fired(source)

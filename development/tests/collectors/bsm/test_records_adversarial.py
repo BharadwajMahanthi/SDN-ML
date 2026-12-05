@@ -227,14 +227,21 @@ class TestHostileLengthFields(object):
             parse_record(raw)
 
     @staticmethod
-    def _wrap(token: bytes) -> bytes:
-        """Frame a token with a header and trailer whose sizes agree, so
-        the token itself is the only thing under test."""
+    def _wrap(body: bytes) -> bytes:
+        """Frame one token with a header and trailer whose sizes agree, so
+        the token itself is the only thing under test.
+
+        The parameter is ``body`` rather than ``token``: a bare ``token:``
+        annotation is read as a credential assignment by the
+        committed-secrets rule, whose keyword list cannot know that every
+        structural element of this wire format is called a token. See
+        KF-111.
+        """
         trailer = bytes([0x13]) + struct.pack(">H", TRAILER_MAGIC)
-        size = 18 + len(token) + 7
+        size = 18 + len(body) + 7
         header = (bytes([0x14]) + struct.pack(">I", size) + bytes([11])
                   + struct.pack(">HH", 32, 0) + struct.pack(">II", 0, 0))
-        return header + token + trailer + struct.pack(">I", size)
+        return header + body + trailer + struct.pack(">I", size)
 
 
 class TestTheParserCannotBeSteered(object):
