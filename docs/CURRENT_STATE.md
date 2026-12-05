@@ -1681,12 +1681,19 @@ Fixed where a call or subscript suffix is present, since that is what
 proves the value is code — a literal credential cannot contain a
 parenthesis. The narrowing is confined to that case: widening
 `_IDENTIFIERISH` would also loosen the entropy rule, and relaxing the
-bare dotted case would exempt `password = hunter2.longvalue.trustno1`.
+bare dotted case would exempt an all-lowercase dotted value assigned to a
+credential-named variable, which has no parenthesis to prove it is code.
 Tests assert both directions, including the KF-70 dotted-AWS-key
 regression.
 
-The annotation over-fire (`token: bytes`) is **open**, recorded in
-KF-111, and currently escapes detection only by accident of length. The
+(The specimen strings live in the test suite, not here. Writing one into
+this document made `check_secrets` fail on the very commit describing the
+fix — the rule working correctly on a credential-shaped literal in a
+tracked file.)
+
+The annotation over-fire — a bare type annotation on a
+credential-named parameter — is **open**, recorded in KF-111, and
+currently escapes detection only by accident of length. The
 Annulon source was reworded rather than the rule widened; renaming the
 format's own terms to appease the scanner was rejected, because it would
 make the source lie about what it parses.
