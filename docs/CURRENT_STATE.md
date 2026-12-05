@@ -1412,3 +1412,32 @@ every module that changes.
 file: one REF-HOST run of the unauthorized-request denial suite.** A1 rests
 on eight denials that have only ever executed on REF-DEV. That needs the
 owner-level AWS items — the root key rotation (KF-19) above all.
+
+## The `sdnguard` role's region pin (2026-12-05)
+
+`check_cloud` reported `UnauthorizedOperation` for 17 of 18 regions. Cause
+found: not a missing action but a **region condition**. Measured with the
+role itself — every `ec2:Describe*` succeeds in `ap-south-1` and every one
+fails elsewhere, including `DescribeRegions`. The grant is
+`development/infra/aws/iam-baseline.yaml`, `Sid: Ec2ReadOnlyInLabRegion`,
+conditioned on `aws:RequestedRegion == LabRegion`.
+
+**Why that matters beyond a failing check.** The $248 of EC2 spend that
+consumed this account's credit was idle instances. A cleanliness check that
+can only see the lab region cannot answer "is this account clean" — the
+regions it cannot read are exactly where a forgotten instance survives.
+
+**The change**: a new `Ec2ReadOnlyAllRegions` statement granting
+`DescribeRegions`, `DescribeInstances` and `DescribeVolumes` with no region
+condition — the three calls `check_cloud` actually makes. Everything else
+EC2-readable stays pinned. Deliberately *not* an all-region `ec2:Describe*`:
+this template's stated rule is that permissions follow the operations
+performed, and a blanket grant would expose snapshots, AMIs and network
+state in every region for no current caller.
+
+**NOT APPLIED. `REPORTED` only.** The template is committed and AWS
+`validate-template` accepts it, but the stack update needs IAM write, and
+the `sdnguard` role correctly refuses to escalate itself
+(`cloudformation:UpdateStack` denied). Applying it requires root, which is
+owner-level. Until the owner runs the update, `check_cloud` keeps failing
+17 of 18 regions and that FAIL is accurate.

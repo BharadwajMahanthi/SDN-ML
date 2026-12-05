@@ -2178,3 +2178,29 @@ real**.
   inherits none of the assurance of the code it replaced.** Three of the four
   defects in this batch's second half were in, or exposed by, code written
   earlier in the same batch.
+
+### KF-93 — a 32-character CamelCase identifier reads as a credential
+
+- **Found by the gate**, immediately after committing the `sdnguard` role
+  widening: `check_secrets` went FAIL on
+  `development/infra/aws/iam-baseline.yaml` and `docs/CURRENT_STATE.md`.
+- **Not a defect in either file.** The flagged string was an IAM statement id,
+  `Ec2CleanlinessReadOnlyAllRegions` — 32 characters, three character
+  classes, no separators. The entropy rule is doing roughly what it should; a
+  string of that shape *is* token-shaped.
+- **Measured threshold**: `Ec2ReadOnlyInLabRegion` (22),
+  `Ec2LabMutationsInLabRegion` (26) and `Ec2ReadOnlyAllRegions` (21) are all
+  clean. The new one at 32 was not.
+- **Fix**: the Sid was renamed to `Ec2ReadOnlyAllRegions`, which also reads
+  better beside the existing `Ec2ReadOnlyInLabRegion`.
+- **What was deliberately not done.** Neither file was added to
+  `EXPECTED_SECRET_SHAPES`. `iam-baseline.yaml` is exactly the kind of file a
+  real credential could end up in, and allowlisting it to quiet one false
+  positive is the §53 mistake — removing a rule while leaving its name in the
+  code. The entropy heuristic was not loosened either: it has a history
+  (KF-02, KF-70, KF-71) of breaking in the under-redacting direction, and it
+  is not worth touching to accommodate a name that was free to change.
+- **Generalised**: **long CamelCase identifiers in committed configuration
+  will trip the entropy rule, and the identifier should move, not the rule.**
+  Keep IAM statement ids, resource logical names and similar under ~26
+  characters, or give them separators.

@@ -56,9 +56,32 @@ Resources:
                 Resource: '*'
                 Condition: {StringEquals: {'aws:RequestedRegion': !Ref LabRegion}}
 
-              # EC2 describes are unavoidably '*' -- the API does not support
-              # resource-level authorization for them -- but they are read-only
-              # and pinned to the lab region.
+              # Account-wide cleanliness verification. `check_cloud` in
+              # tools/verify_all.py counts instances and volumes in EVERY
+              # enabled region, because the thing that cost this account
+              # $248 was idle instances in regions nobody was looking at. A
+              # check that can only see the lab region cannot answer "is this
+              # account clean", and the previous region condition made it
+              # report `UnauthorizedOperation` for 17 of 18 regions.
+              #
+              # Deliberately not `ec2:Describe*` in all regions: these three
+              # are what the checker calls, and this template's rule is that
+              # permissions follow the operations actually performed. Adding
+              # an all-region `Describe*` would also expose snapshots, AMIs
+              # and network configuration everywhere for no current caller.
+              - Sid: Ec2ReadOnlyAllRegions
+                Effect: Allow
+                Action:
+                  - ec2:DescribeRegions
+                  - ec2:DescribeInstances
+                  - ec2:DescribeVolumes
+                Resource: '*'
+
+              # Everything else EC2-readable stays pinned. EC2 describes are
+              # unavoidably '*' -- the API does not support resource-level
+              # authorization for them -- but they are read-only, and there is
+              # no reason to read console output or network state outside the
+              # region the lab runs in.
               - Sid: Ec2ReadOnlyInLabRegion
                 Effect: Allow
                 Action:
