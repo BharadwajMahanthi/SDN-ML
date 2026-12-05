@@ -1334,11 +1334,81 @@ have only ever executed on REF-DEV. $8.92 of AWS credit remains and a
 focused run costs well under $1 — the historical burn was idle instances,
 not experiments.
 
+## The last of the audit's `high` rows (2026-12-05)
+
+Rows 4, 7, 10, 11 and 15. All five real — the audit's reproduction score is
+**22 of 22** — plus four more found while fixing them. Recorded as
+KF-84…KF-92; the pass is written up in `docs/AUDIT_BACKLOG.md`.
+
+**No `high` rows remain open.** 31 of 66 backlog rows are closed; the 35
+still open are 23 `medium` and 12 `low`.
+
+### Two that change what the product can be said to do
+
+**A process could hide its own connections by renaming itself (KF-86).**
+`comm` is contract-documented as "useful for humans, never an identity",
+and a process sets its own with `prctl(PR_SET_NAME)` — arbitrary bytes.
+`ProcessRef` refuses non-printable ASCII, and the normaliser caught that
+refusal by discarding the **whole observation**: destination, port and pid
+along with the name. Measured against one connection to
+`203.0.113.9:443` — `comm="curl"` produced an observation,
+`comm="evil\x01proc"` produced none. The drop was counted only in
+`NormalizationStats`, which `Agent.turn()` did not report, and
+`trustworthy_absence` stayed `true`. Both halves are fixed: the name is
+repaired and counted in `comm_sanitised`, and the turn report now carries
+`normalization`.
+
+**The downgrade refusal did not refuse (KF-85).** `_compare` sorted every
+non-numeric version segment above every number, so the project's own signed
+`1.0.0-rc1` replayed over an installed `1.0.0` was not seen as a downgrade
+— no forgery, and `--allow-rollback` not needed. It inverted both ways: the
+real `1.0.0` over `1.0.0-rc1` *was* refused. Reachable from any version the
+grammar accepts.
+
+### What this says about a green suite
+
+The suite was green at 2823 tests and these nine defects were all present.
+Three came from mutation testing *after* the fixes:
+
+| module | before | after |
+|---|---|---|
+| `supply/manifest.py` | 56 killed, 12 survived | 69 killed, 1 survived |
+| `detect/egress_policy.py` | 28 killed, 11 survived | 38 killed, 1 survived |
+| `network/normalize.py` | 47 killed, 5 survived | 48 killed, 4 survived |
+
+The five remaining survivors are equivalent mutants, each named with its
+reason in KF-89 and KF-92 — four shielded by the `Endpoint` contract
+rejecting exactly what the guard rejects, which is defence in depth rather
+than dead code. None is averaged into a score.
+
+Two defects came from writing a test *per guard* rather than per function:
+KF-90 (`schema_version: true` parsed as version 1, because `True == 1` in
+Python) surfaced as a failing parametrised case. And KF-91 exposed a test
+that passed for the wrong reason — the guard it was written for was
+unreachable from the observation it used, which only the surviving mutation
+revealed.
+
+**A fix is new code and inherits none of the assurance of what it
+replaced.** KF-92 is a guard the KF-86 fix added and the KF-86 tests did
+not cover. Every second-half defect in this pass was in, or exposed by,
+code written earlier in the same pass.
+
+### What this did not establish
+
+Nothing was run on REF-HOST. These are host-agent and release-path
+correctness fixes verified on Tier 1 macOS by unit, property and mutation
+classes; the containment and kernel-coupled classes are untouched and the
+REF-HOST evidence position is unchanged. `3110 passed, 10 skipped`;
+`verify_all` 14 checks, 0 failed.
+
 ### Exact next action
 
-Continue the triage with the remaining `high` rows: 4, 7, 10, 11, 15. Row
-4 is a REF-HOST validation check that cannot fail (`"sensor_available"`
-tested as a substring of output); rows 7, 10 and 11 are delivery-path
-correctness in egress assessment and network normalisation; row 15 is a
-version-comparison inversion in the release path. Reproduce each by
-execution with a negative control before any fix, per ADR-049.
+The 23 `medium` backlog rows are the next free work — rows 24, 25, 27 and
+43 first, being gate and installer correctness. Reproduce each by execution
+with a negative control before any fix, per ADR-049, and mutation-test
+every module that changes.
+
+**The highest-value outstanding work in the project is still not in that
+file: one REF-HOST run of the unauthorized-request denial suite.** A1 rests
+on eight denials that have only ever executed on REF-DEV. That needs the
+owner-level AWS items — the root key rotation (KF-19) above all.

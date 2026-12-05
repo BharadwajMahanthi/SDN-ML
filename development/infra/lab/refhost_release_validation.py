@@ -184,10 +184,13 @@ def run(soak_seconds: int) -> dict:
         report["untrusted_key_refused"] = installer(keys="wrong-keys.json")
         report["genuine_install"] = installer()
 
+        # The whole JSON object is kept, not a tail of it. A 260-character
+        # tail dropped `sensor_available` whenever `missing` was long, so the
+        # verdict changed with the length of an error list (KF-84).
         report["installed_agent_check"] = remote(
             "cd /tmp && PYTHONPATH=/opt/annulon-release/site "
             "/opt/annulon-release/venv/bin/python -m annulon.cli.agent --check "
-            "2>&1").stdout.strip()[-260:]
+            "2>&1").stdout.strip()[-4000:]
 
         # --- the long soak, from the installed package --------------------
         soak = remote(
@@ -211,13 +214,40 @@ def run(soak_seconds: int) -> dict:
         shutil.rmtree(workspace, ignore_errors=True)
 
 
+def _sensor_was_available(raw: object) -> bool:
+    """Whether the installed agent reported a usable network sensor.
+
+    Reads the value, not the key. `"sensor_available" in output` was true for
+    `{"sensor_available": false}` as well, so a host with no sensor reported
+    COMPLETE and closed a release blocker it had not met (KF-84).
+
+    Fails closed: anything that is not the agent's own JSON object carrying a
+    boolean `true` is not evidence that the sensor was there. A crash, a
+    truncated object, a shell error and a missing field all read the same way
+    here, because none of them measured the sensor.
+    """
+    text = raw if isinstance(raw, str) else ""
+    start, end = text.find("{"), text.rfind("}")
+    if start < 0 or end < start:
+        return False
+    try:
+        parsed = json.loads(text[start:end + 1])
+    except (ValueError, json.JSONDecodeError):
+        return False
+    if not isinstance(parsed, dict):
+        return False
+    # `is True` rather than truthiness: `1`, `"false"` and `"yes"` are all
+    # truthy, and none of them is what `json.dumps` writes for this field.
+    return parsed.get("sensor_available") is True
+
+
 def _completion(report: dict) -> str:
     soak = report.get("soak", {})
     required = [
         report.get("artifacts_shipped_and_verified"),
         not report.get("untrusted_key_refused", {}).get("verified", True),
         report.get("genuine_install", {}).get("installed"),
-        "sensor_available" in str(report.get("installed_agent_check", "")),
+        _sensor_was_available(report.get("installed_agent_check")),
         soak.get("completion") == "COMPLETE",
         soak.get("soak", {}).get("fd_growth", 99) <= 2,
     ]

@@ -101,11 +101,18 @@ def test_degraded_collection_never_reaches_a_supported_finding():
 
 def test_an_unresolvable_workload_is_counted_not_accused():
     """No entity means the detector does not know whose connection this was.
-    Silence about it is correct; naming somebody would not be."""
+    Silence about it is correct; naming somebody would not be.
+
+    It is counted as unattributed rather than as an uncovered workload: this
+    assertion used to name `skipped_uncovered_workload`, which reported a
+    blind spot under a name meaning "this host has no policy for that
+    service" (KF-88).
+    """
     result = _detector().evaluate([_observation(uid=None)],
                                   trustworthy_absence=True)
     assert result.findings == []
-    assert result.skipped_uncovered_workload == 1
+    assert result.unattributed_observations == 1
+    assert result.skipped_uncovered_workload == 0
 
 
 def test_a_workload_with_no_rule_is_not_assumed_forbidden():

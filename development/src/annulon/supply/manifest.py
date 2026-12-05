@@ -145,9 +145,15 @@ class ReleaseManifest:
     def from_dict(raw: object) -> "ReleaseManifest":
         if not isinstance(raw, dict):
             raise ManifestError("manifest must be an object")
-        if raw.get("schema_version") != MANIFEST_VERSION:
-            raise ManifestError(
-                f"unsupported manifest schema {raw.get('schema_version')!r}")
+        schema = raw.get("schema_version")
+        # `!= MANIFEST_VERSION` alone accepted `True` and `1.0`, because both
+        # equal `1` in Python. This parser runs *before* the signature is
+        # checked -- it has to, to find the signature -- so it reads
+        # attacker-supplied bytes, and a guard that names a type it does not
+        # enforce is the same mistake as KF-72's (KF-90).
+        if not isinstance(schema, int) or isinstance(schema, bool) \
+                or schema != MANIFEST_VERSION:
+            raise ManifestError(f"unsupported manifest schema {schema!r}")
         known = {"schema_version", "package", "version", "artifact_name",
                  "artifact_sha256", "artifact_bytes", "created_at",
                  "rollback_to", "signature", "key_id"}
@@ -262,6 +268,15 @@ def verify_manifest(manifest_path: Path, artifact_path: Path,
 
     if installed_version is not None:
         comparison = _compare(manifest.version, installed_version)
+        if comparison is None:
+            # No order is defined between these two, so whether this is an
+            # upgrade cannot be established. Refusing is the only answer that
+            # does not amount to guessing in the attacker's favour.
+            return VerificationResult(
+                False,
+                f"refusing {manifest.version}: no ordering is defined against "
+                f"the installed {installed_version}, so this cannot be shown "
+                "not to be a downgrade", manifest)
         if comparison < 0 and not allow_rollback:
             return VerificationResult(
                 False,
@@ -317,13 +332,68 @@ def is_valid_version(value: object) -> bool:
     return isinstance(value, str) and _VERSION.fullmatch(value) is not None
 
 
-def _compare(left: str, right: str) -> int:
-    """Compare dotted numeric versions. Non-numeric parts compare as text."""
-    def parts(value: str):
-        out = []
-        for piece in value.split("."):
-            numeric = piece.isdecimal() and piece.isascii()
-            out.append((0, int(piece)) if numeric else (1, piece))
-        return out
-    a, b = parts(left), parts(right)
-    return (a > b) - (a < b)
+def _split_version(value: str) -> tuple[tuple[int, ...], str | None]:
+    """Split a version into its numeric release and its prerelease, if any.
+
+    Build metadata (anything from the first `+`) carries no precedence, so it
+    is discarded before comparing: `1.0.0+build1` and `1.0.0+build2` are the
+    same version built twice, not two versions.
+
+    The release is the leading run of purely numeric dotted segments. The
+    first segment that is not a number begins the prerelease designation, and
+    everything after it belongs to that designation too. `1.0.0-rc1` is
+    therefore release `(1, 0, 0)` with prerelease `"rc1"`, which is the shape
+    the release process actually produces.
+    """
+    core = value.split("+", 1)[0]
+    pieces = core.split(".")
+    release: list[int] = []
+    prerelease: str | None = None
+    for index, piece in enumerate(pieces):
+        if piece.isdecimal() and piece.isascii():
+            release.append(int(piece))
+            continue
+        head, separator, tail = piece.partition("-")
+        if separator and head.isdecimal() and head.isascii():
+            # `0-rc1`: the number belongs to the release, the rest does not.
+            release.append(int(head))
+            prerelease = ".".join([tail, *pieces[index + 1:]])
+        else:
+            prerelease = ".".join(pieces[index:])
+        break
+    return tuple(release), prerelease
+
+
+def _compare(left: str, right: str) -> int | None:
+    """Order two versions, or return `None` when no order is defined.
+
+    A numeric segment used to be tagged `(0, n)` and a non-numeric one
+    `(1, text)`. Tuples compare on the tag first, so every non-numeric
+    segment sorted *above* every number in the same position: `1.0.0-rc1`
+    ranked newer than `1.0.0`, and the downgrade refusal was inverted in both
+    directions -- a signed prerelease served over its own final release was
+    not seen as a downgrade at all (KF-85). A prerelease now sorts below the
+    release it leads to, as the version strings are written to mean.
+
+    Two *different* prereleases of the same release -- `rc1` against `beta2`
+    -- have no order defined here, and inventing one would hand a security
+    decision to `str.__lt__`. `None` says so, and `verify` refuses rather
+    than guessing which of them is newer.
+    """
+    left_release, left_pre = _split_version(left)
+    right_release, right_pre = _split_version(right)
+
+    # Compared as tuples, so a longer release with the same prefix is the
+    # later one: `1.0.0` is newer than `1.0`. Zero-padding them to equal
+    # length would make the two compare equal, which would let `1.0` be
+    # served over an installed `1.0.0` without the downgrade refusal firing.
+    if left_release != right_release:
+        return 1 if left_release > right_release else -1
+
+    if left_pre == right_pre:
+        return 0
+    if left_pre is None:            # a release is newer than its prerelease
+        return 1
+    if right_pre is None:
+        return -1
+    return None

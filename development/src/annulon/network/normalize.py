@@ -71,6 +71,11 @@ class NormalizationStats:
     malformed_address: int = 0
     unusable_fields: int = 0
     unattributable_discarded_pid: int = 0
+    #: Events whose `comm` had to be rewritten to satisfy the contract. The
+    #: observation is kept; this records that the kernel's own name for the
+    #: process was not what the observation carries, so the rewrite is never
+    #: silent (KF-86).
+    comm_sanitised: int = 0
 
     @property
     def dropped(self) -> int:
@@ -83,6 +88,7 @@ class NormalizationStats:
                 "malformed_address": self.malformed_address,
                 "unusable_fields": self.unusable_fields,
                 "unattributable_discarded_pid": self.unattributable_discarded_pid,
+                "comm_sanitised": self.comm_sanitised,
                 "dropped": self.dropped}
 
 
@@ -122,6 +128,49 @@ class NetworkNormalizer:
             pass
         return datetime.now(timezone.utc)
 
+    def _safe_comm(self, raw: object) -> tuple[str, bool]:
+        """The kernel's process name, reduced to what the contract accepts.
+
+        `comm` is decoration: the contract calls it "useful for humans, never
+        an identity". It is also attacker-controlled -- a process sets its own
+        name with `prctl(PR_SET_NAME)` and may put arbitrary bytes there.
+
+        Passing those bytes to `ProcessRef` raised `NetworkContractError`,
+        which discarded the entire observation: destination, port and pid
+        along with the name. A process could therefore hide its outbound
+        connections by renaming itself (KF-86). The evidence is kept and the
+        decoration is repaired, which is the opposite trade from the one this
+        code used to make.
+
+        Returns the name and whether it had to be changed, so the caller can
+        count the rewrite. It is never applied silently.
+        """
+        if not isinstance(raw, str):
+            # `RawEvent.comm` is annotated `str` and nothing enforces it, and
+            # an annotation standing in for validation at a boundary is the
+            # KF-74 mistake. Without this the join raises `TypeError`, which
+            # is not a `NetworkContractError` and so is not caught: one
+            # malformed event would stop the whole drain.
+            return "", True
+        kept = "".join(c for c in raw if 0x20 <= ord(c) < 0x7f)[:64]
+        return kept, kept != raw
+
+    def _process_ref(self, event: RawEvent) -> ProcessRef:
+        """The process context of an attributable event.
+
+        `tgid` is left unset. It used to be `event.pid`, but the trace line's
+        PID column is the *thread* id, so for any multithreaded process that
+        asserted a thread group this tier cannot read -- and `instance_key`
+        prefers `tgid`, so the fabricated value was the one that would have
+        identified the process across PID reuse (KF-87).
+        """
+        comm, rewritten = self._safe_comm(event.comm)
+        if rewritten:
+            self.stats.comm_sanitised += 1
+        return ProcessRef(pid=event.pid, comm=comm,
+                          pid_namespace=self._pid_namespace,
+                          confidence=AttributionConfidence.PID_ONLY)
+
     def _next_id(self) -> str:
         self._counter += 1
         return f"netobs-{self._counter:012d}"
@@ -140,17 +189,29 @@ class NetworkNormalizer:
         """
         if not isinstance(event, RawEvent):
             return None
+        observation = None
         try:
             if event.kind == "inet_sock_set_state":
-                return self._from_state(event)
-            if event.kind == "sys_exit_connect":
-                return self._from_connect_result(event)
+                observation = self._from_state(event)
+            elif event.kind == "sys_exit_connect":
+                observation = self._from_connect_result(event)
         except NetworkContractError:
             # The contract refused it. That is the contract working; the
             # observation is dropped rather than forced through.
+            #
+            # Reaching here is now a defect in this module rather than a
+            # property of the input: a field the contract will not accept is
+            # either repaired before construction or is itself the reason the
+            # observation cannot be made. It is still counted, because a
+            # normaliser that drops input silently is indistinguishable from
+            # a quiet network.
             self.stats.unusable_fields += 1
             return None
-        return None
+        if observation is not None:
+            # `produced` was declared and reported but never incremented, so
+            # any drop rate computed against it read as 100% (KF-86).
+            self.stats.produced += 1
+        return observation
 
     def normalize_all(self, events) -> list[NetworkObservation]:
         produced = []
@@ -213,10 +274,7 @@ class NetworkNormalizer:
         # not used for attribution -- the observation says NONE rather than
         # naming a process that merely happened to be running.
         if event.attributable:
-            process = ProcessRef(
-                pid=event.pid, tgid=event.pid, comm=event.comm[:64],
-                pid_namespace=self._pid_namespace,
-                confidence=AttributionConfidence.PID_ONLY)
+            process = self._process_ref(event)
             semantic = SocketSemantic.CONNECT_INITIATOR
         else:
             self.stats.unattributable_discarded_pid += 1
@@ -314,10 +372,7 @@ class NetworkNormalizer:
             observation_id=self._next_id(),
             operation=NetworkOperation.CONNECT_RESULT,
             transport=Transport.TCP, direction=Direction.OUTBOUND,
-            process=ProcessRef(pid=event.pid, tgid=event.pid,
-                               comm=event.comm[:64],
-                               pid_namespace=self._pid_namespace,
-                               confidence=AttributionConfidence.PID_ONLY),
+            process=self._process_ref(event),
             local=None, remote=None, observed_at=self._when(event),
             sensor_id=self._sensor_id, outcome=outcome_for_errno(value),
             errno=value, socket_semantic=SocketSemantic.CONNECT_INITIATOR,

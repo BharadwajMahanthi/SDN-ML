@@ -112,18 +112,41 @@ class DetectionResult:
     """What the detector concluded, and what it could not conclude."""
 
     findings: list[Finding] = field(default_factory=list)
-    #: Observations that named a destination outside policy but could not be
-    #: attributed firmly enough to accuse a workload. Counted so a consumer
-    #: can tell "nothing happened" from "we could not tell who".
-    unattributable_violations: int = 0
     observations_considered: int = 0
+    #: Outbound connections that could not be bound to any workload, so no
+    #: workload-scoped rule could be applied to them. This is a blind spot,
+    #: not an empty scope: the connection happened and went untested.
+    #:
+    #: It used to be counted in `skipped_uncovered_workload` alongside the
+    #: genuinely out-of-scope case, which reported a blind spot under a name
+    #: meaning "this host has no policy for that service" (KF-88).
+    unattributed_observations: int = 0
+    #: Connections by a workload the allowlist carries no rule for. "Not
+    #: covered" is deliberately different from "permitted", and also
+    #: different from the line above: here we know whose connection it was.
     skipped_uncovered_workload: int = 0
+
+    # There is no `unattributable_violations`. The field existed and was
+    # reported, and nothing could increment it: a violation is only found
+    # after a rule matches, a rule only matches after the workload is
+    # identified, so "a violation that could not be attributed" is
+    # unreachable by construction. It read 0 on every run, which answered
+    # "did any violation go unattributed?" with "no" whatever the truth was.
+    # An observation that cannot be attributed is counted above instead,
+    # where it is not called a violation -- because without a subject, no
+    # workload-scoped rule has been shown to be broken.
 
     def to_dict(self) -> dict:
         return {"findings": len(self.findings),
-                "unattributable_violations": self.unattributable_violations,
                 "observations_considered": self.observations_considered,
+                "unattributed_observations": self.unattributed_observations,
                 "skipped_uncovered_workload": self.skipped_uncovered_workload}
+
+
+#: Why no rule was applied. Named rather than inlined, so the two cases
+#: cannot be collapsed again by accident.
+UNATTRIBUTED = "unattributed"
+UNCOVERED = "uncovered"
 
 
 class EgressPolicyDetector:
@@ -169,41 +192,62 @@ class EgressPolicyDetector:
                 continue
             result.observations_considered += 1
 
-            rule = self._rule_for(observation)
+            rule, reason = self._rule_for(observation)
             if rule is None:
-                result.skipped_uncovered_workload += 1
+                if reason == UNATTRIBUTED:
+                    result.unattributed_observations += 1
+                else:
+                    result.skipped_uncovered_workload += 1
                 continue
             if rule.permits(observation.remote.address, observation.remote.port):
                 continue
 
-            finding = self._violation(observation, rule, health, health_detail)
-            if finding is None:
-                result.unattributable_violations += 1
-                continue
-            result.findings.append(finding)
+            result.findings.append(
+                self._violation(observation, rule, health, health_detail))
         return result
 
-    def _rule_for(self, observation: NetworkObservation) -> WorkloadRule | None:
-        """Find the rule governing this observation's workload.
+    def _rule_for(self, observation: NetworkObservation
+                  ) -> tuple[WorkloadRule | None, str]:
+        """Find the rule governing this observation's workload, and say why not.
 
         The tracefs tier gives a pid, not a uid. Until a process table
         supplies the mapping, a rule is matched only when the caller has
         already resolved it — expressed here by the observation's process
-        carrying a resolved entity. Returning ``None`` means "not covered",
-        which is deliberately different from "permitted".
+        carrying a resolved entity.
+
+        The two ways this returns no rule are not the same fact, so the
+        reason is returned alongside it:
+
+        ``UNATTRIBUTED`` -- there is no usable workload identity. No entity,
+        an entity of some other kind, or an identifier that is not a uid all
+        land here: in each case we do not know whose connection this was, so
+        no workload-scoped rule can be applied and the connection goes
+        untested.
+
+        ``UNCOVERED`` -- the workload is known and the allowlist carries no
+        rule for it. "Not covered" is deliberately different from
+        "permitted", and the operator can act on it, because there is a
+        workload to name.
         """
         entity = observation.process.entity
         if entity is None or entity.kind is not EntityKind.WORKLOAD:
-            return None
+            return None, UNATTRIBUTED
         try:
             uid = int(entity.identifier)
         except (TypeError, ValueError):
-            return None
-        return self._allowlist.rule_for(uid)
+            return None, UNATTRIBUTED
+        rule = self._allowlist.rule_for(uid)
+        return (rule, "") if rule is not None else (None, UNCOVERED)
 
     def _violation(self, observation: NetworkObservation, rule: WorkloadRule,
-                   health: CollectionHealth, health_detail: str) -> Finding | None:
-        """Build the finding, or decline when attribution cannot carry it."""
+                   health: CollectionHealth, health_detail: str) -> Finding:
+        """Build the finding.
+
+        Always a finding: weak attribution and degraded collection change the
+        *assessment* -- INCONCLUSIVE, WEAK, no containment among the allowed
+        responses -- rather than suppressing the observation. Declining to
+        report would make a blind spot look like a clean host.
+        """
         confidence_ok = observation.supports_workload_attribution
         evidence = Evidence(
             evidence_id=self._next("ev"),

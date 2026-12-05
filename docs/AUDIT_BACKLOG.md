@@ -26,18 +26,18 @@ for triage. Do not cite it as evidence of a defect or of an absence of one.
 | 1 | **critical** | `development/src/annulon/detect/attribution.py:131` | attribution-correctness | **CLOSED (KF-65)** — The pid-reuse guard is unreachable in the delivery path: nothing ever supplies `expected_start_ticks` and `normalize.py` never captures `start_ticks` at event time, so `recorded` is always None and every live pid is unconditionally upgraded to CORRELATED with the current occupant's uid. |
 | 2 | **critical** | `development/src/annulon/network/tracefs.py:491` | degraded-observation-reads-as-success | **CLOSED (KF-63)** — `attests_completeness` is computed from thread liveness, ring-buffer loss and reader error only — `self._unparsed` is excluded — so events lost to parse failure render as a complete, attested observation epoch with an empty `degraded_reasons`. |
 | 3 | **critical** | `development/src/annulon/response/ipc.py:198` | availability-dos | **CLOSED (KF-62)** — The JSON depth limit is applied after json.loads has already recursed, so a deeply nested message raises RecursionError (not a ValueError/IpcError), which escapes read_message and the server's `except ipc.IpcError` at broker.py:541 and terminates the privileged broker's serve loop. |
-| 4 | **high** | `development/infra/lab/refhost_release_validation.py:220` | check-cannot-fail | The REF-HOST release validation treats the substring "sensor_available" appearing in the agent self-check output as the pass condition, so a run where the sensor is unavailable still reports COMPLETE. |
+| 4 | **high** | `development/infra/lab/refhost_release_validation.py:220` | check-cannot-fail | The REF-HOST release validation treats the substring "sensor_available" appearing in the agent self-check output as the pass condition, so a run where the sensor is unavailable still reports COMPLETE. | **CLOSED (KF-84)**
 | 5 | **high** | `development/src/annulon/cli/agent.py:48` | claim-inflation | **CLOSED (KF-65)** — ADR-057's `ProcessTable` is absent from the shipped entry point — `annulon-agent` wires only the late-`/proc` `WorkloadResolver` and instantiates no process connector — while docs state the mechanism is in production and claim 40/40 attribution for it. |
 | 6 | **high** | `development/src/annulon/detect/attribution.py:131` | confidence-inflation | **CLOSED (KF-65)** — The PID-reuse guard (`recorded != facts.start_ticks`) can never fire in the production pipeline because nothing ever populates `start_ticks`, so every still-alive pid is upgraded from PID_ONLY to CORRELATED with no reuse evidence whatsoever. |
-| 7 | **high** | `development/src/annulon/detect/egress_policy.py:181` | degraded-observation-reads-as-clean | `DetectionResult.unattributable_violations` can never be incremented (`_violation` has no `return None` path), and unattributable egress violations are instead silently folded into `skipped_uncovered_workload`, so the detector's stated first refusal — "the observation still produces a finding, but the assessment says INCONCLUSIVE" — is not implemented. |
+| 7 | **high** | `development/src/annulon/detect/egress_policy.py:181` | degraded-observation-reads-as-clean | `DetectionResult.unattributable_violations` can never be incremented (`_violation` has no `return None` path), and unattributable egress violations are instead silently folded into `skipped_uncovered_workload`, so the detector's stated first refusal — "the observation still produces a finding, but the assessment says INCONCLUSIVE" — is not implemented. | **CLOSED (KF-88)**
 | 8 | **high** | `development/src/annulon/detect/process_table.py:278` | misattribution | **CLOSED (KF-76)** — Confirmed by execution, and understated: lookup returned `attacker` at every moment from T0+8 to T0+12, including two seconds **before that process existed**. A multi-match is now refused as ambiguous rather than resolved toward the newest, with a non-overlapping lookup as the negative control. |
 | 9 | **high** | `development/src/annulon/detect/process_table.py:310` | misattribution | **CLOSED (KF-77)** — Confirmed by execution: generation_mismatch incremented from 0 to 1 and the observation still came back CORRELATED with the new occupant's uid. lookup_detail now returns the reason and resolve refuses the /proc fallback for a known reuse boundary, while a genuinely unknown pid still falls back. |
-| 10 | **high** | `development/src/annulon/network/normalize.py:148` | evidence-suppression | A NetworkContractError from the cosmetic `comm` field discards the entire observation (destination, pid and all) and records it only in `NormalizationStats`, which no health path reads, so the drop is invisible even in `unparsed_lines`. |
-| 11 | **high** | `development/src/annulon/network/normalize.py:217` | fabricated-field | `tgid=event.pid` asserts the thread-group id from a tracefs pid field that is actually the thread id, fabricating a process identity for any multithreaded workload. |
+| 10 | **high** | `development/src/annulon/network/normalize.py:148` | evidence-suppression | A NetworkContractError from the cosmetic `comm` field discards the entire observation (destination, pid and all) and records it only in `NormalizationStats`, which no health path reads, so the drop is invisible even in `unparsed_lines`. | **CLOSED (KF-86)**
+| 11 | **high** | `development/src/annulon/network/normalize.py:217` | fabricated-field | `tgid=event.pid` asserts the thread-group id from a tracefs pid field that is actually the thread id, fabricating a process identity for any multithreaded workload. | **CLOSED (KF-87)**
 | 12 | **high** | `development/src/annulon/response/policy.py:252` | authorization-bypass | **CLOSED (KF-64)** — The protected-destination check is skipped entirely when destination_cidr is None, so the broadest possible request (all egress) is allowed while every narrower request that names a protected address is denied. |
 | 13 | **high** | `development/src/annulon/response/policy.py:200` | incomplete-fix | **CLOSED (KF-64)** — BrokerPolicy.load's fallback for protected_destinations lists only the two IPv4 entries, silently dropping the three IPv6 protections that the ProtectedScopes dataclass default carries, so a policy file that omits the key reintroduces KF-55. |
 | 14 | **high** | `development/src/annulon/supply/manifest.py:256` | fail-open-authorization | **CLOSED (KF-58)** — The rollback-target restriction fails open: when no target is registered for the installed version, `expected is None` and any arbitrarily old genuinely-signed release is accepted under `--allow-rollback`, which is exactly the state `install()` leaves after a first install (state.rollback_to is None, so install.py:107 never registers anything). |
-| 15 | **high** | `development/src/annulon/supply/manifest.py:284` | correctness | _compare() puts any non-numeric version segment ABOVE every numeric one, so a prerelease ranks as newer than its final release and the downgrade predicate is inverted in both directions. |
+| 15 | **high** | `development/src/annulon/supply/manifest.py:284` | correctness | _compare() puts any non-numeric version segment ABOVE every numeric one, so a prerelease ranks as newer than its final release and the downgrade predicate is inverted in both directions. | **CLOSED (KF-85)**
 | 16 | **high** | `development/tests/network/test_network_adversarial.py:431` | test-asserts-nothing | **CLOSED (KF-75)** — Confirmed by execution: all five parameters are double-escaped and contain no control byte, so both assertions were unreachable. The security property itself **holds** -- real newline, NUL, tab, CR, ESC and U+202E are all refused -- so this was a test defect, not a product vulnerability. Parameters de-escaped, three cases added, negative control added. |
 | 17 | **high** | `docs/ASSURANCE_CASE.md:215` | claim-inflation | **CLOSED (KF-82)** — Confirmed: all six substitutions are recorded in v2-rel-02-signed-install.json, which has **no environment key at all**, so they cannot be attributed to any profile; the REF-HOST harness implements exactly one of the six. A3 restated; SIGNED_INSTALL_UPDATE_ROLLBACK now claims REF-HOST only. The artifact was deliberately not retro-labelled. |
 | 18 | **high** | `docs/ASSURANCE_CASE.md:54` | claim-inflation | **CLOSED (KF-80)** — Confirmed: v2-safe-04-unauthorized.json records `Linux 6.12.76-linuxkit` / aarch64 -- REF-DEV -- and the cited REF-HOST artifact has `authorization: {outcome: applied, reasons: []}`, a positive control with **zero denial cases**. The load-bearing A1 claim asserted 13 actions defeated on a profile where none was attempted. Scope restated; running the denial suite on REF-HOST is the outstanding evidence. |
@@ -210,3 +210,104 @@ Each needs an executed reproduction with a negative control before it is
 written up, and each may turn out to be a misreading. Record the outcome
 either way: a candidate disproven by execution is worth as much as one
 confirmed, and is the cheaper of the two to lose track of.
+
+## Fourth pass: the last of the `high` rows (2026-12-05)
+
+Rows 4, 7, 10, 11 and 15. **All five real**, which takes the running
+reproduction score to **22 of 22**. Four further defects were found while
+fixing them — KF-89 to KF-92 — three of those by mutation-testing the modules
+that had just changed.
+
+**No `high` rows remain open.** 31 of 66 rows are closed; the 35 still open
+are 23 `medium` and 12 `low`.
+
+Recorded in `docs/KNOWN_FAILURES.md` as KF-84…KF-92.
+
+### What the five had in common
+
+Nothing, structurally — unlike the previous pass, where five findings turned
+out to be one defect wearing five faces. These were five separate mistakes in
+four modules. What they shared was a direction: **every one of them made the
+system look better than it was.** A validation that could not fail. A
+downgrade refusal that did not refuse. A connection erased by its own label.
+A process identity asserted rather than read. A counter that said "nothing
+went unattributed" because it could not say otherwise.
+
+### The two worth knowing about
+
+**KF-86 is an evasion primitive, not a parsing bug.** `comm` is documented in
+the contract as "useful for humans, never an identity", and a process sets its
+own with `prctl(PR_SET_NAME)` — arbitrary bytes. The normaliser passed those
+bytes to `ProcessRef`, whose contract refuses non-printable ASCII, and caught
+the error by discarding the entire observation: destination, port and pid
+along with the name. Measured against the same connection to
+`203.0.113.9:443`, `comm="curl"` produced an observation and
+`comm="evil\x01proc"` produced none. Rename yourself and your outbound
+connections never reach the egress detector. The drop was counted in
+`NormalizationStats.unusable_fields`, which `Agent.turn()` did not report, and
+`trustworthy_absence` — derived from ring-buffer loss, not from normalisation
+drops — stayed `true` throughout.
+
+**KF-85 needs no forgery.** `_compare` sorted every non-numeric version
+segment above every number, so the project's own signed `1.0.0-rc1` replayed
+over an installed `1.0.0` was not a downgrade at all. The refusal exists for
+exactly that attack — "an attacker who cannot forge a signature can still
+serve an older signed release" — and the comparison it rested on was inverted.
+
+### Mutation testing earned its place in this pass
+
+Three of the nine defects came from it, after the suite was green:
+
+| module | before | after |
+|---|---|---|
+| `supply/manifest.py` | 56 killed, 12 survived | 69 killed, 1 survived |
+| `detect/egress_policy.py` | 28 killed, 11 survived | 38 killed, 1 survived |
+| `network/normalize.py` | 47 killed, 5 survived | 48 killed, 4 survived |
+
+The remaining five survivors are **equivalent mutants, named individually**
+in KF-89 and KF-92 — four shielded by the `Endpoint` contract rejecting
+exactly what the guard rejects, one a `>`/`>=` on a branch reached only when
+the operands already differ. None is averaged into a score.
+
+Two findings came specifically from *writing the per-guard tests*, which is
+the argument for writing them that way: KF-90 (`schema_version: true` parsing
+as version 1, because `True == 1`) surfaced as a failing parametrised case,
+and KF-91's `remote is None` guard turned out to be unreachable from the test
+written for it — a `CONNECT_RESULT` is filtered one guard earlier, so the
+assertion passed while the guard was never executed. The surviving mutation
+is what exposed that.
+
+### Three method notes
+
+**A fix is new code and inherits none of the assurance of what it replaced.**
+KF-92 is a guard added by the KF-86 fix, untested by the KF-86 tests. Every
+one of this pass's second-half defects was in, or exposed by, code written
+earlier in the same pass.
+
+**A requirement was nearly lowered, and an existing test caught it.** The
+first KF-85 fix zero-padded release tuples, making `1.0` and `1.0.0` equal —
+which would have let `1.0` be served over an installed `1.0.0` without the
+refusal firing. `test_versions_compare_numerically_not_as_text` already
+asserted `_compare("1.0.0", "1.0") == 1` and was right. The padding was
+removed and the *new* test was corrected to match the stricter existing
+contract, not the other way round.
+
+**Two auditor framings were wrong in detail while right in substance.** Row 7
+said unattributable violations were "silently folded into
+`skipped_uncovered_workload`" — the fold is real, but it happens before
+`_violation` is ever called, so the mechanism is the conflated `_rule_for`
+return rather than the dead counter the row pointed at. Row 15 said the
+predicate was "inverted in both directions", which is exactly right, and
+understated the reach: it applies to any version the grammar accepts, which
+includes `1.0.0a` and `2.0.0+build`.
+
+### Exact next action
+
+No `high` rows remain. The 23 `medium` rows are the next free work; rows 24,
+25, 27 and 43 are the ones touching gate and installer correctness and should
+go first. Reproduce each by execution with a negative control before any fix,
+per ADR-049, and mutation-test every module that changes.
+
+The highest-value outstanding work in the project is still not in this file:
+**one REF-HOST run of the unauthorized-request denial suite.** A1 rests on
+eight denials that have only ever executed on REF-DEV.

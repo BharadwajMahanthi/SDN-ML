@@ -96,6 +96,13 @@ class Agent:
                 # by the experiment harness, which is not this path (KF-65).
                 "attribution_tier": self.attribution_tier,
                 "attribution": self.resolver.stats.to_dict(),
+                # What normalisation could not turn into an observation. The
+                # normaliser counted this all along, and nothing read it, so
+                # a connection discarded on the way in left no trace in any
+                # report -- while `trustworthy_absence` stayed true (KF-86).
+                # Stated here because a drop the operator cannot see is
+                # indistinguishable from a quiet host.
+                "normalization": self.normalizer.stats.to_dict(),
                 "outcomes": outcomes}
 
     @property

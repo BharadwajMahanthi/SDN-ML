@@ -1854,3 +1854,327 @@ did. ADR-060 records the structural fix.
   scope its rows do not repeat*. Combined with KF-81 this is now a pattern
   worth a standing rule: **a scope stated once in a heading is inherited
   by rows nobody re-checks.** Put the scope in the row.
+
+## Audit triage of 2026-12-05 — the `high` rows (KF-84…KF-92)
+
+Rows 4, 7, 10, 11 and 15 of `docs/AUDIT_BACKLOG.md`. All five reproduced by
+execution with a negative control before any fix, per ADR-049; four further
+defects were found while fixing them, three by mutation testing the modules
+that changed. Running reproduction score for the audit: **22 of 22 candidates
+real**.
+
+### KF-84 — the REF-HOST release validation could not fail on its own sensor check
+
+- **Audit row 4**, reproduced by calling `_completion` directly.
+- **The defect.** `refhost_release_validation.py` decided the network sensor
+  was present with `"sensor_available" in str(report.get(
+  "installed_agent_check", ""))`. That string is a JSON *key*, printed by
+  `annulon-agent --check` whether the value is `true` or `false`. Measured:
+
+  | `--check` reported | verdict |
+  |---|---|
+  | `{"sensor_available": true, …}` | `COMPLETE` |
+  | `{"sensor_available": false, "missing": ["tracefs not mounted", …]}` | `COMPLETE` |
+  | *(absent)* | `EVIDENCE_INCOMPLETE` |
+
+  So the check could only fail by the field being missing entirely — never by
+  the measurement coming back negative. A REF-HOST run on a host with no
+  usable sensor would have recorded the release blocker as closed.
+- **A second path to the wrong answer.** The field was stored as the last 260
+  characters of the output. `sensor_available` is printed first, so a long
+  `missing` list pushed it out of the tail and flipped the verdict by the
+  length of an error list rather than by its content.
+- **Fix**: `_sensor_was_available()` locates the JSON object, parses it, and
+  requires `parsed.get("sensor_available") is True` — `is True` and not
+  truthiness, because `1`, `"false"` and `"yes"` are all truthy and none is
+  what `json.dumps` writes for that field. Fails closed on anything it cannot
+  read as the agent's own report. The stored tail is now 4000 characters.
+- **Generalised**: the family is **testing for a field's presence where the
+  requirement is about its value** — the same shape as KF-56's unreachable
+  branch, reached from the other side. A `key in output` test on structured
+  output is a parse waiting to be written. Every other requirement in
+  `_completion` now has a test proving it can fail on its own.
+
+### KF-85 — a prerelease ranked above its own release, inverting the downgrade refusal
+
+- **Audit row 15**, reproduced against `_compare` and then end-to-end through
+  `verify_manifest`.
+- **The defect.** `_compare` tagged a numeric segment `(0, int(piece))` and a
+  non-numeric one `(1, piece)`. Tuples compare on the first element, so
+  *every* non-numeric segment sorted above *every* number in the same
+  position. Measured: `_compare("1.0.0-rc1", "1.0.0") = +1`.
+- **Why this is an attack and not a cosmetic ordering bug.** `verify_manifest`
+  refuses a downgrade because "an attacker who cannot forge a signature can
+  still serve an older signed release". With the inversion, replaying the
+  project's own signed `1.0.0-rc1` over an installed `1.0.0` was not a
+  downgrade at all — no forgery needed, and `--allow-rollback` not required.
+  It inverted in both directions: installing the real `1.0.0` over `1.0.0-rc1`
+  *was* refused as a downgrade, so the legitimate upgrade needed the rollback
+  flag.
+- **Reachable from any signed manifest.** `_VERSION` is
+  `\A[0-9A-Za-z][0-9A-Za-z.+-]*\Z`, so `1.0.0-rc1`, `1.0.0a` and `2.0.0+build`
+  all validate.
+- **Fix**: `_split_version()` separates the numeric release from the
+  prerelease designation and discards build metadata, which carries no
+  precedence. A prerelease now sorts below the release it leads to. Two
+  *different* prereleases of the same release (`rc1` against `beta2`) have no
+  order defined here, so `_compare` returns `None` and `verify_manifest`
+  refuses: "no ordering is defined against the installed …, so this cannot be
+  shown not to be a downgrade".
+- **Why not a full semver implementation.** AGENTS.md sets a higher test bar
+  for infrastructure we write ourselves, and a total order over the whole
+  grammar is not needed to hold the requirement. Declining to compare is
+  fail-closed and does not claim an ordering that was never specified.
+- **A requirement that was *not* lowered.** The first fix zero-padded release
+  tuples to equal length, which made `1.0` and `1.0.0` compare equal. An
+  existing test (`test_versions_compare_numerically_not_as_text`) asserted
+  `_compare("1.0.0", "1.0") == 1`, and it was right: treating them as equal
+  would let `1.0` be served over an installed `1.0.0` without the refusal
+  firing. The padding was removed and the new test was corrected to match the
+  stricter pre-existing contract.
+- **Generalised**: the family is **a comparison key whose sort tag orders the
+  categories before the values**. Any `(kind, value)` tuple used for ordering
+  encodes a claim about which kinds outrank which, and that claim is usually
+  unexamined. Where an order is genuinely undefined, return no answer rather
+  than whichever one the tuple happens to produce.
+
+### KF-86 — a process could hide its own connections by renaming itself
+
+- **Audit row 10**, reproduced against `NetworkNormalizer`.
+- **The defect.** `ProcessRef` requires `comm` to be printable ASCII, at most
+  64 characters, and documents the field as "useful for humans, never an
+  identity". The normaliser passed the kernel's raw bytes straight in and
+  caught the resulting `NetworkContractError` by discarding the **whole
+  observation** — destination, port, pid and all. Measured, with the same
+  connection to `203.0.113.9:443` each time:
+
+  | `comm` | observation |
+  |---|---|
+  | `curl` | produced |
+  | `evil\x01proc` | **none** |
+  | `\x01` | **none** |
+
+- **Attacker-controlled.** A process sets its own name with
+  `prctl(PR_SET_NAME)` and may put arbitrary bytes there. The tracefs parser's
+  comm pattern is `(?P<comm>.+?)-(?P<pid>\d+)`, and `.` matches control bytes,
+  so the hostile name reaches the normaliser and the observation dies there.
+  This is an evasion primitive against the egress detector, not a parsing
+  nicety: rename yourself and your outbound connections never become
+  observations at all.
+- **And the drop was invisible.** It was counted in
+  `NormalizationStats.unusable_fields`, and `Agent.turn()` reported
+  `observations`, `findings`, `trustworthy_absence`, `attribution_tier` and
+  the resolver's stats — never the normaliser's. `trustworthy_absence` is
+  derived from ring-buffer loss counters and the liveness monitor, so it
+  stayed `true` while connections were being discarded.
+- **A third defect in the same object.** `NormalizationStats.produced` was
+  declared and reported in `to_dict()` and never incremented, so any drop rate
+  computed against it read as 100%, and a reader of `produced: 0` would
+  conclude nothing had been seen.
+- **Fix**: `_safe_comm()` reduces the name to what the contract accepts and
+  returns whether it had to change it; `_process_ref()` counts the rewrite in
+  a new `comm_sanitised`. The evidence is kept and the decoration is repaired
+  — the opposite trade from the one this code made. `produced` is now
+  incremented, and `Agent.turn()` reports `normalization`.
+- **The contract was not loosened.** `ProcessRef` still refuses a malformed
+  `comm`, and tests assert that it does. Repairing the value is the
+  normaliser's job; accepting a bad one is nobody's.
+- **Generalised**: the family is **a decorative field able to destroy the
+  evidence it decorates**. Wherever a validator covers a whole record, the
+  fields that are load-bearing and the fields that are presentational must
+  fail differently. Stated as a rule: *a field that is never an identity must
+  never be able to discard one.* Audit every `except …Error: continue` around
+  a record construction for which field actually raised.
+
+### KF-87 — `tgid` was fabricated from the trace line's PID column
+
+- **Audit row 11**, confirmed from the observation's own fields.
+- **The defect.** `normalize.py` built `ProcessRef(pid=event.pid,
+  tgid=event.pid, …)`. `RawEvent.pid` is the PID column of the tracefs line,
+  which for any multithreaded process is the **thread** id, not the thread
+  group. The tier has no way to read the thread group, so the value was
+  asserted rather than measured.
+- **Why the fabricated field was the dangerous one.**
+  `ProcessRef.instance_key` is `f"{self.tgid or self.pid}@{…}"` — it prefers
+  `tgid`. The invented value was the one that would have identified the
+  process across PID reuse, which is precisely the question `instance_key`
+  exists to answer.
+- **Fix**: `tgid` is left `None`. Attribution confidence is unchanged
+  (`PID_ONLY` before and after), because not fabricating a field neither
+  raises nor lowers what this tier can establish — it only stops it claiming
+  more.
+- **Generalised**: the family is **a field populated from a differently-named
+  source because the types line up**. Both are `int` and both are "a process
+  number", so nothing complained. Same shape as the `v4`/`v6` address
+  confusion of KF-38 and the `pid`/`tid` confusion here: when two fields are
+  interchangeable to the type checker and not to the kernel, the assignment
+  needs a comment saying which one the source actually is — or it needs to not
+  happen.
+
+### KF-88 — one counter could not be incremented, another conflated a blind spot with an empty scope
+
+- **Audit row 7**, confirmed by reading `_violation` and reproducing both
+  counter paths.
+- **The dead counter.** `DetectionResult.unattributable_violations` was
+  guarded by `if finding is None:` after `self._violation(...)`, and
+  `_violation` has no `return None` path — it always returns a `Finding`. The
+  branch was unreachable and the field read `0` on every run, so a consumer
+  asking "did any violation go unattributed?" always saw "no".
+- **Why it is unreachable by construction.** A violation is only found after a
+  rule matches; a rule only matches after the workload is identified. "A
+  violation that could not be attributed" cannot exist in this design. The
+  field was removed rather than given an invented path, and the reason is
+  recorded in the dataclass.
+- **The conflated counter.** `skipped_uncovered_workload` absorbed two
+  different outcomes: *a workload was identified and has no rule* (out of
+  scope, correctly silent) and *the observation could not be bound to any
+  workload at all* (a blind spot — the connection happened and went
+  untested). Both existing tests asserted the same counter, and one of them
+  was named `test_an_unresolvable_workload_is_counted_not_accused` — it was
+  counted, under a name meaning "this host has no policy for that service".
+- **Fix**: `_rule_for` returns the reason alongside the rule
+  (`UNATTRIBUTED` / `UNCOVERED`), and the two are counted separately as
+  `unattributed_observations` and `skipped_uncovered_workload`. An entity of
+  the wrong kind and an unparseable identifier both count as unattributed:
+  in each case there is no usable workload identity.
+- **What was deliberately not changed.** The detector still produces no
+  finding for an unattributed observation — without a subject, no
+  workload-scoped rule has been shown to be broken, and the existing test's
+  reasoning ("naming somebody would not be" correct) stands. It also still
+  does not downgrade its own collection health: `trustworthy_absence` is
+  passed in, because the detector must not be able to decide for itself that
+  it can see (ADR-054). It only reports what it could not look at.
+- **Generalised**: the family is **two outcomes sharing a counter because only
+  one of them had a name**. Sibling of KF-56 (a predicate that cannot reach
+  one of its outcomes) — this is a *metric* that cannot distinguish two of
+  them. The rule: a counter whose name describes scope must never be
+  incremented by a failure of observation.
+
+### KF-89 — eleven mutation survivors in the release-manifest parser
+
+- **Found by** `python tools/mutate.py --module
+  development/src/annulon/supply/manifest.py --tests development/tests/supply`
+  while mutation-testing the comparison fixed in KF-85. Result before:
+  **56 killed, 12 survived of 68 applied**.
+- **The gaps.** Guard bodies at L148 (`schema_version`), L161 (required
+  strings), L164 (`artifact_bytes`), L167 (the sha-256 digest) and L174
+  (`rollback_to` type) could each be replaced with `pass` without a single
+  test failing — and `size <= 0 → size < 0`, and both `or`s, likewise. This
+  parser reads attacker-supplied bytes: it runs **before** the signature is
+  verified, because it has to find the signature. Every one of those guards
+  is the only thing standing between a hostile manifest and the fields the
+  rest of the module trusts.
+- **Two behavioural gaps, not just test gaps.** At L281, `comparison < 0 and
+  allow_rollback` survived both `Lt → LtE` and `And → Or`, meaning neither "a
+  same-version reinstall under `--allow-rollback`" nor "an upgrade under
+  `--allow-rollback`" was covered. Both are states a real installer reaches,
+  and in both the mutated code refuses a legitimate install — a self-inflicted
+  denial of the update path, which is how a host stays unpatched. At L326,
+  `is_valid_version` would raise `TypeError` instead of returning `False` for
+  a non-string, and `install.py` calls it on a value read from a state file.
+- **Fix**: tests covering every guard, each naming the mutation it kills.
+  Result after: **69 killed, 1 survived of 70** — the survivor being an
+  equivalent mutant in KF-85's own fix (`>` → `>=` on a branch only reached
+  when the tuples already differ, so no test can distinguish them).
+- **Generalised**: **a parser at a trust boundary needs a negative test per
+  guard, and mutation testing is how you find the ones you skipped.** The
+  suite was 97 tests and green; the guards were untested anyway, because the
+  tests all approached the parser through valid input.
+
+### KF-90 — `schema_version: true` parsed as schema version 1
+
+- **Found while writing the KF-89 tests**, which is the point of writing them
+  per-guard: `test_a_foreign_schema_version_is_refused` failed for `1.0` and
+  `True`.
+- **The defect.** `if raw.get("schema_version") != MANIFEST_VERSION:` with
+  `MANIFEST_VERSION = 1`. In Python `True == 1` and `1.0 == 1`, so a manifest
+  declaring `"schema_version": true` was accepted as a version-1 manifest by
+  a guard whose whole purpose is to reject anything that is not one.
+- **Bounded honestly.** `to_signing_bytes()` covers `schema_version`, so a
+  type-confused value would not match a legitimately signed manifest, and this
+  is not by itself a signature bypass. It is a type-confusion hole in a parser
+  that reads untrusted bytes before any signature is checked, and the guard
+  named a type it did not enforce.
+- **Fix**: `isinstance(schema, int) and not isinstance(schema, bool) and
+  schema == MANIFEST_VERSION`.
+- **Generalised**: this is the KF-72 / §54 family again — **a guard that
+  compares a value where the requirement is about its type**. In Python
+  specifically: `bool` is a subclass of `int`, and `==` crosses numeric types,
+  so *every* `x != SOME_INT` version or enum guard reading untrusted input
+  needs an `isinstance` beside it. `artifact_bytes` on L164 already had the
+  `isinstance(size, bool)` check; `schema_version` four lines above did not.
+
+### KF-91 — a finding could be emitted without declaring what it could not see
+
+- **Found by** `python tools/mutate.py --module
+  development/src/annulon/detect/egress_policy.py --tests
+  development/tests/detect` after the KF-88 fix: **28 killed, 11 survived of
+  39**.
+- **The gaps that matter.** Three guards building the finding's `missing`
+  evidence were deletable undetected — the process-instance gap (L274, and
+  `not X → X` also survived, so it could be declared on a finding that *has*
+  an identity), the degraded-collection gap (L282), and the health detail
+  carried into it (L287). The `missing` list is how a finding states its own
+  blind spots; a finding that omits it reads as better-supported than it is.
+- **The worst of them.** L341 maps the assessment outcome to the finding
+  state, and `Is → IsNot` survived: an `INCONCLUSIVE` assessment would carry
+  state `OPEN` and vice versa. State is what a consumer filters on, so an
+  inconclusive finding arriving as `OPEN` is one an operator acts on. No test
+  read `finding.state` at all.
+- **A test that passed for the wrong reason.** The first attempt at covering
+  the `observation.remote is None` guard used a `CONNECT_RESULT` observation,
+  which is filtered one guard earlier by the operation check. The assertion
+  (`observations_considered == 0`) passed while the guard under test was never
+  reached — and the mutation survived, which is how it was caught. The test
+  now uses a `CONNECT_ATTEMPT`, which the contract does permit without a
+  remote.
+- **Fix**: tests for every declared gap, the finding-state invariant asserted
+  as `inconclusive is (state is INCONCLUSIVE)`, and the input guards
+  exercised. Result after: **38 killed, 1 survived of 39**, the survivor being
+  `rule_for(None)`'s guard, which is equivalent because `None == uid` is false
+  for every rule.
+- **Generalised**: **the code that records a finding's uncertainty needs the
+  same assurance as the code that records its conclusion.** A suite that
+  checks outcomes and severities but never reads `missing` or `state` is
+  testing the alarm and not the caveat — and the caveat is the part that stops
+  a weak finding becoming a privileged action.
+
+### KF-92 — a non-string `comm` would have stopped the whole drain
+
+- **Found by mutation-testing the KF-86 fix**: `python tools/mutate.py
+  --module development/src/annulon/network/normalize.py --tests
+  development/tests/network` → **47 killed, 5 survived of 52**, one of them
+  the `isinstance(raw, str)` guard the fix had just added.
+- **The defect.** Every test for the fix passed a string, so the guard was
+  untested. Without it, `"".join(c for c in raw …)` raises `TypeError` on a
+  non-string, which is not a `NetworkContractError` and so is not caught by
+  `normalize()` — one malformed event would stop the drain rather than one
+  observation. `RawEvent.comm` is annotated `str` and nothing enforces it; the
+  tracefs parser builds it from a regex, but `RawEvent` is also constructed
+  directly by the correlator and by tests.
+- **Fix**: tests passing `None`, `bytes`, a list and an object, asserting the
+  observation survives, carries `comm == ""`, keeps its destination, is
+  counted in `comm_sanitised`, and does not stop the batch. `_safe_comm` now
+  returns `(text, rewritten)` so a discarded non-string name is recorded
+  rather than silently reading as unchanged.
+- **The remaining four survivors are equivalent mutants, named not averaged.**
+  Recorded because an unexplained survivor and an unkillable one look
+  identical in a count, and only one of them is a defect:
+  - L265 `local.family is IPV6 and remote.family is IPV6` → `or` is
+    equivalent: `_endpoint` is called with one `family` for both endpoints, so
+    they are never different. The second clause is redundant.
+  - L314 `if not address` → `ipaddress.ip_address("")` raises `ValueError`,
+    which the next block already returns `None` for.
+  - L320 `parsed.version != family.version` → `Endpoint` itself refuses
+    ("address '203.0.113.9' is IPv4 but family says IPv6") into the same
+    `None`.
+  - L332 `if mapped is None` → `Endpoint(str(None), …)` is refused as a
+    malformed address, likewise into `None`.
+
+  All four are shielded by the `Endpoint` contract rejecting exactly what the
+  guard rejects. That is genuine defence in depth rather than dead code, and
+  the behaviour each guard exists for now has a test asserting the *outcome*.
+- **Generalised**: **a fix needs its own adversarial pass; it is new code and
+  inherits none of the assurance of the code it replaced.** Three of the four
+  defects in this batch's second half were in, or exposed by, code written
+  earlier in the same batch.
