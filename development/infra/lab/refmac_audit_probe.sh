@@ -46,9 +46,15 @@
 
 set -u -o pipefail
 
-EVIDENCE="${1:-docs/evidence/v2-tel-01-refmac-audit-probe.json}"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 SRC="${REPO}/development/src"
+# Resolved against the repository, not the caller's working directory.
+# `sudo bash development/infra/lab/...` only works from the repo root, so
+# the first thing anyone does is run it by absolute path from somewhere
+# else -- and a CWD-relative default would then write the evidence
+# artifact into a `docs/evidence/` tree under their home directory, where
+# `verify_all`'s assurance-case check would never find it.
+EVIDENCE="${1:-${REPO}/docs/evidence/v2-tel-01-refmac-audit-probe.json}"
 TRAIL_DIR="/var/audit/annulon-probe"
 CONTROL="/etc/security/audit_control"
 BACKUP="/etc/security/audit_control.annulon-probe-backup"
@@ -64,7 +70,10 @@ if [ "$(uname -s)" != "Darwin" ]; then
 fi
 if [ "$(id -u)" != "0" ]; then
   log "REFUSED: /dev/auditpipe is crw------- root:wheel, so this needs root."
-  log "Run: sudo bash development/infra/lab/refmac_audit_probe.sh"
+  # The absolute path, because a relative one is only valid from the
+  # repository root and this message is read precisely when the command
+  # has just failed somewhere else.
+  log "Run: sudo bash ${BASH_SOURCE[0]}"
   exit 2
 fi
 

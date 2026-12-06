@@ -1705,7 +1705,21 @@ moves the darwin adapter off `NOT_RUN`, or shows it cannot be moved. It
 needs root, so it cannot be run from an agent session without the
 machine owner's password:
 
-    sudo bash development/infra/lab/refmac_audit_probe.sh
+    sudo bash /Users/<you>/path/to/SDN-ML/development/infra/lab/refmac_audit_probe.sh
+
+The relative form only works from the repository root. Two defects were
+found the first time it was run from a home directory: the evidence path
+defaulted to a CWD-relative location, so the artifact would have landed
+in a `docs/evidence/` tree under the caller's home where
+`verify_all`'s assurance-case check would never have found it; and the
+root-refusal message printed the relative command, which is read
+precisely when the command has just failed from somewhere else. Both now
+resolve against the script's own location.
+
+Re-checked on Darwin 27.2.0 after an OS update: the device node, `auditd`,
+`audit(8)`, `AUE_CONNECT` as event 32, and `libbsm` are all still
+present. Apple's deprecation has not yet removed the mechanism, but that
+re-check is worth repeating after every OS update rather than assumed.
 
 It answers the five things the offline suite structurally cannot:
 
