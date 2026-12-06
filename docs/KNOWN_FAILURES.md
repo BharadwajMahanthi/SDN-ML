@@ -2817,8 +2817,37 @@ is under the four-character floor and `bytes` is not. Widening the colon
 branch is a larger change to a security-critical rule than this task
 should carry, so it is recorded here rather than done quietly.
 
-Status: closed for the call-expression defect; the annotation over-fire
-is open and recorded.
+**A third over-fire shape, and a widening that was proposed and
+rejected.** The colon branch crosses newlines deliberately, because
+`password:` followed by an indented scalar is real YAML. Markdown's
+indented code block has the same shape, so a sentence ending in the word
+*password* followed by a fenced `sudo ...` example is read as assigning
+the secret `sudo`. This cost two edit cycles while writing the REF-MAC
+probe notes.
+
+A narrowing was drafted: treat a separator carrying two or more newlines
+as prose, on the reasoning that YAML never puts a blank line between a
+key and its scalar while a Markdown code block always does. It was
+**rejected** on its own test table. The same change exempts
+
+    api_key:
+
+        <a real key, indented>
+
+and pasting a credential into a fenced block in a README is one of the
+commonest ways a secret actually gets committed. The rule would have
+stopped flagging the shape it most needs to catch, in exchange for
+occasional friction when writing documentation about secrets. Rewording
+the prose is the cheaper side of that trade.
+
+Recorded because a rejected change is worth more in the record than a
+silent decision: a later session hitting the same friction should find
+the reasoning rather than re-derive it and quietly make the swap.
+
+Status: closed for the call-expression defect. The annotation over-fire
+and the prose-colon-before-a-code-block over-fire are both open, both
+documented, and both deliberately unfixed -- the available fixes cost
+more detection than they buy.
 
 **Family.** A screening rule whose vocabulary collides with a problem
 domain's vocabulary. The generalisation: the fix belongs on the *value*

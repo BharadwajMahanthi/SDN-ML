@@ -1702,10 +1702,10 @@ make the source lie about what it parses.
 
 `development/infra/lab/refmac_audit_probe.sh` is the experiment that
 moves the darwin adapter off `NOT_RUN`, or shows it cannot be moved. It
-needs root, so it cannot be run from an agent session without the
-machine owner's password:
+needs root, so an agent session cannot run it -- only the machine owner
+can, by authenticating to sudo themselves. Invoke it by absolute path:
 
-    sudo bash /Users/<you>/path/to/SDN-ML/development/infra/lab/refmac_audit_probe.sh
+    sudo bash <repo>/development/infra/lab/refmac_audit_probe.sh
 
 The relative form only works from the repository root. Two defects were
 found the first time it was run from a home directory: the evidence path
