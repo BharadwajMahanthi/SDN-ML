@@ -2854,3 +2854,57 @@ domain's vocabulary. The generalisation: the fix belongs on the *value*
 test, which can tell code from a credential, and never on the keyword
 list, which cannot. Renaming the domain's terms to appease the scanner
 would make the source lie about the format it parses.
+
+### KF-112 — auditd cannot be launched on macOS 27, and the probe did not need it
+
+The first REF-MAC probe wrote `/etc/security/audit_control` and started
+`/usr/sbin/auditd`. The kernel killed the daemon instantly with SIGKILL.
+The reason, from the kernel log:
+
+    AMFI: Launch Constraint Violation (enforcing), error info:
+    c[1]p[1]m[1]e[1], (Constraint not matched) launching
+    proc[vc: 1 pid: 7684]: /usr/sbin/auditd, launch type 0
+
+Apple's launch constraints restrict which parent may start a system
+binary and under what launch type. `auditd` may not be started from a
+shell, the constraint is *enforcing*, and there is no
+`com.apple.auditd` launchd job to start it legitimately instead — the
+binary ships and the service does not. The daemon path is closed by
+platform policy, not by configuration. `auditd` also carries the
+Apple-private entitlement `com.apple.private.protected-audit-control`.
+
+**The tool was not the requirement.** `auditd` manages *trail files*. An
+audit pipe needs only the kernel in `AUC_AUDITING`, which is a direct
+`auditon(2)` call. Rewriting the probe around `auditon` removed the
+daemon, removed the `/etc/security/audit_control` write, and removed the
+audit trail on disk entirely — without `auditd` no trail vnode is ever
+configured, so records go only to open pipes. The replacement touches
+strictly less of the machine than the version it replaces.
+
+This is the AGENTS.md rule about artificial dead ends working as
+intended. "Start auditd" was never the requirement; "put the kernel into
+`AUC_AUDITING` and read the pipe" was. The shell probe was deleted rather
+than kept with a caveat: a script that cannot work on the only platform
+it targets is a trap for the next reader, and git history preserves it.
+
+**What remains genuinely unknown.** Whether `auditon(A_SETCOND,
+AUC_AUDITING)` succeeds for root, or is gated on
+`com.apple.private.protected-audit-control` — an entitlement no third
+party can obtain, which would close this mechanism the same way
+EndpointSecurity and NetworkExtension are closed, and would require
+reopening ADR-062's ALTERNATIVE_ANALYSIS.
+
+One datapoint narrows it: `auditon(A_GETCOND)` as an ordinary user
+returns **EPERM, not ENOSYS**. The syscall is implemented and
+privilege-gated rather than removed. That is necessary but not
+sufficient — EPERM is also what an entitlement check returns.
+
+Status: closed for the daemon dependency; the entitlement question is
+open and is what the live run answers.
+
+**Family.** A tool name mistaken for a requirement. Same shape as the
+Mininet-on-macOS reasoning in AGENTS.md: the requirement was a
+controllable datapath, not a particular program. The generalisation
+being tested: when a dependency fails, name the capability it was
+supplying before looking for a replacement, because the replacement is
+often smaller than the thing that failed.

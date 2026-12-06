@@ -1705,7 +1705,19 @@ moves the darwin adapter off `NOT_RUN`, or shows it cannot be moved. It
 needs root, so an agent session cannot run it -- only the machine owner
 can, by authenticating to sudo themselves. Invoke it by absolute path:
 
-    sudo bash <repo>/development/infra/lab/refmac_audit_probe.sh
+    sudo python3 <repo>/development/infra/lab/refmac_audit_probe.py
+
+The first version of this probe used `auditd` and does not work: AMFI
+launch constraints kill that binary when anything but launchd starts it,
+and macOS 27 ships no launchd job for it (KF-112). `auditd` only manages
+trail files, so the probe now calls `auditon(2)` directly and touches
+strictly less of the machine: no file under `/etc`, no daemon, and no
+audit trail on disk at all, because without `auditd` no trail vnode is
+configured and records go only to open pipes. The audit condition,
+preselection mask and policy are captured at start and restored in a
+`finally` block. `AUDIT_AHLT` -- halt the system when a record cannot be
+written -- is never set, and an assertion refuses any policy containing
+it.
 
 The relative form only works from the repository root. Two defects were
 found the first time it was run from a home directory: the evidence path
