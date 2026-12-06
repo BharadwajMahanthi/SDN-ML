@@ -2908,3 +2908,81 @@ controllable datapath, not a particular program. The generalisation
 being tested: when a dependency fails, name the capability it was
 supplying before looking for a replacement, because the replacement is
 often smaller than the thing that failed.
+
+### KF-113 — `A_SETCOND` returns success and does not enable auditing
+
+The first REF-MAC run produced this pair of facts:
+
+    setcond:                      {"errno": "OK"}
+    audit_condition_after_enable: {"name": "AUC_NOAUDIT"}
+
+`auditon(A_SETCOND, AUC_AUDITING)` succeeded as root — no entitlement
+gate — and the audit condition did not move. Zero records followed.
+
+The reason is that two different pieces of kernel state are involved.
+`A_SETCOND` clears the *suspended* flag. `A_GETCOND` reports
+`AUC_AUDITING` only when `audit_enabled` is also set, and
+`audit_enabled` is set when a **trail vnode is attached**, via
+`auditctl(2)`. Normally `auditd` does that. AMFI will not let `auditd`
+run (KF-112), so nothing had ever attached a trail and the subsystem
+stayed inert while reporting that the request had been honoured.
+
+A call that returns success and changes nothing is worse than one that
+fails, because it reads as progress. The probe now verifies the condition
+actually moved and records
+`questions.auditing_actually_enabled` separately from
+`questions.auditon_setcond_permitted`, so "the call was allowed" can
+never be mistaken for "the thing is on".
+
+Resolution: the probe calls `auditctl(2)` directly. It is declared in
+`bsm/audit.h` and exported by libSystem, so the blocked daemon is not
+required to reach it. A trail is therefore written to disk — unavoidable,
+since attaching one is the enabling act — so it goes to a directory the
+probe owns and deletes, never the system default, and it is detached
+before the file is removed so the kernel stops writing first.
+
+Status: open. Whether `auditctl` itself is permitted for root, or gated
+on `com.apple.private.protected-audit-control`, is what the next run
+answers.
+
+**Family.** §55, a claim stored separately from the measurement that
+would support it — here inside the kernel's own API, where the setter and
+the getter report on different state. The generalisation: after any
+enabling call, read the state back. A success return is a statement about
+the request, not about the world.
+
+### KF-114 — five of ten reconstructed ioctl numbers were wrong, and the design is what showed it
+
+`bsm/audit_ioctl.h` is not in the public macOS SDK, so the auditpipe
+request numbers were reconstructed from OpenBSM's command ordering. The
+first REF-MAC run measured which ones the kernel answers:
+
+    answered   GET_QLEN 1, GET_QLIMIT 2, GET_QLIMIT_MAX 5,
+               SET_PRESELECT_FLAGS 7, SET_PRESELECT_NAFLAGS 9
+    ENOTTY     SET_PRESELECT_MODE 16, GET_INSERTS 19, GET_READS 20,
+               GET_DROPS 21, GET_TRUNCATES 22
+
+Everything below 10 was right and everything from 15 up was refused —
+the signature of an off-by-one rather than scattered error. OpenBSM
+numbers `GET_PRESELECT_MODE` at 14; an earlier reading put it at 15,
+shifting every command above it. All ten are now renumbered accordingly,
+and the source states which five are *confirmed by measurement* and which
+are *corrected but not yet re-measured*, because those are different
+confidence levels and collapsing them would be the §55 family again.
+
+What matters more than the mistake is that it was visible. The adapter
+records `ioctl_support` per request and treats an unanswered request as
+*unknown*, never as a zero. So a wrong number produced "the drop counter
+is unreadable, therefore absence is not evidence" instead of "zero drops,
+everything is fine" — a loud degradation rather than a quiet false
+attestation. Had `kernel_stats` defaulted a failed ioctl to 0, this run
+would have reported a healthy sensor attesting completeness it had never
+measured, and the off-by-one would have been invisible.
+
+Status: closed for the renumbering; the corrected numbers are a
+hypothesis until the next run.
+
+**Family.** The honest-degradation rule earning its cost. The
+generalisation: every value a sensor cannot obtain must be
+representable as *unknown*, distinctly from any legitimate value it could
+have had — and `0` is always a legitimate value for a counter.

@@ -1762,3 +1762,42 @@ launchd job is installed.
 
 Until it runs, `NETWORK_TELEMETRY_INKERNEL` is `NOT_RUN` on every
 platform and nothing here may be cited as evidence.
+
+### REF-MAC run 1: a negative result that located three defects
+
+The first live run on Darwin 27.2.0 arm64 read **zero records**, and was
+worth doing. Artifact:
+`docs/evidence/v2-tel-01-refmac-probe-run1-no-trail.json`, marked
+`NOT_RUN` because auditing was never enabled, so nothing downstream of it
+is a negative result about the adapter.
+
+What it settled:
+
+* **Root may control audit with no entitlement gate.** `auditon` is
+  readable and writable as root. The fear that
+  `com.apple.private.protected-audit-control` gated the syscall is not
+  borne out for `auditon`; it remains open for `auditctl`.
+* **`A_SETCOND` succeeds and does not enable auditing** (KF-113). It
+  clears the *suspended* flag; `A_GETCOND` reports on `audit_enabled`,
+  which is set by attaching a trail vnode via `auditctl(2)`. The probe
+  now calls that, and separately asserts the condition actually moved —
+  a call that returns success and changes nothing reads as progress.
+* **Five of ten reconstructed ioctl numbers were wrong by one**
+  (KF-114). Requests 1, 2, 5, 7 and 9 answered; everything from 15 up
+  returned ENOTTY. OpenBSM numbers `GET_PRESELECT_MODE` at 14, not 15,
+  which shifts every command above it. All are renumbered, and the source
+  now distinguishes the five *confirmed by measurement* from the rest,
+  *corrected but not re-measured*.
+
+The design is what made this legible rather than mysterious. Because an
+unanswered ioctl is recorded as **unknown** and never as `0`, the run
+reported "the drop counter is unreadable, so absence is not evidence"
+instead of "zero drops, sensor healthy". Had `kernel_stats` defaulted a
+failed ioctl to zero, this run would have shown a healthy sensor
+attesting completeness it had never measured, and the off-by-one would
+have been invisible. That is the honest-degradation rule paying for
+itself.
+
+One further defect: the probe wrote its artifact as root, leaving a file
+in the repository its owner could not edit. It now chowns the artifact
+back to the invoking user.

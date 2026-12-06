@@ -89,26 +89,44 @@ def _iow(group: str, number: int, length: int) -> int:
     return _ioc(_IOC_IN, group, number, length)
 
 
-# Request numbers reconstructed from OpenBSM's ``audit_ioctl.h`` ordering.
-# UNVERIFIED on this platform: the header is not in the macOS SDK, so
-# these are a hypothesis about the kernel's ABI, not a quotation of it.
-# Every use is wrapped so that a wrong number degrades to "unknown"
-# rather than to a fabricated value, and `ioctl_support` reports which
-# ones actually answered.
-_AUDITPIPE_GET_QLEN = _ior("A", 1, 4)
-_AUDITPIPE_GET_QLIMIT = _ior("A", 2, 4)
-_AUDITPIPE_SET_QLIMIT = _iow("A", 3, 4)
-_AUDITPIPE_GET_QLIMIT_MAX = _ior("A", 5, 4)
-_AUDITPIPE_SET_PRESELECT_FLAGS = _iow("A", 7, 8)
-_AUDITPIPE_SET_PRESELECT_NAFLAGS = _iow("A", 9, 8)
-_AUDITPIPE_GET_PRESELECT_MODE = _ior("A", 15, 4)
-_AUDITPIPE_SET_PRESELECT_MODE = _iow("A", 16, 4)
-_AUDITPIPE_FLUSH = _ioc(_IOC_VOID, "A", 17, 0)
-_AUDITPIPE_GET_MAXAUDITDATA = _ior("A", 18, 4)
-_AUDITPIPE_GET_INSERTS = _ior("A", 19, 8)
-_AUDITPIPE_GET_READS = _ior("A", 20, 8)
-_AUDITPIPE_GET_DROPS = _ior("A", 21, 8)
-_AUDITPIPE_GET_TRUNCATES = _ior("A", 22, 8)
+# Request numbers for the auditpipe control interface.
+#
+# ``bsm/audit_ioctl.h`` is absent from the public macOS SDK, so these are
+# reconstructed from OpenBSM's command ordering rather than quoted from a
+# header. The ``_IOC`` *encoding* is a separate and verified matter: it is
+# checked against four real Darwin constants carried by the standard
+# library (see the auditpipe tests).
+#
+# The first REF-MAC run measured which numbers the kernel actually
+# answers, and the answer corrected a mistake. Five were right and
+# everything from 15 upward was refused with ENOTTY -- the signature of
+# an off-by-one, because OpenBSM numbers GET_PRESELECT_MODE at 14 and an
+# earlier reading put it at 15, shifting every command above it.
+#
+#   CONFIRMED by docs/evidence/v2-tel-01-refmac-audit-probe.json:
+#       GET_QLEN 1, GET_QLIMIT 2, GET_QLIMIT_MAX 5,
+#       SET_PRESELECT_FLAGS 7, SET_PRESELECT_NAFLAGS 9
+#   CORRECTED and not yet re-measured: everything from 14 up.
+#
+# So this block holds two different confidence levels and says which is
+# which. Every use is wrapped so a wrong number degrades to "unknown"
+# rather than to a fabricated value, and `ioctl_support` reports exactly
+# which requests answered -- which is what made the off-by-one visible
+# instead of merely making the sensor quiet.
+_AUDITPIPE_GET_QLEN = _ior("A", 1, 4)                   # confirmed
+_AUDITPIPE_GET_QLIMIT = _ior("A", 2, 4)                 # confirmed
+_AUDITPIPE_SET_QLIMIT = _iow("A", 3, 4)                 # untested
+_AUDITPIPE_GET_QLIMIT_MAX = _ior("A", 5, 4)             # confirmed
+_AUDITPIPE_SET_PRESELECT_FLAGS = _iow("A", 7, 8)        # confirmed
+_AUDITPIPE_SET_PRESELECT_NAFLAGS = _iow("A", 9, 8)      # confirmed
+_AUDITPIPE_GET_PRESELECT_MODE = _ior("A", 14, 4)        # corrected
+_AUDITPIPE_SET_PRESELECT_MODE = _iow("A", 15, 4)        # corrected
+_AUDITPIPE_FLUSH = _ioc(_IOC_VOID, "A", 16, 0)          # corrected
+_AUDITPIPE_GET_MAXAUDITDATA = _ior("A", 17, 4)          # corrected
+_AUDITPIPE_GET_INSERTS = _ior("A", 18, 8)               # corrected
+_AUDITPIPE_GET_READS = _ior("A", 19, 8)                 # corrected
+_AUDITPIPE_GET_DROPS = _ior("A", 20, 8)                 # corrected
+_AUDITPIPE_GET_TRUNCATES = _ior("A", 21, 8)             # corrected
 
 
 @dataclass

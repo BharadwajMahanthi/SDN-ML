@@ -75,6 +75,17 @@ CLASS_NETWORK = 0x00000100   # nt
 _libc = ctypes.CDLL(ctypes.util.find_library("System"), use_errno=True)
 _libc.auditon.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
 _libc.auditon.restype = ctypes.c_int
+_libc.auditctl.argtypes = [ctypes.c_char_p]
+_libc.auditctl.restype = ctypes.c_int
+
+#: Where the kernel writes the audit trail while this probe runs. A trail
+#: is unavoidable: ``A_SETCOND`` alone only clears the *suspended* flag,
+#: and the kernel's ``audit_enabled`` is set when a trail vnode is
+#: attached. The first run proved this -- ``A_SETCOND`` returned success
+#: and ``A_GETCOND`` still reported ``AUC_NOAUDIT`` (KF-113). So the
+#: trail goes somewhere this probe owns and deletes, never the system
+#: default location.
+TRAIL_DIR = Path("/var/audit/annulon-probe")
 
 
 class AuditonError(OSError):
@@ -94,6 +105,20 @@ def auditon(cmd: int, payload: bytes | None, size: int) -> tuple[int, bytes]:
     rc = _libc.auditon(cmd, ctypes.cast(buf, ctypes.c_void_p), size)
     err = ctypes.get_errno() if rc != 0 else 0
     return err, buf.raw[:size]
+
+
+def auditctl(path: bytes | None) -> int:
+    """Attach or detach the kernel audit trail. Returns errno, 0 on success.
+
+    ``auditctl(NULL)`` detaches. This is the call that actually turns
+    auditing on: it is normally made by ``auditd``, which AMFI will not
+    let us run (KF-112), but the syscall itself is declared in
+    ``bsm/audit.h`` and exported by libSystem, so the daemon is not
+    required to reach it.
+    """
+    ctypes.set_errno(0)
+    rc = _libc.auditctl(path)
+    return ctypes.get_errno() if rc != 0 else 0
 
 
 def _u32(value: int) -> bytes:
@@ -191,29 +216,59 @@ def main() -> int:
         mask_set_by_us = err_sm == 0
 
         # ---- enable auditing ---------------------------------------
+        # Two steps, and the first run showed why both are needed.
+        # A_SETCOND clears the kernel's "suspended" flag; it does NOT set
+        # `audit_enabled`, which is what A_GETCOND actually reports on.
+        # That is set when a trail vnode is attached via auditctl(2).
+        # Hence the first run's result: A_SETCOND returned success and
+        # the condition stayed AUC_NOAUDIT (KF-113).
         if original_cond != AUC_AUDITING:
             err_sc, _ = auditon(A_SETCOND, _i32(AUC_AUDITING), 4)
             report["questions"]["auditon_setcond_permitted"] = err_sc == 0
             report["setcond"] = {"errno": _errname(err_sc)}
             enabled_by_us = err_sc == 0
-            if err_sc:
-                report["limitations"].append(
-                    f"auditon(A_SETCOND, AUC_AUDITING) refused with "
-                    f"{_errname(err_sc)}. /usr/sbin/auditd carries the "
-                    f"Apple-private entitlement "
-                    f"com.apple.private.protected-audit-control, so audit "
-                    f"control is plausibly gated on an entitlement no "
-                    f"third party can obtain. If so this mechanism is "
-                    f"closed to us and ADR-062's ALTERNATIVE_ANALYSIS must "
-                    f"be reopened.")
         else:
             report["questions"]["auditon_setcond_permitted"] = (
                 "NOT_NEEDED: auditing was already enabled")
+
+        TRAIL_DIR.mkdir(parents=True, exist_ok=True)
+        os.chmod(TRAIL_DIR, 0o700)
+        trail = TRAIL_DIR / (
+            time.strftime("%Y%m%d%H%M%S") + ".not_terminated")
+        err_ctl = auditctl(str(trail).encode())
+        trail_attached = err_ctl == 0
+        report["auditctl"] = {
+            "errno": _errname(err_ctl), "trail": str(trail),
+            "note": "attaching a trail vnode is what sets the kernel's "
+                    "audit_enabled flag; A_SETCOND alone does not "
+                    "(KF-113). The trail is written here, never to the "
+                    "system default location, and is deleted on exit."}
+        report["questions"]["auditctl_permitted"] = trail_attached
+        if not trail_attached:
+            report["limitations"].append(
+                f"auditctl refused with {_errname(err_ctl)}. "
+                f"/usr/sbin/auditd carries the Apple-private entitlement "
+                f"com.apple.private.protected-audit-control, so the "
+                f"enable path may be gated on an entitlement no third "
+                f"party can obtain. If so this mechanism is closed to us "
+                f"and ADR-062's ALTERNATIVE_ANALYSIS must be reopened.")
 
         err_c2, raw_c2 = auditon(A_GETCOND, None, 4)
         now_cond = _as_i32(raw_c2) if not err_c2 else None
         report["audit_condition_after_enable"] = {
             "value": now_cond, "name": _CONDITIONS.get(now_cond, "unknown")}
+        # The check the first run lacked: did the condition actually move?
+        # A call that returns success and changes nothing is worse than
+        # one that fails, because it reads as progress.
+        report["questions"]["auditing_actually_enabled"] = (
+            now_cond == AUC_AUDITING)
+        if now_cond != AUC_AUDITING:
+            report["limitations"].append(
+                f"the audit condition is "
+                f"{_CONDITIONS.get(now_cond, now_cond)} after both "
+                f"A_SETCOND and auditctl succeeded, so no records can "
+                f"flow and every measurement below is NOT_RUN rather "
+                f"than a negative result")
 
         # ---- the device, and our reconstructed ioctl numbers -------
         from annulon.collectors.bsm.sensor import BsmAuditSensor
@@ -261,7 +316,7 @@ def main() -> int:
         sensor._pipe.flush()
         time.sleep(0.2)
 
-        held = _connect_hold(port, 0.4)
+        held = _connect_hold(port, 0.3)
         quick = [_connect_die(port) for _ in range(20)]
         v6_port, v6_ran = _connect_v6()
 
@@ -345,6 +400,18 @@ def main() -> int:
 
     finally:
         notes = []
+        # Detach the trail first: the kernel must stop writing before the
+        # file goes away.
+        e_detach = auditctl(None)
+        notes.append(f"trail detached: {_errname(e_detach)}")
+        if TRAIL_DIR.exists():
+            import shutil
+
+            try:
+                shutil.rmtree(TRAIL_DIR)
+                notes.append(f"{TRAIL_DIR} removed")
+            except OSError as exc:
+                notes.append(f"{TRAIL_DIR} NOT removed: {exc}")
         if mask_set_by_us and original_mask is not None:
             e, _ = auditon(A_SETKMASK, original_mask, 8)
             notes.append(f"kmask restored: {_errname(e)}")
@@ -441,6 +508,20 @@ def _kf107(connects, v6_port: int, ran: bool) -> object:
 def _finish(report: dict, out: Path, status: int) -> int:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2) + "\n")
+
+    # Hand the artifact back to the user who invoked sudo. Run 1 left a
+    # root-owned file inside the repository, which the owner could then
+    # not edit or annotate -- an evidence artifact nobody can touch is a
+    # poor artifact, and chowning it afterwards needs root again.
+    uid = os.environ.get("SUDO_UID")
+    gid = os.environ.get("SUDO_GID")
+    if uid is not None and gid is not None:
+        try:
+            os.chown(out, int(uid), int(gid))
+        except (OSError, ValueError) as exc:
+            print(f"[refmac-probe] could not chown {out}: {exc}",
+                  file=sys.stderr)
+
     print(json.dumps(report, indent=2))
     print(f"\n[refmac-probe] evidence written to {out}", file=sys.stderr)
     return status
