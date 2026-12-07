@@ -2986,3 +2986,124 @@ hypothesis until the next run.
 generalisation: every value a sensor cannot obtain must be
 representable as *unknown*, distinctly from any legitimate value it could
 have had — and `0` is always a legitimate value for a counter.
+
+### KF-115 — `auditctl(2)` refused with ENOENT because the trail file did not exist
+
+**Round.** REF-MAC run 2, `docs/evidence/v2-tel-01-refmac-audit-probe.json`.
+
+**What happened.** The probe created the trail *directory* and passed a
+path inside it to `auditctl(2)`. The call refused with `ENOENT`. The
+kernel opens that path with `FWRITE | O_APPEND` and no `O_CREAT`, so the
+file itself has to exist before the call. `auditd` creates it; nothing
+else did.
+
+**Consequence.** `audit_enabled` was never set, so the condition stayed
+`AUC_NOAUDIT`, no records flowed, and every measurement downstream was
+`NOT_RUN` rather than a negative result about the adapter.
+
+**Fix.** The probe creates the trail file with `O_CREAT | O_EXCL` at mode
+0600 before the call, and reports whether creation succeeded alongside
+the `auditctl` errno, so a future `ENOENT` distinguishes "we did not make
+it" from "the kernel would not take it".
+
+**Family.** A syscall's preconditions are part of its contract, and the
+one that bit here is invisible in the prototype. The generalisation: for
+any syscall taking a path, record whether the path existed at call time
+in the same evidence that records the errno — otherwise `ENOENT` is
+ambiguous between two very different diagnoses.
+
+### KF-116 — a non-permission errno was reported as possible evidence of a permission gate
+
+**Round.** REF-MAC run 2.
+
+**What happened.** On the `ENOENT` of KF-115 the probe emitted this
+limitation: *"auditctl refused … so the enable path may be gated on an
+entitlement no third party can obtain. If so this mechanism is closed to
+us and ADR-062's ALTERNATIVE_ANALYSIS must be reopened."* `ENOENT` says
+nothing whatever about permission. The text was written in advance for a
+refusal that had not happened and was then printed for one that had.
+
+**Why it matters more than the typo it resembles.** That sentence is an
+instruction to reopen an architecture decision. Had it been believed, the
+cost would have been abandoning a mechanism that works, on the strength
+of a missing file — and the artifact is the kind of document that gets
+read later without the errno being re-examined.
+
+**Fix.** The entitlement limitation is emitted only for `EPERM` or
+`EACCES`. Any other errno gets a limitation that says so explicitly and
+leaves the entitlement question `NOT_RUN`.
+
+**Family.** §55, the claim stored separately from its measurement — here
+a conclusion pre-written for one observation and attached to another. The
+generalisation: a limitation that names a cause must be gated on the
+evidence for *that* cause, not on the failure of the step in general.
+
+### KF-117 — the statistics ioctls are commands 100–103, and a one-sided check hid it
+
+**Round.** REF-MAC run 2.
+
+**Two defects, one symptom.**
+
+*The numbers.* Round 1's off-by-one (KF-114) was corrected by shifting
+everything from 14 upward down by one, which put the four statistics
+requests at 18–21. Apple's header puts them at **100–103**, in a separate
+numbering block. So `GET_DROPS` was refused with `ENOTTY` again — and the
+drop counter is the single value that decides whether this tier may ever
+attest completeness. Two live runs were spent with it unreachable.
+
+*The check.* The probe reported
+`auditpipe_ioctl_numbers_correct: true` while four of ten requests were
+being refused, because the expression was `bool(answered)` — true if
+*any* number answered. A claim about every number resting on evidence
+that one number passed.
+
+**Consequence of the second.** The artifact for run 2 asserts the numbers
+were correct, immediately above an `ioctl_support` map showing four
+`false` entries. A reader skimming the questions block would have
+concluded the ioctl layer was settled.
+
+**Fix.** Constants quoted from the header and checked against the
+compiled values in `TestTheRequestNumbersMatchApplesHeader`, including a
+test asserting specifically that the statistics commands fall in 100–103.
+The probe now names the refused requests, reports their errnos, and
+`..._numbers_correct` is true only when none were refused. `AuditPipe`
+gained `ioctl_errors`, distinguishing `ENOTTY` — no such command, so our
+number is wrong — from any other errno, which means the command exists
+and our use of it is wrong.
+
+**Family.** §52, a check narrower than the claim it licenses. The
+generalisation: an aggregate boolean over a set of probes must be the
+conjunction, and the set's failures must be enumerable from the same
+record that carries the boolean.
+
+### KF-118 — "absent from the SDK" concluded from one search path
+
+**Round.** REF-MAC runs 1 and 2, root cause of KF-114 and KF-117.
+
+**What happened.** `bsm/audit_ioctl.h` is indeed absent from the macOS
+SDK. The header is there under a different path:
+
+    MacOSX.sdk/usr/include/security/audit/audit_ioctl.h
+
+It was found by `find`ing the SDK for the filename rather than listing
+the directory OpenBSM uses. On that one negative result rests a comment
+block in `auditpipe.py` reading *"absent from the public macOS SDK, so
+these are reconstructed from OpenBSM's command ordering"*, two wrong sets
+of request numbers, and two live runs that could not read the drop
+counter.
+
+**Consequence.** Reconstruction from memory was adopted as the method
+when quotation was available the whole time. Everything downstream
+inherited a confidence level it did not need to have.
+
+**Fix.** Constants quoted and compiler-checked, with the header path
+recorded in both the source and the test. The probe's kernel sweep is
+retained but reframed: it no longer *finds* the numbers, it checks the
+header against the kernel actually running, which is a separate and
+weaker-but-real claim.
+
+**Family.** The artificial dead end AGENTS.md warns about, arriving
+inside a dependency rather than at one. The generalisation: before
+recording a capability or artifact as unavailable, state the search
+performed; "not at the path I expected" and "not on this machine" are
+different findings, and only the second licenses a workaround.

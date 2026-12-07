@@ -14,13 +14,18 @@ and how, there is no ``com.apple.auditd`` launchd job to use instead, and
 the constraint is enforcing. The daemon path is closed by platform
 policy, not by configuration (KF-112).
 
-``auditd`` was never the requirement. It manages *trail files*. What an
-audit pipe needs is the kernel in ``AUC_AUDITING``, which is a direct
-``auditon(2)`` call -- so this probe skips the daemon, and in doing so
-touches less of the machine than the version it replaces: no file under
-``/etc``, no daemon, and **no audit trail written to disk**, because
-without ``auditd`` no trail vnode is ever configured and records go only
-to open pipes.
+``auditd`` was never the requirement. It manages *trail files*, so this
+probe does that part itself and skips the daemon: no file under ``/etc``
+and no process Apple's launch constraints can veto.
+
+It does write a trail, and the second run is why. Run 1 assumed
+``auditon(A_SETCOND, AUC_AUDITING)`` was the enabling act; it returned
+success and the condition stayed ``AUC_NOAUDIT`` (KF-113), because
+``audit_enabled`` is set by attaching a trail vnode through
+``auditctl(2)``. Run 2 made that call and it refused with ``ENOENT``:
+the kernel opens the path with ``FWRITE | O_APPEND`` and no ``O_CREAT``,
+so the file has to exist first (KF-115). The trail therefore lives in a
+directory this probe creates, owns at mode 0700, truncates and deletes.
 
 Each question is answered independently, so a failure at one step still
 yields evidence from the others. The ioctl request numbers, in
@@ -39,9 +44,12 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import errno as _errno
+import fcntl
 import json
 import os
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -133,10 +141,81 @@ def _as_i32(raw: bytes) -> int:
     return int.from_bytes(raw[:4], sys.byteorder, signed=True)
 
 
-def _errname(err: int) -> str:
-    import errno as e
+_EPERM = _errno.EPERM
+_EACCES = _errno.EACCES
+_EINVAL = _errno.EINVAL
+_ENOTTY = _errno.ENOTTY
 
-    return e.errorcode.get(err, str(err)) if err else "OK"
+
+def _errname(err: int) -> str:
+    return _errno.errorcode.get(err, str(err)) if err else "OK"
+
+
+# The _IOC encoding, duplicated here deliberately. The sweep's job is to
+# audit the numbers auditpipe.py uses, so importing its helpers would
+# make it agree with itself by construction.
+_IOCPARM_MASK = 0x1FFF
+_IOC_OUT = 0x40000000
+
+
+def _ior_raw(group: str, number: int, size: int) -> int:
+    return (_IOC_OUT | ((size & _IOCPARM_MASK) << 16)
+            | (ord(group) << 8) | number)
+
+
+#: Command numbers to sweep: the main block, a margin past it, and the
+#: separate statistics block the header puts at 100-103.
+_SWEEP_RANGES = (range(1, 27), range(98, 108))
+
+
+def _sweep_ioctl_table(fd: int) -> dict:
+    """Ask ``/dev/auditpipe`` which command numbers it implements.
+
+    The numbers in ``auditpipe.py`` are now quoted from Apple's header --
+    ``security/audit/audit_ioctl.h``, which does ship in the public SDK
+    under that path even though ``bsm/audit_ioctl.h`` does not (KF-118).
+    So this sweep is no longer how the numbers are *found*. It is how the
+    header is checked against the kernel actually running, which is a
+    different claim: a header is a compile-time assertion, and only the
+    device can say what it implements.
+
+    For each command number it issues a read-type ioctl at both widths
+    and records the errno:
+
+    * ``ENOTTY`` -- the kernel has no such command. Our number is wrong,
+      or the command does not exist on this release.
+    * anything else, or success -- the command *is* implemented. The
+      argument may be wrong, which is a far smaller problem than a wrong
+      number and a different one.
+
+    A read-type ioctl with a zeroed buffer is chosen because it cannot
+    change kernel state: nothing here reconfigures the pipe. Only the
+    numbers are being asked about.
+    """
+    table: dict[str, dict] = {}
+    for number in [n for r in _SWEEP_RANGES for n in r]:
+        widths: dict[str, str] = {}
+        for size in (4, 8):
+            try:
+                fcntl.ioctl(fd, _ior_raw("A", number, size),
+                            struct.pack(f"{size}s", b"\x00" * size), True)
+                widths[f"{size}B"] = "OK"
+            except OSError as exc:
+                widths[f"{size}B"] = _errname(exc.errno)
+        implemented = any(v != "ENOTTY" for v in widths.values())
+        table[str(number)] = {"implemented": implemented, "read": widths}
+    present = [n for n, v in table.items() if v["implemented"]]
+    return {
+        "method": "read-type ioctl at 4 and 8 bytes per command number; "
+                  "ENOTTY at both widths means the command does not "
+                  "exist. No write-type request is issued, so the sweep "
+                  "cannot reconfigure the pipe.",
+        "numbers_tried": [[r.start, r.stop - 1] for r in _SWEEP_RANGES],
+        "implemented_commands": present,
+        "absent_commands": [n for n, v in table.items()
+                            if not v["implemented"]],
+        "detail": table,
+    }
 
 
 def main() -> int:
@@ -235,23 +314,55 @@ def main() -> int:
         os.chmod(TRAIL_DIR, 0o700)
         trail = TRAIL_DIR / (
             time.strftime("%Y%m%d%H%M%S") + ".not_terminated")
+        # The kernel opens this path with FWRITE | O_APPEND and no
+        # O_CREAT, so it must already exist. Run 2 did not create it and
+        # auditctl refused with ENOENT (KF-115).
+        trail_created = None
+        try:
+            fd = os.open(str(trail), os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                         0o600)
+            os.close(fd)
+            trail_created = True
+        except OSError as exc:
+            trail_created = _errname(exc.errno)
+
         err_ctl = auditctl(str(trail).encode())
         trail_attached = err_ctl == 0
         report["auditctl"] = {
-            "errno": _errname(err_ctl), "trail": str(trail),
+            "errno": _errname(err_ctl),
+            "trail": str(trail),
+            "trail_file_created": trail_created,
             "note": "attaching a trail vnode is what sets the kernel's "
                     "audit_enabled flag; A_SETCOND alone does not "
-                    "(KF-113). The trail is written here, never to the "
-                    "system default location, and is deleted on exit."}
+                    "(KF-113). The kernel opens the path without O_CREAT, "
+                    "so the file is created here first (KF-115). The "
+                    "trail is written here, never to the system default "
+                    "location, and is truncated and deleted on exit."}
         report["questions"]["auditctl_permitted"] = trail_attached
         if not trail_attached:
-            report["limitations"].append(
-                f"auditctl refused with {_errname(err_ctl)}. "
-                f"/usr/sbin/auditd carries the Apple-private entitlement "
-                f"com.apple.private.protected-audit-control, so the "
-                f"enable path may be gated on an entitlement no third "
-                f"party can obtain. If so this mechanism is closed to us "
-                f"and ADR-062's ALTERNATIVE_ANALYSIS must be reopened.")
+            # Run 2 recorded this refusal as possible evidence of an
+            # Apple-private entitlement gate. ENOENT does not support
+            # that reading and the limitation should not have said it did
+            # (KF-116). Only a permission errno is evidence about
+            # permission.
+            if err_ctl in (_EPERM, _EACCES):
+                report["limitations"].append(
+                    f"auditctl refused with {_errname(err_ctl)}, a "
+                    f"permission refusal. /usr/sbin/auditd carries the "
+                    f"Apple-private entitlement "
+                    f"com.apple.private.protected-audit-control, so the "
+                    f"enable path may be gated on an entitlement no "
+                    f"third party can obtain. If so this mechanism is "
+                    f"closed to us and ADR-062's ALTERNATIVE_ANALYSIS "
+                    f"must be reopened.")
+            else:
+                report["limitations"].append(
+                    f"auditctl refused with {_errname(err_ctl)}. That is "
+                    f"not a permission errno, so it is evidence about "
+                    f"this probe's use of the syscall and not about "
+                    f"whether the syscall is gated. The entitlement "
+                    f"question stays NOT_RUN until a permission refusal "
+                    f"is actually observed.")
 
         err_c2, raw_c2 = auditon(A_GETCOND, None, 4)
         now_cond = _as_i32(raw_c2) if not err_c2 else None
@@ -287,9 +398,32 @@ def main() -> int:
         report["kernel_stats_at_start"] = stats0
 
         # Question 2: were the reconstructed request numbers right?
-        answered = [k for k, v in sensor._pipe.ioctl_support.items() if v]
-        report["questions"]["auditpipe_ioctls_answered"] = sorted(answered)
-        report["questions"]["auditpipe_ioctl_numbers_correct"] = bool(answered)
+        #
+        # Run 2 answered this with `bool(answered)`, which was True while
+        # four of the ten requests were being refused -- a claim about
+        # every number resting on a check that one number passed. The
+        # §52 family, and it hid the very gap the probe exists to find.
+        # Now the unanswered ones are named, their errnos are reported,
+        # and "correct" requires all of them. The numbers themselves are
+        # no longer reconstructed: they are quoted from Apple's header
+        # (KF-117, KF-118).
+        support = dict(sensor._pipe.ioctl_support)
+        answered = sorted(k for k, v in support.items() if v)
+        refused = sorted(k for k, v in support.items() if not v)
+        report["ioctl_errors"] = dict(sensor._pipe.ioctl_errors)
+        report["questions"]["auditpipe_ioctls_answered"] = answered
+        report["questions"]["auditpipe_ioctls_refused"] = refused
+        report["questions"]["auditpipe_ioctl_numbers_correct"] = (
+            True if not refused else
+            f"NO: {len(refused)} of {len(support)} refused -- {refused}")
+
+        # And the measurement that replaces reconstruction entirely: ask
+        # the kernel which command numbers exist. ENOTTY means no such
+        # command; any other errno means the command is there and the
+        # argument is what it dislikes. bsm/audit_ioctl.h is not in the
+        # public SDK, so this sweep -- not my reading of OpenBSM -- is
+        # the authority for every number in auditpipe.py.
+        report["ioctl_table_sweep"] = _sweep_ioctl_table(sensor._pipe._fd)
 
         # Question 3: can this tier ever attest completeness?
         measurable = bool(stats0.get("loss_is_measurable"))
@@ -400,16 +534,34 @@ def main() -> int:
 
     finally:
         notes = []
-        # Detach the trail first: the kernel must stop writing before the
-        # file goes away.
+        # Order matters, and run 2 had it wrong. Suspend record
+        # generation FIRST, so the kernel has stopped writing before the
+        # trail is touched; only then detach and delete.
+        if enabled_by_us and original_cond is not None:
+            e, _ = auditon(A_SETCOND, _i32(original_cond), 4)
+            notes.append(
+                f"audit condition restored to "
+                f"{_CONDITIONS.get(original_cond, original_cond)}: "
+                f"{_errname(e)}")
+        # auditctl(NULL) is the documented *refusal* on this lineage --
+        # the syscall requires a path -- so EINVAL here is expected and
+        # is not a failed detach. Truncating the trail to zero before
+        # unlinking bounds the disk cost whether or not the vnode is
+        # still held, which is why the deletion does not depend on the
+        # detach succeeding.
         e_detach = auditctl(None)
-        notes.append(f"trail detached: {_errname(e_detach)}")
+        notes.append(
+            f"trail detach attempt: {_errname(e_detach)}"
+            f"{' (expected: NULL path is refused)' if e_detach == _EINVAL else ''}")
         if TRAIL_DIR.exists():
             import shutil
 
             try:
+                for child in TRAIL_DIR.iterdir():
+                    if child.is_file():
+                        os.truncate(child, 0)
                 shutil.rmtree(TRAIL_DIR)
-                notes.append(f"{TRAIL_DIR} removed")
+                notes.append(f"{TRAIL_DIR} truncated and removed")
             except OSError as exc:
                 notes.append(f"{TRAIL_DIR} NOT removed: {exc}")
         if mask_set_by_us and original_mask is not None:
@@ -418,12 +570,6 @@ def main() -> int:
         if policy_set_by_us and original_policy is not None:
             e, _ = auditon(A_SETPOLICY, _i32(original_policy), 4)
             notes.append(f"policy restored: {_errname(e)}")
-        if enabled_by_us and original_cond is not None:
-            e, _ = auditon(A_SETCOND, _i32(original_cond), 4)
-            notes.append(
-                f"audit condition restored to "
-                f"{_CONDITIONS.get(original_cond, original_cond)}: "
-                f"{_errname(e)}")
         if notes:
             print("[refmac-probe] cleanup: " + "; ".join(notes),
                   file=sys.stderr)

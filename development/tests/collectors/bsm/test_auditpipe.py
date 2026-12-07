@@ -63,8 +63,8 @@ class TestTheIoctlEncodingIsVerified(object):
 
     This separates two very different confidence levels. The *encoding*
     is verified here against real Darwin values. The audit-specific
-    *request numbers* built with it are not verifiable without the
-    header, and are treated as a hypothesis everywhere they are used.
+    *request numbers* built with it are checked against Apple's own
+    header by :class:`TestTheRequestNumbersMatchApplesHeader` below.
     """
 
     @pytest.mark.parametrize("name,group,number,size", [
@@ -90,6 +90,114 @@ class TestTheIoctlEncodingIsVerified(object):
         """``IOCPARM_MASK`` is 13 bits. An oversized length must wrap the
         way the C macro wraps rather than corrupting the group byte."""
         assert _ior("A", 1, 0x2000) == _ior("A", 1, 0)
+
+
+# Dumped by compiling security/audit/audit_ioctl.h on Darwin 27.2.0,
+# arm64, with the Xcode 'cc' default SDK. Golden values, not assertions
+# about what the encoder happens to produce: the point is to catch a
+# constant drifting away from the header, so these are literals.
+APPLES_REQUEST_NUMBERS = {
+    "_AUDITPIPE_GET_QLEN": 0x40044101,
+    "_AUDITPIPE_GET_QLIMIT": 0x40044102,
+    "_AUDITPIPE_SET_QLIMIT": 0x80044103,
+    "_AUDITPIPE_GET_QLIMIT_MAX": 0x40044105,
+    "_AUDITPIPE_SET_PRESELECT_FLAGS": 0x80084107,
+    "_AUDITPIPE_SET_PRESELECT_NAFLAGS": 0x80084109,
+    "_AUDITPIPE_GET_PRESELECT_MODE": 0x4004410E,
+    "_AUDITPIPE_SET_PRESELECT_MODE": 0x8004410F,
+    "_AUDITPIPE_FLUSH": 0x20004110,
+    "_AUDITPIPE_GET_MAXAUDITDATA": 0x40044111,
+    "_AUDITPIPE_GET_INSERTS": 0x40084164,
+    "_AUDITPIPE_GET_READS": 0x40084165,
+    "_AUDITPIPE_GET_DROPS": 0x40084166,
+    "_AUDITPIPE_GET_TRUNCATES": 0x40084167,
+}
+
+_IOCTL_HEADER = (
+    "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform"
+    "/Developer/SDKs/MacOSX.sdk/usr/include/security/audit/audit_ioctl.h")
+
+
+class TestTheRequestNumbersMatchApplesHeader(object):
+    """The numbers are quoted, not remembered.
+
+    Two live runs were spent on wrong request numbers, both because the
+    header was presumed absent from the SDK. It ships under
+    ``security/audit/``; only the ``bsm/`` path OpenBSM uses is missing
+    (KF-118). The statistics requests in particular are commands 100-103
+    in a separate block, not 18-21 (KF-117) -- which is why the drop
+    counter, the single value that governs whether this tier may attest
+    completeness, was unreachable for two rounds.
+
+    Three layers, deliberately:
+
+    1. the module's constants equal the golden literals, always;
+    2. the golden literals equal what the compiler produces from the
+       header, when a compiler and the header are present;
+    3. the running kernel answers them, which only the live probe can
+       show and which no test here claims.
+    """
+
+    @pytest.mark.parametrize("name,expected",
+                             sorted(APPLES_REQUEST_NUMBERS.items()))
+    def test_constant_matches_the_header_value(self, name, expected):
+        import annulon.collectors.bsm.auditpipe as mod
+
+        assert getattr(mod, name) == expected, (
+            f"{name} drifted from audit_ioctl.h: "
+            f"{getattr(mod, name):#010x} != {expected:#010x}")
+
+    def test_every_statistics_request_is_in_the_hundreds_block(self):
+        """The specific mistake, named so it cannot come back quietly."""
+        for name in ("_AUDITPIPE_GET_INSERTS", "_AUDITPIPE_GET_READS",
+                     "_AUDITPIPE_GET_DROPS", "_AUDITPIPE_GET_TRUNCATES"):
+            command = APPLES_REQUEST_NUMBERS[name] & 0xFF
+            assert 100 <= command <= 103, (
+                f"{name} is command {command}; Apple's header puts the "
+                f"statistics requests at 100-103, and reconstructing them "
+                f"as 18-21 made the drop counter unreadable")
+
+    def test_the_golden_table_is_what_the_compiler_produces(self):
+        """Regenerate from the header. Skipped where it cannot run, and
+        the skip is a gap rather than a pass."""
+        import shutil
+        import subprocess
+        import tempfile
+
+        if not os.path.exists(_IOCTL_HEADER):
+            pytest.skip(f"NOT_RUN: {_IOCTL_HEADER} absent on this host")
+        if shutil.which("cc") is None:
+            pytest.skip("NOT_RUN: no C compiler, so the header cannot be "
+                        "compiled to confirm the golden table")
+
+        names = [n.replace("_AUDITPIPE_", "AUDITPIPE_")
+                 for n in sorted(APPLES_REQUEST_NUMBERS)]
+        body = "\n".join(
+            f'  printf("%s %u\\n", "{n}", (unsigned){n});' for n in names)
+        src = ("#include <stdio.h>\n"
+               "#include <sys/ioccom.h>\n"
+               "#include <bsm/audit.h>\n"
+               "#include <security/audit/audit_ioctl.h>\n"
+               "int main(void){\n" + body + "\n return 0;}\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            c = os.path.join(tmp, "dump.c")
+            exe = os.path.join(tmp, "dump")
+            with open(c, "w") as fh:
+                fh.write(src)
+            build = subprocess.run(["cc", "-o", exe, c],
+                                   capture_output=True, text=True)
+            if build.returncode != 0:
+                pytest.skip("NOT_RUN: the header would not compile here: "
+                            + build.stderr.strip()[:200])
+            run = subprocess.run([exe], capture_output=True, text=True,
+                                 check=True)
+
+        compiled = {}
+        for line in run.stdout.strip().splitlines():
+            name, value = line.split()
+            compiled["_" + name] = int(value)
+        assert compiled == APPLES_REQUEST_NUMBERS, (
+            "the golden table and the header disagree; the header wins")
 
 
 class TestUnknownLossIsNeverZero(object):

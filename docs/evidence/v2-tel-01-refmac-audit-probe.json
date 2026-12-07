@@ -1,0 +1,134 @@
+{
+  "task": "V2-TEL-01",
+  "profile": "REF-MAC/darwin-native",
+  "kernel": "27.2.0",
+  "machine": "arm64",
+  "mechanism": "BSM kernel audit via /dev/auditpipe, auditon(2) direct",
+  "daemon": "none -- auditd is blocked by AMFI launch constraints (KF-112); this probe does not use it",
+  "entry_points": [
+    "annulon.collectors.bsm.sensor:BsmAuditSensor"
+  ],
+  "questions": {
+    "auditon_readable_as_root": true,
+    "auditon_setcond_permitted": true,
+    "auditctl_permitted": false,
+    "auditing_actually_enabled": false,
+    "auditpipe_ioctls_answered": [
+      "preselect_flags",
+      "preselect_naflags",
+      "qlen",
+      "qlimit",
+      "qlimit_max",
+      "set_preselect_mode"
+    ],
+    "auditpipe_ioctl_numbers_correct": true,
+    "drop_counter_readable": false,
+    "records_arrive": false,
+    "connect_records_arrive": false,
+    "short_lived_attributed": "0 of 20",
+    "long_lived_attributed": false,
+    "note": "short-lived workloads connect and _exit immediately. On the Linux tracefs tier these carry no uid because the process is gone before /proc can be read: V2-REL-01 measured 37 of 54 starts unenrichable. Reported separately from the long-lived case so 'the easy one worked' cannot read as success.",
+    "kf_107_ipv6_port": "NOT_RUN: no IPv6 connect record was captured"
+  },
+  "measurements": {
+    "records_read": 0,
+    "process_events": 0,
+    "connect_observations": 0,
+    "decode_errors": 0,
+    "partial_tails": 0,
+    "backpressure_events": 0,
+    "attests_completeness": false,
+    "trustworthy_absence": false,
+    "blind_spot": "the kernel's drop and truncate counters are unreadable on this pipe, so loss is unknown rather than zero and absence of events is not evidence",
+    "kernel_stats_at_end": {
+      "inserts": null,
+      "reads": null,
+      "drops": null,
+      "truncates": null,
+      "queue_length": 0,
+      "queue_limit": 1024,
+      "loss_is_measurable": false
+    },
+    "short_lived_workloads": 20,
+    "short_lived_attributed": 0
+  },
+  "limitations": [
+    "auditctl refused with ENOENT. /usr/sbin/auditd carries the Apple-private entitlement com.apple.private.protected-audit-control, so the enable path may be gated on an entitlement no third party can obtain. If so this mechanism is closed to us and ADR-062's ALTERNATIVE_ANALYSIS must be reopened.",
+    "the audit condition is AUC_NOAUDIT after both A_SETCOND and auditctl succeeded, so no records can flow and every measurement below is NOT_RUN rather than a negative result",
+    "the kernel drop and truncate counters are unreadable on this pipe, so loss is unknown rather than zero and absence from this tier is not evidence",
+    "no audit records were read at all. The subsystem may be present but inert on this release, which would make the mechanism unavailable regardless of the adapter's correctness."
+  ],
+  "audit_condition_at_start": {
+    "errno": "OK",
+    "value": 2,
+    "name": "AUC_NOAUDIT"
+  },
+  "audit_policy_at_start": {
+    "errno": "OK",
+    "value": 1
+  },
+  "audit_kmask_at_start": {
+    "errno": "OK",
+    "success": 0,
+    "failure": 0
+  },
+  "policy_set": {
+    "errno": "OK",
+    "value": 5,
+    "ahlt_set": false
+  },
+  "kmask_set": {
+    "errno": "OK",
+    "classes": 384
+  },
+  "setcond": {
+    "errno": "OK"
+  },
+  "auditctl": {
+    "errno": "ENOENT",
+    "trail": "/var/audit/annulon-probe/20261207192727.not_terminated",
+    "note": "attaching a trail vnode is what sets the kernel's audit_enabled flag; A_SETCOND alone does not (KF-113). The trail is written here, never to the system default location, and is deleted on exit."
+  },
+  "audit_condition_after_enable": {
+    "value": 2,
+    "name": "AUC_NOAUDIT"
+  },
+  "preflight": {
+    "ok": true,
+    "detail": "/dev/auditpipe is readable as uid 0"
+  },
+  "configuration": {
+    "requested_classes": 384,
+    "local_preselect": true,
+    "preselect_flags": true,
+    "queue_limit": 1024,
+    "preselect_naflags": true
+  },
+  "ioctl_support": {
+    "set_preselect_mode": true,
+    "preselect_flags": true,
+    "preselect_naflags": true,
+    "qlimit_max": true,
+    "inserts": false,
+    "reads": false,
+    "drops": false,
+    "truncates": false,
+    "qlen": true,
+    "qlimit": true
+  },
+  "kernel_stats_at_start": {
+    "inserts": null,
+    "reads": null,
+    "drops": null,
+    "truncates": null,
+    "queue_length": 0,
+    "queue_limit": 1024,
+    "loss_is_measurable": false
+  },
+  "positive_control": {
+    "destination": "127.0.0.1:57545",
+    "reachable": true,
+    "note": "a real listener. A connect to an unroutable address cannot fail and therefore measures nothing; V2-REL-01 made that mistake with TEST-NET-3."
+  },
+  "sample_observations": []
+}

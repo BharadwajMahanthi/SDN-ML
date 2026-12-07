@@ -11,10 +11,10 @@ Two properties are load-bearing.
 
 **Unknown loss is never reported as zero loss.**
 The kernel queues records per pipe and drops them when the queue is full.
-The drop counter is behind an ioctl, and ``bsm/audit_ioctl.h`` is absent
-from the public macOS SDK, so the request numbers here are reconstructed
-from the ``_IOR`` encoding rather than taken from a header. If an ioctl
-fails, the counter is :data:`None` -- *unknown* -- and never 0. A sensor
+The drop counter is behind an ioctl, whose request number is quoted from
+``security/audit/audit_ioctl.h`` in the public SDK and checked against the
+compiled constant in the tests. If an ioctl fails, the counter is
+:data:`None` -- *unknown* -- and never 0. A sensor
 that reported zero drops because it could not ask would be attesting
 completeness it never measured, which is the specific failure KF-103 and
 ADR-054 exist to prevent: degraded observation must not read as security
@@ -91,42 +91,51 @@ def _iow(group: str, number: int, length: int) -> int:
 
 # Request numbers for the auditpipe control interface.
 #
-# ``bsm/audit_ioctl.h`` is absent from the public macOS SDK, so these are
-# reconstructed from OpenBSM's command ordering rather than quoted from a
-# header. The ``_IOC`` *encoding* is a separate and verified matter: it is
-# checked against four real Darwin constants carried by the standard
-# library (see the auditpipe tests).
+# These are quoted from Apple's own header, not reconstructed:
 #
-# The first REF-MAC run measured which numbers the kernel actually
-# answers, and the answer corrected a mistake. Five were right and
-# everything from 15 upward was refused with ENOTTY -- the signature of
-# an off-by-one, because OpenBSM numbers GET_PRESELECT_MODE at 14 and an
-# earlier reading put it at 15, shifting every command above it.
+#   MacOSX.sdk/usr/include/security/audit/audit_ioctl.h
 #
-#   CONFIRMED by docs/evidence/v2-tel-01-refmac-audit-probe.json:
-#       GET_QLEN 1, GET_QLIMIT 2, GET_QLIMIT_MAX 5,
-#       SET_PRESELECT_FLAGS 7, SET_PRESELECT_NAFLAGS 9
-#   CORRECTED and not yet re-measured: everything from 14 up.
+# Two earlier rounds got these wrong, and the reason both times was that
+# the header was presumed absent. It is not: it ships in the public SDK
+# under ``security/audit/``, and only ``bsm/audit_ioctl.h`` -- the path
+# OpenBSM uses -- is missing. Concluding "not in the SDK" from one search
+# path cost two live runs (KF-118).
 #
-# So this block holds two different confidence levels and says which is
-# which. Every use is wrapped so a wrong number degrades to "unknown"
-# rather than to a fabricated value, and `ioctl_support` reports exactly
-# which requests answered -- which is what made the off-by-one visible
-# instead of merely making the sensor quiet.
-_AUDITPIPE_GET_QLEN = _ior("A", 1, 4)                   # confirmed
-_AUDITPIPE_GET_QLIMIT = _ior("A", 2, 4)                 # confirmed
-_AUDITPIPE_SET_QLIMIT = _iow("A", 3, 4)                 # untested
-_AUDITPIPE_GET_QLIMIT_MAX = _ior("A", 5, 4)             # confirmed
-_AUDITPIPE_SET_PRESELECT_FLAGS = _iow("A", 7, 8)        # confirmed
-_AUDITPIPE_SET_PRESELECT_NAFLAGS = _iow("A", 9, 8)      # confirmed
-_AUDITPIPE_GET_PRESELECT_MODE = _ior("A", 14, 4)        # corrected
-_AUDITPIPE_SET_PRESELECT_MODE = _iow("A", 15, 4)        # corrected
-_AUDITPIPE_FLUSH = _ioc(_IOC_VOID, "A", 16, 0)          # corrected
-_AUDITPIPE_GET_MAXAUDITDATA = _ior("A", 17, 4)          # corrected
-_AUDITPIPE_GET_INSERTS = _ior("A", 18, 8)               # corrected
-_AUDITPIPE_GET_READS = _ior("A", 19, 8)                 # corrected
-_AUDITPIPE_GET_DROPS = _ior("A", 20, 8)                 # corrected
-_AUDITPIPE_GET_TRUNCATES = _ior("A", 21, 8)             # corrected
+# What the header says, and what reconstruction got wrong:
+#
+#   * GET_PRESELECT_MODE is command 14, SET is 15. Round 1 had these one
+#     too high, refusing everything above (KF-114).
+#   * the four statistics requests are commands **100-103**, in a
+#     separate numbering block the header labels for statistics. Round 2
+#     put them at 18-21 and they were refused with ENOTTY -- so the drop
+#     counter, the one value that decides whether this tier may ever
+#     attest completeness, was unreachable for exactly as long as the
+#     numbers came from memory.
+#
+# Each value is checked against the compiled constant in the tests, so
+# the encoder is not trusted to agree with the header by assertion. The
+# encoder itself is separately checked against four real Darwin ioctl
+# constants carried by the standard library.
+#
+# Every use is still wrapped so a wrong number degrades to "unknown"
+# rather than to a fabricated value, and `ioctl_support` / `ioctl_errors`
+# report exactly which requests answered and why the rest did not. That
+# is what made both mistakes visible instead of merely making the sensor
+# quiet.
+_AUDITPIPE_GET_QLEN = _ior("A", 1, 4)                   # 0x40044101
+_AUDITPIPE_GET_QLIMIT = _ior("A", 2, 4)                 # 0x40044102
+_AUDITPIPE_SET_QLIMIT = _iow("A", 3, 4)                 # 0x80044103
+_AUDITPIPE_GET_QLIMIT_MAX = _ior("A", 5, 4)             # 0x40044105
+_AUDITPIPE_SET_PRESELECT_FLAGS = _iow("A", 7, 8)        # 0x80084107
+_AUDITPIPE_SET_PRESELECT_NAFLAGS = _iow("A", 9, 8)      # 0x80084109
+_AUDITPIPE_GET_PRESELECT_MODE = _ior("A", 14, 4)        # 0x4004410e
+_AUDITPIPE_SET_PRESELECT_MODE = _iow("A", 15, 4)        # 0x8004410f
+_AUDITPIPE_FLUSH = _ioc(_IOC_VOID, "A", 16, 0)          # 0x20004110
+_AUDITPIPE_GET_MAXAUDITDATA = _ior("A", 17, 4)          # 0x40044111
+_AUDITPIPE_GET_INSERTS = _ior("A", 100, 8)              # 0x40084164
+_AUDITPIPE_GET_READS = _ior("A", 101, 8)                # 0x40084165
+_AUDITPIPE_GET_DROPS = _ior("A", 102, 8)                # 0x40084166
+_AUDITPIPE_GET_TRUNCATES = _ior("A", 103, 8)            # 0x40084167
 
 
 @dataclass
@@ -206,6 +215,14 @@ class AuditPipe(object):
         self.bytes_read = 0
         self.records_parsed = 0
         self.ioctl_support: dict[str, bool] = {}
+        #: Why a request was refused, by name. ENOTTY means the
+        #: kernel has no such command -- our number is wrong or the
+        #: command does not exist on this release. Anything else
+        #: (EINVAL, EPERM) means the command exists and our *use*
+        #: of it is wrong. Collapsing both into "unsupported" threw
+        #: away the one bit that distinguishes a bad constant from
+        #: a closed door (KF-117).
+        self.ioctl_errors: dict[str, str] = {}
 
     # -- construction -------------------------------------------------
 
@@ -240,23 +257,30 @@ class AuditPipe(object):
 
     # -- kernel interrogation ----------------------------------------
 
+    def _note_refusal(self, name: str, exc: OSError) -> None:
+        self.ioctl_support[name] = False
+        self.ioctl_errors[name] = errno.errorcode.get(
+            exc.errno, str(exc.errno))
+
     def _ioctl_u32(self, request: int, name: str) -> int | None:
         try:
             raw = fcntl.ioctl(self._fd, request, struct.pack("I", 0), True)
-            self.ioctl_support[name] = True
-            return struct.unpack("I", raw)[0]
-        except OSError:
-            self.ioctl_support[name] = False
+        except OSError as exc:
+            self._note_refusal(name, exc)
             return None
+        self.ioctl_support[name] = True
+        self.ioctl_errors.pop(name, None)
+        return struct.unpack("I", raw)[0]
 
     def _ioctl_u64(self, request: int, name: str) -> int | None:
         try:
             raw = fcntl.ioctl(self._fd, request, struct.pack("Q", 0), True)
-            self.ioctl_support[name] = True
-            return struct.unpack("Q", raw)[0]
-        except OSError:
-            self.ioctl_support[name] = False
+        except OSError as exc:
+            self._note_refusal(name, exc)
             return None
+        self.ioctl_support[name] = True
+        self.ioctl_errors.pop(name, None)
+        return struct.unpack("Q", raw)[0]
 
     def kernel_stats(self) -> AuditPipeStats:
         """Ask the kernel what it knows. Unanswered questions stay
@@ -290,9 +314,9 @@ class AuditPipe(object):
             report["local_preselect"] = True
             self.ioctl_support["set_preselect_mode"] = True
         except OSError as exc:
-            self.ioctl_support["set_preselect_mode"] = False
-            report["local_preselect_error"] = errno.errorcode.get(
-                exc.errno, str(exc.errno))
+            self._note_refusal("set_preselect_mode", exc)
+            report["local_preselect_error"] = self.ioctl_errors[
+                "set_preselect_mode"]
 
         # au_mask_t is two u32: success mask then failure mask. Both are
         # requested. A connect that was *refused* is still an observation
@@ -309,9 +333,8 @@ class AuditPipe(object):
                 self.ioctl_support[key] = True
             except OSError as exc:
                 report[key] = False
-                self.ioctl_support[key] = False
-                report[f"{key}_error"] = errno.errorcode.get(
-                    exc.errno, str(exc.errno))
+                self._note_refusal(key, exc)
+                report[f"{key}_error"] = self.ioctl_errors[key]
 
         if raise_queue_limit:
             limit = self._ioctl_u32(_AUDITPIPE_GET_QLIMIT_MAX, "qlimit_max")

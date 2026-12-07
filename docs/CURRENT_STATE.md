@@ -1801,3 +1801,62 @@ itself.
 One further defect: the probe wrote its artifact as root, leaving a file
 in the repository its owner could not edit. It now chowns the artifact
 back to the invoking user.
+
+### REF-MAC run 2: the drop counter was never reachable
+
+Artifact: `docs/evidence/v2-tel-01-refmac-probe-run2-enoent.json`, marked
+`NOT_RUN`. Status of `NETWORK_TELEMETRY_INKERNEL` is unchanged at
+`NOT_RUN`; nothing in this round supports a capability claim.
+
+Run 2 added the `auditctl(2)` call that run 1 showed was the real
+enabling act (KF-113). It refused with `ENOENT`: the kernel opens the
+trail path with `FWRITE | O_APPEND` and no `O_CREAT`, so the file must
+exist first (KF-115). The condition stayed `AUC_NOAUDIT`, no records
+flowed, and `0 of 20` short-lived attributions means the question was
+never asked.
+
+Three further defects, two of them in the reporting rather than the
+mechanism:
+
+- **KF-116.** On that `ENOENT` the probe printed a limitation proposing
+  that an Apple-private entitlement may gate the enable path and that
+  ADR-062's ALTERNATIVE_ANALYSIS must be reopened. `ENOENT` is not
+  evidence about permission. The limitation is now gated on `EPERM` or
+  `EACCES`, and the entitlement question is `NOT_RUN` until a permission
+  refusal is actually observed.
+- **KF-117.** The statistics ioctls are commands **100–103**, not 18–21.
+  Run 1's off-by-one fix shifted them into a range the kernel does not
+  implement, so `GET_DROPS` was refused with `ENOTTY` for a second
+  round. Compounding it, `auditpipe_ioctl_numbers_correct` was computed
+  as `bool(answered)` and so reported `true` while four of ten requests
+  were failing.
+- **KF-118.** The root cause of both: `security/audit/audit_ioctl.h`
+  ships in the public SDK. `bsm/audit_ioctl.h` does not, and that one
+  negative result was recorded as "absent from the public macOS SDK",
+  which made reconstruction from memory the method for two rounds when
+  quotation was available throughout.
+
+All fourteen request numbers are now quoted from the header and checked
+against the compiled constants by
+`TestTheRequestNumbersMatchApplesHeader`, with a test asserting
+specifically that the statistics commands fall in 100–103. The probe's
+kernel sweep is kept but reframed: it no longer discovers the numbers, it
+checks the header against the running kernel over commands 1–26 and
+98–107, using read-type requests only so it cannot reconfigure the pipe.
+
+`AuditPipe` now records `ioctl_errors` beside `ioctl_support`, which
+separates `ENOTTY` — no such command, our number is wrong — from any
+other errno, which means the command exists and our use of it is wrong.
+Collapsing those two into "unsupported" is what let a wrong constant look
+like a closed door.
+
+Cleanup order was also wrong and is fixed: the probe now suspends record
+generation before touching the trail, truncates the trail to zero before
+unlinking so the disk cost is bounded whether or not the vnode is still
+held, and records that `auditctl(NULL)`'s `EINVAL` is the documented
+refusal of a null path rather than a failed detach.
+
+**What this round did not establish.** Whether records arrive at all,
+whether the drop counter is readable, whether short-lived processes are
+attributable, and KF-107's IPv6 port byte order. All four remain
+`NOT_RUN`.
