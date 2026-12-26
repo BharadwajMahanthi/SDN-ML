@@ -1,5 +1,5 @@
 {
-  "$comment": "REF-MAC run 5, preserved. VERIFIED: A_SETPMASK on the probe's own pid is inherited by its children and does not change its parent; with it set the kernel inserted 141 records (14 without, run 4). One read returned them all. The third record, an AUE_EXECVE, carried token 0x21 (AUT_DATA), which the parser did not know; the remaining ~138 records in that read were discarded with it (KF-125). The sensor correctly withdrew its attestation.",
+  "$comment": "REF-MAC run 5, preserved. VERIFIED: A_SETPMASK on the probe's own pid is inherited by its children and does not change its parent; with it set the kernel inserted 141 records (14 without, run 4). One read returned them all. The third record, an AUE_EXECVE, carried an AUT_DATA item (id 0x21), which the parser did not know; the remaining ~138 records in that read were discarded with it (KF-125). The sensor correctly withdrew its attestation.",
   "status": "NOT_RUN for NETWORK_TELEMETRY_INKERNEL -- no connect record decoded, 0 of 21 workload pids seen; cause identified, not yet shown fixed on the device",
   "task": "V2-TEL-01",
   "profile": "REF-MAC/darwin-native",
