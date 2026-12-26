@@ -1,0 +1,18 @@
+{
+  "socket_path": "/run/annulon/broker.sock",
+  "socket_group": "annulon-core",
+  "journal_path": "/var/lib/annulon/actions.jsonl",
+  "policy_file": "/etc/annulon/policy.json",
+  "caller_uids": {
+    "REPLACE_WITH_THE_UID_OF_annulon-core": "annulon-core"
+  },
+  "require_privilege": true,
+  "sweep_seconds": 1.0,
+  "telemetry": {
+    "stream": "tracefs_network",
+    "callers": [
+      "annulon-core"
+    ],
+    "buffer_kb": 4096
+  }
+}

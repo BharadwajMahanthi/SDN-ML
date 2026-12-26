@@ -29,6 +29,7 @@ import array
 import json
 import os
 import socket
+import stat
 import struct
 import sys
 from dataclasses import dataclass
@@ -158,16 +159,42 @@ def peer_credentials(connection: socket.socket) -> PeerCredentials:
         f"identity cannot be established, so the connection is refused")
 
 
-def bind_listener(path: str, *, backlog: int = 8) -> socket.socket:
+def bind_listener(path: str, *, backlog: int = 8,
+                  group: int | None = None) -> socket.socket:
     """Create the broker's listening socket with restrictive permissions.
+
+    ``group`` is the gid allowed to *reach* the socket: the directory and
+    the socket are given that group and keep their modes (0750, 0660), so
+    nobody else can connect. Reaching the socket is not authorization --
+    the broker still decides on the peer's kernel-reported uid. Without
+    it both stay in the broker's own group, which is what made the
+    shipped pair of units unable to talk: a core running as its own
+    user could not enter a ``root:root 0750`` directory (KF-139).
 
     The socket is created with a restrictive umask and chmod'ed before it is
     listened on, so there is no window in which it is world-writable. A stale
     socket file from a previous run is removed; a *live* one is not, because
     unlinking it would silently steal another broker's endpoint.
     """
+    if group is not None and (type(group) is not int or group < 0):
+        raise IpcError("the socket group must be a gid")
     directory = os.path.dirname(os.path.abspath(path))
     os.makedirs(directory, mode=DIRECTORY_MODE, exist_ok=True)
+    if group is not None:
+        # Only a directory that is really a directory and really ours is
+        # handed to a group. A symlink here would move the chown to
+        # wherever it points.
+        found = os.lstat(directory)
+        if not stat.S_ISDIR(found.st_mode):
+            raise IpcError(f"{directory} is not a directory")
+        if found.st_uid != os.geteuid():
+            raise IpcError(
+                f"{directory} is owned by uid {found.st_uid}, not by this "
+                f"broker; refusing to give a group access to it")
+        if found.st_mode & 0o002:
+            raise IpcError(f"{directory} is world-writable")
+        os.chown(directory, -1, group, follow_symlinks=False)
+        os.chmod(directory, DIRECTORY_MODE)
     if os.path.exists(path):
         probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
@@ -185,6 +212,8 @@ def bind_listener(path: str, *, backlog: int = 8) -> socket.socket:
         listener.bind(path)
     finally:
         os.umask(previous)
+    if group is not None:
+        os.chown(path, -1, group, follow_symlinks=False)
     os.chmod(path, SOCKET_MODE)
     listener.listen(backlog)
     return listener

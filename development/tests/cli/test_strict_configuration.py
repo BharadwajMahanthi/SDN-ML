@@ -152,3 +152,57 @@ def test_no_entry_point_coerces_a_configuration_value():
                         and inner.func.value.id in {"config", "raw", "entry"}:
                     offenders.append(f"{path.name}:{node.lineno}")
     assert offenders == [], f"coerced configuration lookups: {offenders}"
+
+
+class TestTheAgentMainLoop:
+    """Survivors on ``cli/agent.py``'s loop: ``--once`` runs exactly one
+    turn, and the stop flag ends the loop."""
+
+    def _config(self, tmp_path) -> Path:
+        path = tmp_path / "agent.json"
+        path.write_text(json.dumps({"process_table": False,
+                                    "liveness_enabled": False}))
+        return path
+
+    def test_once_runs_exactly_one_turn(self, tmp_path, monkeypatch, capsys):
+        from annulon.cli import agent as agent_cli
+        turns = {"n": 0}
+
+        def one_turn(self):
+            turns["n"] += 1
+            return {"observations": turns["n"]}
+
+        monkeypatch.setattr(agent_cli.Agent, "start_sensor", lambda self: None)
+        monkeypatch.setattr(agent_cli.Agent, "turn", one_turn)
+        monkeypatch.setattr(agent_cli.Agent, "stop", lambda self: None)
+        monkeypatch.setattr(agent_cli.Agent, "sensor", None, raising=False)
+        monkeypatch.setattr(agent_cli.time, "sleep",
+                            lambda *_: pytest.fail("slept despite --once"))
+        assert agent_cli.main(["--config", str(self._config(tmp_path)),
+                               "--once"]) == 0
+        assert turns["n"] == 1
+        assert capsys.readouterr().out.strip() != ""
+
+    def test_the_stop_flag_ends_the_loop(self, tmp_path, monkeypatch):
+        from annulon.cli import agent as agent_cli
+        state = {"stopper": None, "turns": 0}
+
+        def turn(self):
+            state["turns"] += 1
+            if state["turns"] >= 2:
+                state["stopper"]()               # raise the flag mid-run
+            return {}
+
+        monkeypatch.setattr(agent_cli.Agent, "start_sensor", lambda self: None)
+        monkeypatch.setattr(agent_cli.Agent, "turn", turn)
+        monkeypatch.setattr(agent_cli.Agent, "stop", lambda self: None)
+        monkeypatch.setattr(agent_cli.Agent, "sensor", None, raising=False)
+        monkeypatch.setattr(agent_cli.signal, "signal",
+                            lambda sig, handler: state.update(stopper=(
+                                lambda: handler(sig, None))
+                                if sig == agent_cli.signal.SIGTERM
+                                else state["stopper"]))
+        monkeypatch.setattr(agent_cli.time, "sleep", lambda *_: None)
+        assert agent_cli.main(["--config", str(self._config(tmp_path)),
+                               "--interval", "0"]) == 0
+        assert state["turns"] == 2               # stopped after the flag, not before

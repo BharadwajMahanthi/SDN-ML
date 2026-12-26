@@ -204,7 +204,8 @@ class BrokerClient:
         if body.get("granted") is not True:
             reason = body.get("reason")
             detail = body.get("detail")
-            raise refuse(reason if isinstance(reason, str) else "refused",
+            raise refuse(reason if isinstance(reason, str)
+                         and reason != "granted" else "refused",
                          detail if isinstance(detail, str) else "")
         if body.get("stream") != stream:
             raise refuse("wrong_stream")
@@ -222,6 +223,51 @@ class BrokerClient:
             descriptor=descriptors[0], stream=stream,
             configuration=configuration if isinstance(configuration, dict)
             else {})
+
+    def request_telemetry_counters(self, stream: str) -> dict:
+        """The kernel's loss counters for ``stream``, as the broker read
+        them: names to non-negative integers.
+
+        Raises :class:`TelemetryRefused` for everything else -- a broker
+        that is down, a refusal, an answer about another stream, or
+        counters that are not counts. There is no partial answer: a
+        caller that gets nothing must treat loss as unknown.
+        """
+        message = {"schema_version": SCHEMA_VERSION,
+                   "type": "telemetry_counters_request", "stream": stream}
+        try:
+            connection = ipc.connect(self._path, timeout=self._timeout)
+        except (OSError, ipc.IpcError) as exc:
+            raise TelemetryRefused(
+                "broker_unreachable", type(exc).__name__) from None
+        try:
+            with connection:
+                ipc.write_message(connection, message)
+                body = ipc.read_message(connection)
+        except (OSError, ipc.IpcError) as exc:
+            raise TelemetryRefused(
+                "no_answer", type(exc).__name__) from None
+        version = body.get("schema_version")
+        if body.get("type") != "telemetry_counters_response" \
+                or type(version) is not int or version != SCHEMA_VERSION:
+            raise TelemetryRefused("unexpected_response")
+        if body.get("granted") is not True:
+            reason = body.get("reason")
+            detail = body.get("detail")
+            # A body that is not a grant and yet says "granted" is not
+            # allowed to put that word into the refusal.
+            raise TelemetryRefused(
+                reason if isinstance(reason, str) and reason != "granted"
+                else "refused",
+                detail if isinstance(detail, str) else "")
+        if body.get("stream") != stream:
+            raise TelemetryRefused("wrong_stream")
+        counters = body.get("counters")
+        if not isinstance(counters, dict) or not all(
+                isinstance(k, str) and type(v) is int and v >= 0
+                for k, v in counters.items()):
+            raise TelemetryRefused("bad_counters")
+        return dict(counters)
 
     def status(self) -> dict | None:
         """Broker status, or ``None`` when it cannot be reached."""

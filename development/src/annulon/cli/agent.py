@@ -30,8 +30,10 @@ from annulon.network.liveness import (
     NetworkLivenessMonitor, network_collection_health,
 )
 from annulon.network.normalize import NetworkNormalizer
-from annulon.network.tracefs import TracefsNetworkSensor, TracefsUnavailable
-from annulon.response.client import BrokerClient
+from annulon.network.tracefs import (
+    BROKER_STREAM, TracefsNetworkSensor, TracefsUnavailable,
+)
+from annulon.response.client import BrokerClient, TelemetryRefused
 from annulon.response.from_finding import ContainmentPolicy
 
 __all__ = ["main", "Agent"]
@@ -45,8 +47,18 @@ class Agent:
     def __init__(self, config: dict) -> None:
         self.host_id = str(config.get("host_id") or os.uname().nodename)
         self.boot_id = str(config.get("boot_id") or "unknown-boot")
-        self.sensor = TracefsNetworkSensor(
-            buffer_kb=integer(config, "buffer_kb", 4096, minimum=1))
+        # Where the kernel stream comes from (ADR-067). Stated in the
+        # configuration and never inferred from the uid: an unprivileged
+        # core that was not told to ask the broker fails naming this
+        # setting, and a root core that was told to ask does not quietly
+        # provision tracefs itself.
+        self.telemetry_from_broker = flag(config, "telemetry_from_broker",
+                                          False)
+        self.client = BrokerClient(
+            str(config.get("broker_socket") or "/run/annulon/broker.sock"))
+        self.sensor = None if self.telemetry_from_broker else \
+            TracefsNetworkSensor(
+                buffer_kb=integer(config, "buffer_kb", 4096, minimum=1))
         self.monitor = NetworkLivenessMonitor()
         self.normalizer = NetworkNormalizer()
         self.resolver = WorkloadResolver(host_id=self.host_id,
@@ -66,8 +78,6 @@ class Agent:
             host_id=self.host_id, boot_id=self.boot_id,
             duration=timedelta(seconds=integer(
                 config, "containment_seconds", 300, minimum=1)))
-        self.client = BrokerClient(
-            str(config.get("broker_socket") or "/run/annulon/broker.sock"))
         # Strict: the string "false" used to switch this ON (KF-135).
         self.propose = flag(config, "propose_containment", False)
         # Liveness has to be PROVED, not assumed, and nothing in this
@@ -81,6 +91,56 @@ class Agent:
         # to be a plain flag rather than a guarded one.
         self.liveness_enabled = flag(config, "liveness_enabled", True)
         self._liveness_due = 0.0
+
+    def start_sensor(self) -> None:
+        """Start the network sensor, obtaining its descriptor from the
+        broker when configured to.
+
+        Raises :class:`TracefsUnavailable` either way, with the reason,
+        so the caller has one failure to report and the agent never runs
+        without a sensor while claiming to watch.
+        """
+        if not self.telemetry_from_broker:
+            self.sensor.start()
+            return
+        if self.sensor is not None:
+            raise TracefsUnavailable("the network sensor is already started")
+        try:
+            grant = self.client.request_telemetry_descriptor(BROKER_STREAM)
+        except TelemetryRefused as exc:
+            raise TracefsUnavailable(
+                f"the broker did not provide the {BROKER_STREAM} "
+                f"descriptor: {exc}") from None
+        events = grant.configuration.get("events")
+        if not isinstance(events, list) \
+                or not all(isinstance(e, str) for e in events):
+            events = []
+        try:
+            sensor = TracefsNetworkSensor(
+                descriptor=grant.descriptor, kernel_loss=self._kernel_loss,
+                enabled_events=tuple(events[:16]))
+            sensor.start()
+        except BaseException:
+            try:
+                os.close(grant.descriptor)
+            except OSError:
+                pass
+            raise
+        self.sensor = sensor
+
+    def _kernel_loss(self) -> tuple[int, int, int] | None:
+        """The ring buffer's loss counters, from the only process that can
+        read them. ``None`` -- unknown -- for any failure; the sensor
+        turns that into "completeness not attested"."""
+        try:
+            counters = self.client.request_telemetry_counters(BROKER_STREAM)
+        except TelemetryRefused:
+            return None
+        try:
+            return (counters["overrun"], counters["commit_overrun"],
+                    counters["dropped"])
+        except KeyError:
+            return None
 
     def _wire_process_tier(self, config: dict):
         """Start the process sensor and table, or say exactly why not.
@@ -322,10 +382,16 @@ def main(argv: list[str] | None = None) -> int:
 
     agent = Agent(config)
     try:
-        agent.sensor.start()
+        agent.start_sensor()
     except TracefsUnavailable as exc:
         # Refuse to run blind while claiming to watch.
-        raise SystemExit(f"network sensor unavailable: {exc}")
+        hint = ""
+        if not agent.telemetry_from_broker and os.geteuid() != 0:
+            hint = ("; this process is not root and cannot provision "
+                    "tracefs itself -- set \"telemetry_from_broker\": true "
+                    "so the broker supplies the stream")
+        agent.stop()
+        raise SystemExit(f"network sensor unavailable: {exc}{hint}")
 
     stopping = {"now": False}
 
@@ -341,6 +407,7 @@ def main(argv: list[str] | None = None) -> int:
                 break
             time.sleep(args.interval)
     finally:
+        # Never None here: ``start_sensor`` either set it or raised above.
         agent.sensor.stop()
         agent.stop()
     return 0

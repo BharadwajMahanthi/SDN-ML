@@ -1824,3 +1824,129 @@ clock step during a restriction. An early release that fails. A broker
 that is down past the deadline *and then restarts*: the tidy step was
 run by a fresh process using the same code path, not by a restarted
 broker.
+
+## ADR-067 — on Linux the broker owns the trace instance and hands the core a read-only descriptor
+
+**Status.** Accepted 2026-12-27. Implements the fix KF-132 names.
+
+**Problem.** The Linux network tier creates a tracefs instance, enables
+three tracepoints and reads `trace_pipe`. tracefs is `0700 root`. The
+shipped unit runs the core as `annulon-core` with an empty capability
+set, so the core as shipped cannot start its own sensor, and every
+Linux run to date started the agent as root. The property AGENTS.md
+calls load-bearing — a compromised core gains no privileged execution —
+has therefore never been exercised by a Linux deployment (KF-132).
+
+**Current approach.** `TracefsNetworkSensor.start` does the privileged
+setup itself, in the core's process.
+
+**Proposal.**
+
+1. A `TelemetrySource` for Linux, `tracefs_network`, in
+   `response/tracefs_provisioning.py`. The broker creates the instance
+   `annulon_net`, sizes and clears the buffer, enables the required events,
+   and on each authorized request opens `trace_pipe`
+   `O_RDONLY|O_NONBLOCK` and passes it over the existing descriptor
+   transport (ADR-065). Same authorization, same rate limit, same
+   one-descriptor rule.
+2. The sensor gains a second way to be built: from a descriptor it did
+   not open. In that mode it performs no tracefs write and no tracefs
+   open of any kind.
+3. Loss counters. The core cannot read `per_cpu/*/stats`. The broker
+   reads them and answers a new request, `telemetry_counters_request`,
+   authorized exactly as the descriptor request and rate limited
+   separately. A core that cannot obtain counters reports loss as
+   *unknown* and does not attest completeness: an unreachable broker
+   must never read as a lossless stream.
+4. The process tier (netlink process connector) stays opened by the
+   core. Measured on REF-VM (6.8.0-147, uid 65534): bind succeeds and
+   events arrive with no capability, as KF-99 found. A kernel that
+   refuses the bind leaves the core at `PID_ONLY`, which it already
+   reports. A broker-served connector stream is not built here.
+5. The agent chooses by configuration (`telemetry_from_broker`, strict
+   boolean), not by sniffing its uid, so a misconfigured root core does
+   not silently self-provision and an unprivileged one fails naming the
+   setting.
+
+**Measured before designing** (REF-VM, kernel 6.8.0-147, as root with a
+child dropped to uid 65534 holding a root-opened `trace_pipe`
+descriptor received over `SCM_RIGHTS`):
+
+| Attempt by the unprivileged holder | Result |
+|---|---|
+| read events through the descriptor | 2 events read |
+| descriptor access mode | `O_RDONLY` |
+| write to the descriptor | `EBADF` |
+| `fchmod` the descriptor | `EPERM` |
+| reopen it read-write or read-only through `/proc/self/fd` | `EACCES` |
+| open `trace_pipe`, list the instance, read `stats`, write `enable` | `EACCES` each |
+| `openat` a sibling using the descriptor as a directory | `ENOTDIR` |
+
+And: `rmdir` of the instance while a reader holds the pipe is `EBUSY`;
+after the reader closes it succeeds.
+
+**Benefits.** The core runs with no capability and no tracefs access.
+What it holds can read events and do nothing else measured above.
+
+**Costs.** Loss counters now cost an IPC round trip and depend on the
+broker being up. The broker gains a second kernel surface (tracefs
+writes) on Linux.
+
+**Risks.**
+
+- `trace_pipe` is a consuming read. Two holders split the stream. Only
+  callers in `telemetry_callers` can hold one, and the rate limit bounds
+  how often; a core that asks twice only harms its own view. The broker
+  cannot tell whether an earlier descriptor is still open.
+- Stopping the broker while the core still holds the descriptor leaves
+  the instance directory behind (`EBUSY`). Events are disabled first, so
+  nothing is being recorded; the next start adopts and resets the
+  instance. Reported as not removed, never hidden.
+- A broker killed without stopping leaves events enabled into an unread
+  ring buffer: bounded memory (the buffer size), no growth. The next
+  start resets it.
+- The instance name is the ownership claim. An operator's own instance
+  called `annulon_net` would be adopted and reset.
+
+**Migration.** The self-provisioning path remains for root lab runs and
+is selected by default, so existing configurations behave as before.
+The packaged core configuration turns `telemetry_from_broker` on.
+
+**Evidence required.** On a real kernel: the full chain with the agent
+running under a uid that holds no capability, and controls showing that
+uid cannot open tracefs, cannot write nftables and cannot obtain a
+descriptor unless the broker's configuration names it.
+
+**Evidence (ADR-067).**
+`docs/evidence/kf-132-refvm-separated-chain.json`, verdict `VERIFIED`,
+14 of 14 answers, REF-VM (Ubuntu, 6.8.0-147, aarch64). Broker uid 0;
+agent uid 59001 with `CapInh/CapPrm/CapEff/CapBnd/CapAmb` all zero and
+`NoNewPrivs: 1`, read from `/proc/<pid>/status` by root while it ran,
+holding exactly one tracing file: the instance's `trace_pipe`. The
+agent's liveness reached `HEALTHY`, which requires loss counters on
+both sides of a probe, so the counters request worked end to end.
+Controls in the same run: the core's uid was refused (`EACCES`) on five
+tracefs operations and `Operation not permitted` by nft; the
+self-provisioning agent run unprivileged exited naming the setting; an
+unknown uid was refused by the broker inside the socket group and by
+the filesystem outside it.
+
+Three further artifacts, each a run that did *not* pass:
+
+- `kf-132-refvm-separated-chain-run1-refuted.json` — the first run,
+  `REFUTED`: the unprivileged self-provisioning agent died on a
+  traceback (KF-140). Fixed; the run above is after the fix.
+- `kf-132-refvm-separated-chain-control.json` — the broker configured
+  without `socket_group`, as the units shipped: `INCONCLUSIVE`, the
+  agent could not reach the socket (KF-139).
+- `kf-141-refvm-stale-buffer-control.json` — the buffer-clearing defect
+  put back: `REFUTED`, all five pre-restart pids reached the core
+  through the next broker's descriptor (KF-141).
+
+**Not evidenced.** The units under systemd. Any kernel that refuses the
+process-connector bind without a capability. x86_64. A second core
+taking a second descriptor while the first is live (the stream splits;
+argued, not measured). Load: the counters request is rate limited at
+240 a minute and an agent turning faster than that will report loss as
+unknown, by design, and that has not been driven. macOS has the
+`socket_group` setting and it has not been run there as root.

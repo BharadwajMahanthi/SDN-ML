@@ -1,0 +1,207 @@
+{
+  "$comment": "ADR-067 / KF-132. The broker is root; the agent runs as a uid with no capability. Both are the product's own entry points.",
+  "answers": {
+    "a_killed_brokers_old_events_are_not_handed_to_the_core": "REFUTED",
+    "a_uid_outside_the_socket_group_cannot_reach_the_broker": "VERIFIED",
+    "an_unknown_uid_is_refused_by_the_broker": "VERIFIED",
+    "core_uid_cannot_reach_tracing_or_the_packet_filter": "VERIFIED",
+    "stopping_left_no_packet_filter_rule": "VERIFIED",
+    "stopping_left_no_trace_instance": "VERIFIED",
+    "the_agent_accounted_for_loss_through_the_broker": "VERIFIED",
+    "the_agent_reads_the_brokers_descriptor": "VERIFIED",
+    "the_agent_runs_with_no_privilege": "VERIFIED",
+    "the_granted_descriptor_only_reads": "VERIFIED",
+    "the_recovered_broker_removed_the_instance_on_stop": "VERIFIED",
+    "the_self_provisioning_agent_refuses_to_run_unprivileged": "VERIFIED",
+    "the_unprivileged_core_requested_and_was_granted_containment": "VERIFIED",
+    "the_workload_was_contained_and_released": "VERIFIED"
+  },
+  "control": null,
+  "environment": {
+    "attested_by": "annulon-attest-platform.service, as root, each boot",
+    "entry_points": [
+      "annulon.cli.broker",
+      "annulon.cli.agent"
+    ],
+    "kernel": "6.8.0-147-generic",
+    "machine": "aarch64",
+    "profile": "REF-VM/ubuntu-lima-aarch64"
+  },
+  "experiment": "refvm_separated_chain_verify",
+  "finished_at": "2026-12-26T19:34:33Z",
+  "ids": {
+    "broker": 0,
+    "bystander": 59002,
+    "core": 59001,
+    "stranger": 59003,
+    "workload": 501
+  },
+  "measurements": {
+    "agent": {
+      "attribution_tier": "process_table: fed by the netlink process connector while processes are alive, so a table hit is CORRELATED and sufficient to name a workload; MEASURED: 36 start(s) ingested, 7 resolution(s) from the table, 45 from late /proc",
+      "broker_applied": 3,
+      "liveness_seen": [
+        "HEALTHY"
+      ],
+      "outcome_actions": [
+        "applied"
+      ],
+      "supported_findings": 3,
+      "trustworthy_absence_last": true,
+      "turns": 40
+    },
+    "agent_exit": 0,
+    "agent_holds_trace_pipe": true,
+    "agent_process": {
+      "CapAmb": "0000000000000000",
+      "CapBnd": "0000000000000000",
+      "CapEff": "0000000000000000",
+      "CapInh": "0000000000000000",
+      "CapPrm": "0000000000000000",
+      "Gid": "59001\t59001\t59001\t59001",
+      "Groups": "",
+      "NoNewPrivs": "1",
+      "Uid": "59001\t59001\t59001\t59001"
+    },
+    "agent_process_while_contained": {
+      "CapEff": "0000000000000000",
+      "Uid": "59001\t59001\t59001\t59001"
+    },
+    "agent_started": true,
+    "agent_tracing_files_held": [
+      "/sys/kernel/tracing/instances/annulon_net/trace_pipe"
+    ],
+    "broker_exit": 0,
+    "broker_log_tail": "[telemetry] {\"active\": true, \"adopted\": false, \"available\": true, \"buffer_kb\": 4096, \"descriptors_opened\": 0, \"detail\": \"trace instance provisioned\", \"events\": 3, \"instance\": \"annulon_net\", \"not_removed\": [], \"repairs\": 0, \"stream\": \"tracefs_network\"}\n",
+    "core_uid_controls": {
+      "create_an_instance": "EACCES",
+      "disable_an_event": "EACCES",
+      "groups": [],
+      "list_tracing": "EACCES",
+      "nft_add_table_exit": 1,
+      "nft_add_table_says": "Error: Could not process rule: Operation not permitted\nadd table inet annulon_core_probe\n^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+      "open_trace_pipe": "EACCES",
+      "read_loss_counters": "EACCES",
+      "uid": 59001
+    },
+    "crash_recovery": {
+      "adopted": true,
+      "events_enabled_after_kill": true,
+      "instance_present_after_final_stop": false,
+      "instance_present_after_kill": true,
+      "next_broker_came_up": true,
+      "next_broker_telemetry": {
+        "active": true,
+        "adopted": true,
+        "available": true,
+        "buffer_kb": 4096,
+        "descriptors_opened": 0,
+        "detail": "trace instance adopted and reset",
+        "events": 3,
+        "instance": "annulon_net",
+        "not_removed": [],
+        "repairs": 0,
+        "stream": "tracefs_network"
+      },
+      "reader": {
+        "bytes": 15047,
+        "descriptor": "GRANTED",
+        "lines": 68,
+        "pids": [
+          2497,
+          2500,
+          2556,
+          2557,
+          2558,
+          2559,
+          2560,
+          2564
+        ]
+      },
+      "stale_lines_before_restart": 42,
+      "stale_pids": [
+        2556,
+        2557,
+        2558,
+        2559,
+        2560
+      ]
+    },
+    "descriptor_holder": {
+      "access_mode": 0,
+      "configuration": {
+        "buffer_kb": 4096,
+        "events": [
+          "syscalls/sys_enter_connect",
+          "syscalls/sys_exit_connect",
+          "sock/inet_sock_set_state"
+        ],
+        "instance": "annulon_net"
+      },
+      "descriptor": "GRANTED",
+      "fchmod": "EPERM",
+      "reopen_read_only": "EACCES",
+      "reopen_read_write": "EACCES",
+      "uid": 59001,
+      "write": "EBADF"
+    },
+    "drop_rules_after_stop": 0,
+    "drop_rules_after_ttl": 0,
+    "drop_rules_contained": 2,
+    "instance_present_after_stop": false,
+    "instance_present_while_running": true,
+    "probe_table_exists_after_controls": false,
+    "self_provisioning_agent_unprivileged": {
+      "exit": 1,
+      "says": "network sensor unavailable: tracefs is not accessible as uid 59001 (/sys/kernel/tracing, /sys/kernel/debug/tracing): provisioning it needs root; this process is not root and cannot provision tracefs itself -- set \"telemetry_from_broker\": true so the broker supplies the stream"
+    },
+    "socket": {
+      "directory": {
+        "gid": 59001,
+        "mode": "0o750",
+        "uid": 0
+      },
+      "socket": {
+        "gid": 59001,
+        "mode": "0o660",
+        "uid": 0
+      }
+    },
+    "stranger_in_socket_group": {
+      "connect": "OK",
+      "counters": "unauthorized_caller",
+      "descriptor": "unauthorized_caller",
+      "gid": 59001,
+      "uid": 59003
+    },
+    "stranger_outside_socket_group": {
+      "connect": "EACCES",
+      "counters": "broker_unreachable",
+      "descriptor": "broker_unreachable",
+      "gid": 59003,
+      "uid": 59003
+    },
+    "workload_attempts": [
+      {
+        "result": "connected"
+      },
+      {
+        "result": "timeout"
+      },
+      {
+        "result": "timeout"
+      }
+    ]
+  },
+  "notes": [],
+  "privilege_separation_exercised": true,
+  "started_at": "2026-12-26T19:33:47Z",
+  "traffic": {
+    "baseline_bystander": "OPEN",
+    "baseline_workload": "OPEN",
+    "contained_bystander": "OPEN",
+    "contained_workload": "TIMEOUT",
+    "recovered_workload": "OPEN"
+  },
+  "verdict": "REFUTED"
+}

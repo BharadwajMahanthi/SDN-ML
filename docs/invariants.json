@@ -18,9 +18,12 @@
       "rationale": "The load-bearing safety property of the whole system.",
       "tests": [
         "development/tests/response/test_privileged_action_invariant.py",
-        "development/tests/response/test_broker_ipc.py"
+        "development/tests/response/test_broker_ipc.py",
+        "development/tests/response/test_tracefs_provisioning.py",
+        "development/tests/network/test_supplied_descriptor.py",
+        "development/tests/response/test_separated_chain_verdicts.py"
       ],
-      "evidence": "docs/evidence/v2-safe-03-containment.json",
+      "evidence": "docs/evidence/v2-safe-03-containment.json; docs/evidence/kf-132-refvm-separated-chain.json (REF-VM: agent at an unprivileged uid with no capability, refused by the kernel on tracing and the packet filter, chain completed through the broker)",
       "status": "covered"
     },
     {
@@ -300,7 +303,7 @@
     {
       "id": "INV-030",
       "statement": "Observations from different network namespaces never share flow identity because their address tuples match, and an unknown namespace is never equal to a known one.",
-      "rationale": "flow_key used `network_namespace or 0`, collapsing unknown into namespace zero \u2014 and the tracefs tier never populates the field, so every production observation landed in that bucket while the contract advertised namespace-aware identity.",
+      "rationale": "flow_key used `network_namespace or 0`, collapsing unknown into namespace zero — and the tracefs tier never populates the field, so every production observation landed in that bucket while the contract advertised namespace-aware identity.",
       "tests": [
         "development/tests/network/test_network_adversarial.py"
       ],

@@ -224,19 +224,26 @@ class NetworkLivenessReceipt:
         return max(0, self.loss_after.total - self.loss_before.total)
 
     @property
+    def loss_known(self) -> bool:
+        """Both readings were real. A delta between two unknowns is zero,
+        and zero must not be read as "nothing was lost" (ADR-067)."""
+        return self.loss_before.known and self.loss_after.known
+
+    @property
     def observed(self) -> bool:
         return self.result.observed
 
     @property
     def clean(self) -> bool:
         """The path demonstrably works and nothing was lost while proving it."""
-        return self.observed and self.loss_delta == 0
+        return self.observed and self.loss_known and self.loss_delta == 0
 
     def to_dict(self) -> dict:
         return {"result": self.result.to_dict(),
                 "loss_before": self.loss_before.to_dict(),
                 "loss_after": self.loss_after.to_dict(),
                 "loss_delta": self.loss_delta,
+                "loss_known": self.loss_known,
                 "connection_made": self.connection_made,
                 "clean": self.clean}
 
@@ -296,7 +303,7 @@ class NetworkLivenessMonitor:
             return "NEVER_PROBED"
         if not receipt.observed:
             return "FAILED"
-        if receipt.loss_delta:
+        if receipt.loss_delta or not receipt.loss_known:
             return "DEGRADED"
         return "HEALTHY"
 
@@ -419,6 +426,10 @@ class NetworkLivenessMonitor:
             return ("the probe connection was made but no matching "
                     "observation arrived: the sensor may be running and no "
                     "longer delivering")
+        if not (before.known and after.known):
+            return ("the probe was observed, but the kernel's loss counters "
+                    "could not be read around it, so silence in this epoch "
+                    "is not trustworthy")
         if delta:
             return (f"the probe was observed, but {delta} event(s) were lost "
                     "during the interval, so silence in this epoch is not "
@@ -459,7 +470,13 @@ def network_collection_health(sensor_health: dict,
     elif status == "FAILED":
         reasons.append("the most recent liveness probe was not observed")
     elif status == "DEGRADED":
-        reasons.append("events were lost during the last liveness interval")
+        last = monitor.last
+        if last is not None and not last.loss_known:
+            reasons.append("loss could not be measured during the last "
+                           "liveness interval")
+        else:
+            reasons.append("events were lost during the last liveness "
+                           "interval")
 
     attests = (running and status == "HEALTHY"
                and bool(sensor_health.get("attests_completeness")))

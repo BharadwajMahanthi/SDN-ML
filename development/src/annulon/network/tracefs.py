@@ -43,6 +43,7 @@ context on a state transition is unreliable because that can run in softirq.
 from __future__ import annotations
 
 import errno as errno_module
+import fcntl
 import os
 import re
 import select
@@ -51,18 +52,23 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Callable
 
 from annulon.collectors.base import SensorUnavailable
 
 __all__ = [
     "TracefsNetworkSensor", "TracefsUnavailable", "RawEvent", "LossCounters",
-    "TRACEFS_ROOT", "INSTANCE_NAME", "REQUIRED_EVENTS", "DEFAULT_BUFFER_KB",
-    "parse_trace_line",
+    "TRACEFS_ROOT", "INSTANCE_NAME", "BROKER_STREAM", "REQUIRED_EVENTS", "DEFAULT_BUFFER_KB",
+    "parse_trace_line", "read_kernel_loss",
 ]
 
 TRACEFS_ROOT = Path("/sys/kernel/tracing")
 _DEBUGFS_TRACING = Path("/sys/kernel/debug/tracing")
 INSTANCE_NAME = "annulon_net"
+#: The name the broker serves this stream under (ADR-067). Defined here,
+#: on the reading side, so the core never imports the broker's
+#: provisioning module to learn it.
+BROKER_STREAM = "tracefs_network"
 REQUIRED_EVENTS = ("syscalls/sys_enter_connect", "syscalls/sys_exit_connect",
                    "sock/inet_sock_set_state")
 #: Per-CPU, so the real allocation is this times the CPU count. Large enough
@@ -100,6 +106,12 @@ class LossCounters:
     #: Events the userspace queue refused because it was full. Distinct from
     #: kernel loss: this one is Annulon's own fault and is fixable by tuning.
     queue_dropped: int = 0
+    #: False when the kernel's counters could not be read at all. A core
+    #: that reads through a broker-supplied descriptor cannot see tracefs
+    #: and asks the broker for them (ADR-067); when that fails the three
+    #: kernel fields are zero because nothing is known, not because
+    #: nothing was lost, and this is what tells the two apart.
+    known: bool = True
 
     @property
     def total(self) -> int:
@@ -107,12 +119,67 @@ class LossCounters:
 
     @property
     def lossless(self) -> bool:
-        return self.total == 0
+        return self.known and self.total == 0
 
     def to_dict(self) -> dict:
         return {"overrun": self.overrun, "commit_overrun": self.commit_overrun,
                 "dropped": self.dropped, "queue_dropped": self.queue_dropped,
-                "total": self.total, "lossless": self.lossless}
+                "total": self.total, "lossless": self.lossless,
+                "known": self.known}
+
+
+_LOSS_KEYS = {"overrun": 0, "commit overrun": 1, "dropped events": 2}
+
+
+def read_kernel_loss(instance: Path, *, strict: bool = False
+                     ) -> tuple[int, int, int] | None:
+    """Sum ``overrun``, ``commit overrun`` and ``dropped events`` over
+    every CPU of one trace instance.
+
+    Lenient by default, as the self-provisioning sensor always was: a
+    file that cannot be read contributes nothing. ``strict`` is for a
+    reader whose answer will be relayed as fact (the broker): there, a
+    missing directory, no CPUs, an unreadable file or a counter that is
+    absent or not a number returns ``None`` -- unknown -- rather than a
+    sum that silently leaves a CPU out.
+    """
+    totals = [0, 0, 0]
+    per_cpu = instance / "per_cpu"
+    try:
+        cpu_dirs = sorted(per_cpu.iterdir()) if per_cpu.is_dir() else []
+    except OSError:
+        cpu_dirs = []
+    if strict and not cpu_dirs:
+        return None
+    for cpu_dir in cpu_dirs:
+        stats = cpu_dir / "stats"
+        try:
+            text = stats.read_text()
+        except OSError:
+            if strict:
+                return None
+            continue
+        seen = set()
+        for line in text.splitlines():
+            key, _, value = line.partition(":")
+            index = _LOSS_KEYS.get(key.strip())
+            if index is None:
+                continue
+            try:
+                number = int(value.strip())
+            except ValueError:
+                if strict:
+                    return None
+                continue
+            if number < 0:
+                if strict:
+                    return None
+                continue
+            totals[index] += number
+            seen.add(index)
+        if strict and len(seen) != len(_LOSS_KEYS):
+            return None
+    return totals[0], totals[1], totals[2]
 
 
 @dataclass(frozen=True)
@@ -236,7 +303,30 @@ class TracefsNetworkSensor:
     def __init__(self, *, root: Path | None = None,
                  instance: str = INSTANCE_NAME,
                  buffer_kb: int = DEFAULT_BUFFER_KB,
-                 queue_limit: int = DEFAULT_QUEUE_LIMIT) -> None:
+                 queue_limit: int = DEFAULT_QUEUE_LIMIT,
+                 descriptor: int | None = None,
+                 kernel_loss: Callable[[], tuple[int, int, int] | None]
+                 | None = None,
+                 enabled_events: tuple[str, ...] = ()) -> None:
+        # Two ways to be built (ADR-067). With no descriptor the sensor
+        # provisions tracefs itself, which needs root. With one, somebody
+        # else did -- the broker -- and this object never touches tracefs:
+        # it reads the descriptor and asks ``kernel_loss`` for the
+        # counters it can no longer see.
+        if isinstance(descriptor, bool) or (
+                descriptor is not None and (not isinstance(descriptor, int)
+                                            or descriptor < 0)):
+            raise ValueError("descriptor must be a non-negative integer")
+        if descriptor is not None and kernel_loss is None:
+            raise ValueError(
+                "a sensor reading a supplied descriptor cannot see the "
+                "kernel's loss counters and must be given a way to ask")
+        if descriptor is None and (kernel_loss is not None or enabled_events):
+            raise ValueError("kernel_loss and enabled_events describe a "
+                             "supplied descriptor and none was supplied")
+        self._supplied = descriptor
+        self._kernel_loss = kernel_loss
+        self._supplied_events = tuple(enabled_events)
         self._root = Path(root) if root is not None else None
         self._instance_name = instance
         self._buffer_kb = buffer_kb
@@ -258,9 +348,24 @@ class TracefsNetworkSensor:
 
     @staticmethod
     def _locate_tracefs() -> Path:
+        denied = []
         for candidate in (TRACEFS_ROOT, _DEBUGFS_TRACING):
-            if (candidate / "events").is_dir():
-                return candidate
+            try:
+                if (candidate / "events").is_dir():
+                    return candidate
+            except OSError as exc:
+                # tracefs is 0700 root. ``is_dir`` raises on EACCES rather
+                # than answering, and that used to leave an unprivileged
+                # agent dying on a traceback instead of saying what it
+                # lacked (KF-140, found by running it unprivileged).
+                if exc.errno not in (errno_module.EACCES, errno_module.EPERM):
+                    raise TracefsUnavailable(
+                        f"cannot inspect {candidate}: {exc}") from exc
+                denied.append(str(candidate))
+        if denied:
+            raise TracefsUnavailable(
+                f"tracefs is not accessible as uid {os.geteuid()} "
+                f"({', '.join(denied)}): provisioning it needs root")
         raise TracefsUnavailable(
             "tracefs is not mounted; mount -t tracefs none "
             f"{TRACEFS_ROOT} (needs CAP_SYS_ADMIN)")
@@ -271,7 +376,11 @@ class TracefsNetworkSensor:
             root = cls._locate_tracefs()
         except TracefsUnavailable:
             return False
-        return all((root / "events" / event).is_dir() for event in REQUIRED_EVENTS)
+        try:
+            return all((root / "events" / event).is_dir()
+                       for event in REQUIRED_EVENTS)
+        except OSError:
+            return False
 
     @classmethod
     def missing_requirements(cls) -> tuple[str, ...]:
@@ -285,12 +394,57 @@ class TracefsNetworkSensor:
             root = cls._locate_tracefs()
         except TracefsUnavailable as exc:
             return (str(exc),)
-        return tuple(f"missing tracepoint {event}" for event in REQUIRED_EVENTS
-                     if not (root / "events" / event).is_dir())
+        try:
+            return tuple(f"missing tracepoint {event}"
+                         for event in REQUIRED_EVENTS
+                         if not (root / "events" / event).is_dir())
+        except OSError as exc:
+            return (f"cannot inspect tracepoints under {root}: {exc}",)
 
     # -- lifecycle --------------------------------------------------------
 
+    @property
+    def reads_supplied_descriptor(self) -> bool:
+        # Not ``_supplied``: that is cleared once the descriptor is in use.
+        return self._kernel_loss is not None
+
+    def _start_on_supplied_descriptor(self) -> None:
+        fd = self._supplied
+        if fd is None:
+            # One descriptor, one start: it is taken on the first and
+            # closed by ``stop``, so there is nothing to start on again.
+            raise TracefsUnavailable("the supplied descriptor is already "
+                                     "in use or was closed")
+        try:
+            flags = fcntl.fcntl(fd, fcntl.F_GETFL)
+        except OSError as exc:
+            raise TracefsUnavailable(
+                f"the supplied descriptor is not open: {exc}") from exc
+        if flags & os.O_ACCMODE != os.O_RDONLY:
+            raise TracefsUnavailable(
+                "the supplied descriptor is not read-only; refusing to "
+                "hold a writable handle on kernel tracing")
+        if not flags & os.O_NONBLOCK:
+            # The reader relies on it (KF-44). The flag lives on the open
+            # file, which this process now holds; setting it grants nothing.
+            try:
+                fcntl.fcntl(fd, fcntl.F_SETFL, flags | os.O_NONBLOCK)
+            except OSError as exc:
+                raise TracefsUnavailable(
+                    f"cannot make the descriptor non-blocking: {exc}") from exc
+        self._fd = fd
+        self._supplied = None
+        self._enabled_events = list(self._supplied_events)
+        self._started_at = datetime.now(timezone.utc)
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._read_loop, daemon=True,
+                                        name="annulon-network-sensor")
+        self._thread.start()
+
     def start(self) -> None:
+        if self._kernel_loss is not None:
+            self._start_on_supplied_descriptor()
+            return
         root = self._root or self._locate_tracefs()
         missing = self.missing_requirements()
         if missing:
@@ -403,6 +557,8 @@ class TracefsNetworkSensor:
     def stop(self) -> None:
         self._stop.set()
         for event in self._enabled_events:
+            # ``_instance`` is only ever set by self-provisioning, so a
+            # sensor on a supplied descriptor writes nothing here.
             if self._instance is not None:
                 try:
                     self._write(self._instance / "events" / event / "enable", "0")
@@ -446,32 +602,33 @@ class TracefsNetworkSensor:
     def loss(self) -> LossCounters:
         """Kernel and userspace loss, read fresh from the ring buffer."""
         overrun = commit = dropped = 0
-        if self._instance is not None:
-            per_cpu = self._instance / "per_cpu"
-            if per_cpu.is_dir():
-                for cpu_dir in per_cpu.iterdir():
-                    stats = cpu_dir / "stats"
-                    if not stats.is_file():
-                        continue
-                    try:
-                        text = stats.read_text()
-                    except OSError:
-                        continue
-                    for line in text.splitlines():
-                        key, _, value = line.partition(":")
-                        try:
-                            number = int(value.strip())
-                        except ValueError:
-                            continue
-                        if key.strip() == "overrun":
-                            overrun += number
-                        elif key.strip() == "commit overrun":
-                            commit += number
-                        elif key.strip() == "dropped events":
-                            dropped += number
+        known = True
+        if self._kernel_loss is not None:
+            counted = self._ask_for_kernel_loss()
+            if counted is None:
+                known = False
+            else:
+                overrun, commit, dropped = counted
+        elif self._instance is not None:
+            overrun, commit, dropped = read_kernel_loss(self._instance)
         with self._lock:
             queue_dropped = self._queue_dropped
-        return LossCounters(overrun, commit, dropped, queue_dropped)
+        return LossCounters(overrun, commit, dropped, queue_dropped, known)
+
+    def _ask_for_kernel_loss(self) -> tuple[int, int, int] | None:
+        """The supplier's answer, or ``None`` for anything that is not
+        exactly three non-negative integers. The supplier is another
+        process's word arriving over a socket; a shape this code did not
+        expect is unknown, never zero."""
+        try:
+            answer = self._kernel_loss()
+        except Exception:                           # noqa: BLE001
+            return None
+        if not isinstance(answer, tuple) or len(answer) != 3:
+            return None
+        if not all(type(v) is int and v >= 0 for v in answer):
+            return None
+        return answer
 
     # -- health -----------------------------------------------------------
 
@@ -490,6 +647,9 @@ class TracefsNetworkSensor:
             reasons.append("the reader thread is not running")
         if self._reader_error:
             reasons.append(f"the reader failed: {self._reader_error}")
+        if not loss.known:
+            reasons.append("the kernel's loss counters could not be obtained "
+                           "from the broker, so loss is unknown")
         if loss.overrun or loss.commit_overrun or loss.dropped:
             reasons.append(f"the kernel ring buffer lost {loss.overrun + loss.commit_overrun + loss.dropped} event(s)")
         if loss.queue_dropped:

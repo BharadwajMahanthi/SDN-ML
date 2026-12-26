@@ -465,13 +465,20 @@ a second uid probing the same address and port as the liveness control.
 |---|---|---|---|---|---|---|
 | control, workload | timeout | timeout | timeout | timeout | timeout | timeout |
 
-The watch begins roughly two to three seconds after the restriction is
-applied (one probe pair takes that long when the workload's probe has
-to time out), so the first open sample at 7.7 s is past the 8-second
-deadline measured from application, and the kernel reported 7 s
-remaining at the moment of application. The resolution of this run is
-about one second; it shows the restriction ended at the deadline to
-within that, not more finely.
+**Corrected 2026-12-27** (raised by Codex's review; checked against
+the artifact). The times above are measured from when the watch began,
+and the watch began only after the restriction was applied and a first
+reading was taken. The artifact records no timestamp for the apply
+relative to the watch: `treatment.apply` says "kernel-held deadline in
+7s" and `treatment.first_open_sample_at_seconds` is 7.7, on different
+clocks with no link between them. What this paragraph used to say —
+that 7.7 s was past the deadline "measured from application" — was an
+estimate of the gap ("roughly two to three seconds"), not a
+measurement. What the run does establish: access was blocked while
+the restriction held, returned with no Annulon process running, and
+stayed blocked in the control. It does **not** establish when, relative
+to the grant, access returned, or how close that was to the deadline.
+That needs apply and probe times on one clock; `NOT_RUN`.
 
 **What the control is for.** Without it, "access came back" could mean
 the rule never worked, or something else removed it. The control arm
@@ -641,3 +648,221 @@ Intel macOS and GNU/Linux x64 builds also exited 0. The Linux linker
 warned of a missing target library search directory. The resulting ELF
 imports were inspected locally. **NOT_RUN** on those three platforms.
 No in-kernel telemetry, host takeover or controller claim follows.
+
+## 2026-12-27 — an unprivileged core on Linux (KF-132, ADR-067)
+
+**Question.** Review finding 01: every Linux run had started the agent
+as root, so the claim "a compromised core gains no privileged
+execution" had never been exercised by a Linux deployment. Can the
+agent run the whole chain with no privilege, and can that be shown to
+fail if it is not true?
+
+**Step 1 — measure the kernel before designing.** A throwaway probe in
+REF-VM (kernel 6.8.0-147, aarch64): root opens `trace_pipe` in a private
+tracefs instance, passes the descriptor over `SCM_RIGHTS` to a child
+that has dropped to uid 65534, and the child tries everything.
+
+| Attempt as uid 65534 | Result |
+|---|---|
+| read events through the passed descriptor | 2 events |
+| write / `fchmod` the descriptor | `EBADF` / `EPERM` |
+| reopen it through `/proc/self/fd`, read-write or read-only | `EACCES` |
+| open `trace_pipe`, list the instance, read `stats`, write `enable` | `EACCES` ×4 |
+| bind the netlink process connector and receive | bind OK, 3 events |
+| (root) `rmdir` the instance while the reader holds the pipe | `EBUSY`; OK after close |
+
+Two design consequences: the process connector does not need the broker
+on this kernel, and loss counters (`per_cpu/*/stats`) are unreadable to
+the core, so the broker has to relay them.
+
+**Step 2 — design.** ADR-067. The one rule that mattered most: when the
+core cannot get loss counters, loss is *unknown*, and unknown is never
+zero. `LossCounters` gained `known`; `lossless` is `known and total ==
+0`; a liveness probe is `clean` only if loss was known before and after
+it. Without that, a broker outage would have read as a lossless stream
+and the agent would have gone on attesting complete observation.
+
+**Step 3 — first run on the kernel: REFUTED.** 11 of 12 answers
+verified, including the chain itself, and one refuted: the old agent,
+run unprivileged, died on a Python traceback instead of refusing
+cleanly (KF-140). Kept as
+`docs/evidence/kf-132-refvm-separated-chain-run1-refuted.json`. A
+verifier that had only checked the new path would not have found it.
+
+**Step 4 — second run: VERIFIED, then a control.** With the broker
+configured as the units shipped (no `socket_group`), the same script
+came out `INCONCLUSIVE`: the agent could not reach the socket. That is
+KF-139 — the shipped units could never have worked together — shown on
+a kernel rather than argued.
+
+**Step 5 — the model found a bug the kernel runs had missed.** Writing
+offline tests against a directory tree standing in for tracefs, a
+buffer size written as `512` over `1408` read back `5128`: the write
+did not truncate. The same missing flag meant `trace` was never
+emptied on adoption (KF-141). Both kernel runs had passed because
+neither restarted a broker over a dirty buffer. This is the argument
+for keeping both kinds of test: the kernel run proves the mechanism,
+the model reaches states the kernel will not stage on request, and
+each caught something the other did not.
+
+**Step 6 — crash recovery on the kernel, with its control.**
+
+| Arm | Stale pids put in the buffer after the kill | Of those, delivered to the core by the next broker | Verdict |
+|---|---|---|---|
+| fix in place | 5 (40 buffered lines) | 0 | `VERIFIED` |
+| truncating open removed | 5 (42 buffered lines) | 5 | `REFUTED` |
+
+Artifacts: `kf-132-refvm-separated-chain.json` and
+`kf-141-refvm-stale-buffer-control.json`. n = 1 per arm; the effect is
+all-or-nothing by mechanism (the buffer is emptied or it is not), which
+is why a single pair is informative here where it would not be for a
+rate.
+
+**Final run, as recorded** (`kf-132-refvm-separated-chain.json`,
+started 2026-12-26T20:21:22Z by the VM's clock). This is the fourth
+run. The third (19:32:50Z, kept as
+`kf-132-refvm-separated-chain-run3-no-recovered-bystander.json`) was
+also `VERIFIED`, but Codex's review pointed out it never probed the
+bystander after recovery, so a release that freed the workload and left
+someone else blocked would have passed. The reading was added, the
+verdict now requires it (a record without it is `NOT_RUN`), and the
+run was repeated.
+
+| Measurement | Value |
+|---|---|
+| Agent uid / gid / supplementary groups | 59001 / 59001 / none |
+| Agent capabilities (Inh, Prm, Eff, Bnd, Amb) | all `0000000000000000`; `NoNewPrivs` 1 |
+| Tracing files the agent held | 1: the instance's `trace_pipe` |
+| Core uid by itself on tracefs (5 operations) | `EACCES` ×5 |
+| Core uid running `nft add table` | exit 1, "Operation not permitted" |
+| Unknown uid, inside the socket group | reached the socket; `unauthorized_caller` for descriptor and counters |
+| Unknown uid, outside it | `EACCES` at connect |
+| Traffic: baseline (workload, bystander) | OPEN, OPEN |
+| Traffic: contained (workload, bystander) | TIMEOUT, OPEN |
+| Traffic: recovered (workload, bystander) | OPEN, OPEN |
+| Drop rules while contained / after the deadline | 3 / 0 |
+| Agent liveness | `HEALTHY` |
+| Trace instance after stop | absent |
+
+**Mutation testing of what was written.** Pass 1 selected too few
+test files for four modules and could not start on `broker.py` (a test
+path that does not exist); its numbers for those are discarded. Pass 2
+used every test file that imports each module.
+
+| Module | Pass 2 | Then | Pass 3 |
+|---|---|---|---|
+| `response/tracefs_provisioning.py` (new) | 51 killed, 0 survived | — | — |
+| `response/client.py` | 42 killed, 0 survived | — | — |
+| `response/ipc.py` | 50 killed, 3 survived | the same 3 as before this work; none in the new group code | — |
+| `network/liveness.py` | 89 killed, 2 survived | both boundary cases (`<` vs `<=` on a clock; a slice that is a no-op at its limit) | — |
+| `response/broker.py` | 108 killed, 1 survived, 1 hung | survivor: a request exactly 60 s old; test added pinning it. Hung: the sweeper loop, known since KF-130 | see below |
+| `network/tracefs.py` | 101 killed, 11 survived | tests added for the strict loss reader and parser edges; 4 are reader-loop timing cases | see below |
+| `cli/agent.py` | 37 killed, 4 survived | tests added for `--once` and the stop flag | see below |
+| `cli/broker.py` | 31 killed, 10 survived | every refusal of an unusable configuration now has a test | see below |
+
+Pass 3 results are recorded in the entry that follows.
+
+**Problems met, in order.**
+1. `_drop` in a role, then importing the product: the lesson of KF-138,
+   applied from the start this time (import before the drop).
+2. A test that patched `ipc.read_message` to fake a broker's answer
+   also changed what the real broker thread read; one case failed about
+   one run in three. Replaced by a real listener speaking the real
+   framing. Three consecutive clean runs of the whole directory
+   afterwards. A flaky security test blocks its claim until understood;
+   this one was understood before it was trusted.
+3. A test asserted a non-string counter name is rejected. JSON cannot
+   carry one — it arrives as a string. The test was wrong, not the
+   code; removed.
+4. The first mutation pass on `tracefs.py`, `cli/agent.py`,
+   `cli/broker.py` and `client.py` reported many survivors that were
+   artefacts of running too few test files against them, and on
+   `broker.py` did not run at all (a test path that does not exist).
+   Repeated with every test file that imports each module.
+
+**What this does not show.** The units under systemd. x86_64. Any
+kernel that refuses the unprivileged connector bind. Behaviour under
+load. That a compromised core cannot *misuse* what it is given beyond
+the operations tried here — the list of attempts is finite and mine.
+
+## 2026-12-27 — COASP review by Codex, taken in after checking it
+
+Codex reviewed the owner's COASP book against the evidence and wrote
+`build/reviews/COASP-research-note.md` (a git-ignored path). It is
+summarised here, attributed, with each checkable figure re-read from
+the artifact by me before inclusion. The book itself is the owner's
+licensed copy; page references are Codex's and were not re-read by me.
+
+**Practices the review draws from the book** (Codex's page references,
+one-based in the joined PDF; source SHA-256 `1e53b79e…b3ca60` as Codex
+recorded it):
+
+| Practice | Pages | How this project applies it |
+|---|---|---|
+| Scope every exercise and reverse what it changes | 73–80 | lab runs on a disposable VM; every verifier ends by checking nothing is left (trace instance, nft table) |
+| Combine operational and simulated tests | 845 | kernel runs plus model-based offline suites; KF-141 was found by the model and confirmed on the kernel |
+| Reject conclusions that require missing telemetry | 862–863 | unknown loss is never zero (ADR-067); a probe with no answer is `NOT_RUN`, never a refusal (KF-134, KF-138) |
+| Preserve evidence with controlled access and custody | 936–943 | **gap**: artifacts are in git, but there is no custody record (who ran it, on what, with what hash); listed in `COASP_COVERAGE.md` as open |
+| Keep failed controls and retest after remediation | 844, 965–966 | refuted and control runs are committed beside the passing run |
+
+Codex cross-checked these against NIST SP 800-115, SP 800-61r3 and
+SP 800-92; I have not read those texts for this entry.
+
+**Figures in the review, verified against the artifacts** (re-read with
+Python's `json` module, 2026-12-27):
+
+| Claim in the review | Artifact field | Checked |
+|---|---|---|
+| 25 / 4,000 = 0.625% under load, 3.136 s, completeness not attested | `v2-load-soak.json` `load.*` | 25, 4000, 3.136, `false` — matches |
+| 37 / 54 = 68.52% starts unenriched | `v2-rel-01-refvm-agent-chain.json` | matches |
+| 37 / 56 = 66.07% in the 2026-12-26 rerun | `…-rerun-2026-12-26.json` | matches; the rerun's figure has not been quoted elsewhere |
+| 300 / 300 attributed on one idle Mac, 15 s | `v2-tel-01-refmac-broker-verify.json` | matches |
+| KF-132 run had no `recovered_bystander` | the run of 19:32:50Z | true of that run; added and re-run, see the KF-132 entry |
+| expiry first-open 7.7 s is relative to the watch, not the grant | `v2-exp-01-refvm-expiry-outage.json` | true; my earlier statement corrected in the ADR-066 entry |
+
+**Static findings in the review**, confirmed: `observe_probe_reply` is
+defined in `sdnguard/controller/app.py` and called from nothing in
+`development/src` (KF-137). Netlab captures use a virtual clock, so a
+Netlab timing is not a kernel timing.
+
+**What the review recommends next, and where it stands.** Matched
+connection counts and same-clock stage timings on the native Mac, with
+a benign peer, bounded load, predeclared stop conditions and losses
+shown in the console. `NOT_RUN`. It needs the Mac broker run as root
+again, which is the owner's action, and a timing harness that records
+apply, first block, deadline and first release on one clock — the
+gap the expiry correction above names.
+
+## 2026-12-27 — mutation pass 3 on the KF-132 modules
+
+| Module | Pass 2 | Pass 3 (after tests added) | Then |
+|---|---|---|---|
+| `response/broker.py` | 108 killed, 1 survived, 1 hung | 109 killed, 0 survived, 1 hung | hung: the sweeper loop, known since KF-130 |
+| `cli/broker.py` | 31 killed, 10 survived | 39 killed, 2 survived | one redundant check removed, two tests added; re-measured **40 killed, 0 survived** |
+| `cli/agent.py` | 37 killed, 4 survived | 39 killed, 2 survived | both equivalent, below |
+| `network/tracefs.py` | 101 killed, 11 survived | 103 killed, 9 survived | three killed afterwards by new tests, each confirmed by applying the mutant by hand (not a full re-run); six equivalent, below |
+
+**Survivors judged equivalent, and why** (recorded, not averaged away):
+
+- `cli/agent.py` `moment < self._liveness_due` → `<=`: differs only
+  when a monotonic clock reading equals the due time exactly; the
+  probe then runs one tick later.
+- `cli/agent.py` the `if __name__ == "__main__"` guard: not reachable
+  from a test.
+- `network/tracefs.py` the blank-or-comment early return in
+  `parse_trace_line`: the line regex rejects those lines anyway.
+- `network/tracefs.py` reader loop, three mutants (`if not ready`,
+  `if not chunk`, the `EBADF`/`EINTR` branch): removing the first two
+  leads to a non-blocking read raising `BlockingIOError` or an empty
+  string being consumed, both no-ops. The third changes whether a
+  descriptor closed during shutdown ends the loop quietly or records a
+  reader error *after* the sensor has been stopped; observable only
+  after stop. Not equivalent in the strict sense; harmless, and named.
+
+**A survivor that was not what it looked like.** Deleting the
+platform check before the Darwin stream in `cli/broker.py` left its
+test passing. Applying the mutant by hand showed why: a second refusal
+inside the Darwin module produced the same error. The check's real job
+is that a Linux broker never *loads* the Darwin modules, and nothing
+tested that. A test now runs the refusal in a fresh interpreter and
+asserts neither module was imported.

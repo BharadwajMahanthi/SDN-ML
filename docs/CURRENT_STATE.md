@@ -2254,3 +2254,36 @@ the Rust checks separately from the Python gate.
 This lab has no connection to host interfaces, OpenFlow or the broker.
 Its results establish no device telemetry or SDN enforcement capability.
 Next for this lab is the native Windows test suite and four-host demo.
+
+### KF-132 closed on one Linux profile (2026-12-27) — the core runs unprivileged
+
+ADR-067: on Linux the broker owns the tracefs instance and passes the
+core one read-only descriptor, relays the ring buffer's loss counters
+on request, and gives one group (`socket_group`) reach to its socket.
+
+Evidence: `docs/evidence/kf-132-refvm-separated-chain.json`, `VERIFIED`,
+14 answers, REF-VM. Agent at uid 59001 with every capability set zero;
+the full chain completed through the broker; bystander reachable during
+containment and after recovery; a killed broker's buffered events not
+handed to the next core. Preserved beside it: the first run (refuted,
+KF-140), a control without `socket_group` (inconclusive, KF-139), the
+buffer-clearing defect put back (refuted, KF-141), and a superseded
+passing run that lacked the post-recovery bystander reading.
+
+Also: KF-142 (the core unit invited a `CAP_NET_ADMIN` grant) removed and
+guarded by a test; `refvm_chain_verify.sh`, which ran both as root,
+deleted; example configurations and a deployment README added under
+`infra/broker/`.
+
+**Correction recorded today:** the ADR-066 expiry run does not
+establish grant-to-release timing (Codex's review); see the research log.
+
+**Not run.** The units under systemd. x86_64. A kernel that refuses the
+unprivileged process connector. Load on the counters request. A second
+core holding a second descriptor.
+
+**Next.** Run a compromised core against this deployment on the VM
+(owner's "be our own first bait"): as the core's uid, try to restrict a
+bystander or a protected service, replay and forge requests, flood,
+abuse the descriptor, plant a symlink in the socket directory, kill the
+broker mid-restriction. Then KF-137.

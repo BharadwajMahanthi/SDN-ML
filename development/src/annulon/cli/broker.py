@@ -79,8 +79,13 @@ def _enforcer(name: str) -> Enforcer:
         raise SystemExit(f"enforcement backend {name!r} unavailable: {exc}")
 
 
-_TELEMETRY_KEYS = {"stream", "state_dir", "callers", "sweep_seconds",
-                   "max_trail_bytes"}
+#: Which settings each stream understands. Anything else in the section
+#: -- a typo, or a setting of the other platform's stream -- is refused,
+#: not ignored.
+_STREAM_KEYS = {
+    "bsm_audit": {"state_dir", "sweep_seconds", "max_trail_bytes"},
+    "tracefs_network": {"buffer_kb"},
+}
 DEFAULT_AUDIT_STATE_DIR = "/var/db/annulon-audit"
 
 
@@ -97,9 +102,6 @@ def _telemetry(raw: object, known_callers: set[str]
         return UnavailableTelemetry(), frozenset()
     if not isinstance(raw, dict):
         raise SystemExit("telemetry must be an object")
-    unknown = set(raw) - _TELEMETRY_KEYS
-    if unknown:
-        raise SystemExit(f"unknown telemetry settings: {sorted(unknown)}")
     callers = raw.get("callers") or []
     if not isinstance(callers, list) \
             or not all(isinstance(c, str) and c for c in callers):
@@ -112,9 +114,25 @@ def _telemetry(raw: object, known_callers: set[str]
             f"telemetry.callers names {sorted(strangers)}, which no "
             f"caller_uids entry maps to")
     stream = raw.get("stream")
-    if stream != "bsm_audit":
+    if not isinstance(stream, str) or stream not in _STREAM_KEYS:
         raise SystemExit(f"unknown telemetry stream {stream!r}; "
-                         f"known: ['bsm_audit']")
+                         f"known: {sorted(_STREAM_KEYS)}")
+    foreign = set(raw) - {"stream", "callers"} - _STREAM_KEYS[stream]
+    if foreign:
+        raise SystemExit(f"telemetry stream {stream!r} has no setting "
+                         f"{sorted(foreign)}")
+    if stream == "tracefs_network":
+        if not sys.platform.startswith("linux"):
+            raise SystemExit(
+                f"telemetry stream 'tracefs_network' is the Linux trace "
+                f"stream and this host is {sys.platform}")
+        from annulon.response.tracefs_provisioning import TracefsTelemetry
+        try:
+            return TracefsTelemetry(buffer_kb=integer(
+                raw, "buffer_kb", 4096, minimum=1)), frozenset(callers)
+        except ValueError as exc:
+            raise SystemExit(
+                f"telemetry stream 'tracefs_network' unusable: {exc}")
     if sys.platform != "darwin":
         raise SystemExit(
             f"telemetry stream 'bsm_audit' is the Darwin kernel audit "
@@ -171,6 +189,7 @@ def build_server(config_path: Path) -> tuple[Broker, BrokerServer]:
                           or "/var/lib/annulon/actions.jsonl"),
         caller_uids=callers,
         telemetry_callers=telemetry_callers,
+        socket_group=_socket_group(raw.get("socket_group")),
         require_privilege=flag(raw, "require_privilege", True))
 
     broker = Broker(config, policy,
@@ -181,6 +200,26 @@ def build_server(config_path: Path) -> tuple[Broker, BrokerServer]:
                           sweep_interval=number(raw, "sweep_seconds", 1.0,
                                                 minimum=0.05))
     return broker, server
+
+
+def _socket_group(raw: object) -> int | None:
+    """The group allowed to reach the socket: a gid or a group name.
+
+    Absent means the broker's own group. A name that does not resolve is
+    fatal: the alternative is a broker that starts and that its core can
+    never reach.
+    """
+    if raw is None:
+        return None
+    if type(raw) is int and raw >= 0:
+        return raw
+    if isinstance(raw, str) and raw:
+        import grp
+        try:
+            return grp.getgrnam(raw).gr_gid
+        except KeyError:
+            raise SystemExit("socket_group names a group that does not exist")
+    raise SystemExit("socket_group must be a group name or a gid")
 
 
 def _boot_id() -> str:

@@ -68,6 +68,8 @@ from annulon.response.telemetry import (
 
 __all__ = ["Broker", "BrokerConfig", "BrokerServer", "MessageType",
            "TelemetryReason", "MAX_TELEMETRY_REQUESTS_PER_MINUTE",
+           "MAX_TELEMETRY_COUNTER_REQUESTS_PER_MINUTE",
+           "MAX_TELEMETRY_COUNTERS",
            "UNKNOWN_CALLER", "MAX_REPLAY_CACHE", "MAX_CONCURRENT_CONNECTIONS"]
 
 #: Bounded so a hostile or looping caller cannot grow it without limit. It is
@@ -83,6 +85,13 @@ UNKNOWN_CALLER = "unknown"
 #: Descriptor requests one caller may make in a minute. Each grant is a
 #: new kernel queue; a core needs one, and a handful covers restarts.
 MAX_TELEMETRY_REQUESTS_PER_MINUTE = 6
+#: Loss counters are asked for every turn and around every liveness
+#: probe, so the ceiling is far above the descriptor's. It still exists:
+#: each request makes the broker read a file per CPU.
+MAX_TELEMETRY_COUNTER_REQUESTS_PER_MINUTE = 240
+#: What a counters answer may carry. Names are the stream's, values are
+#: counts; anything else is the stream misbehaving and is not relayed.
+MAX_TELEMETRY_COUNTERS = 16
 #: Exactly these keys, and no others, make a descriptor request.
 _TELEMETRY_REQUEST_KEYS = frozenset({"schema_version", "type", "stream"})
 
@@ -92,6 +101,7 @@ class MessageType(enum.Enum):
     RELEASE_REQUEST = "release_request"
     STATUS_REQUEST = "status_request"
     TELEMETRY_DESCRIPTOR_REQUEST = "telemetry_descriptor_request"
+    TELEMETRY_COUNTERS_REQUEST = "telemetry_counters_request"
 
 
 class TelemetryReason(enum.Enum):
@@ -122,7 +132,12 @@ class BrokerConfig:
     #: and being allowed to read every process's activity are different
     #: rights.
     telemetry_callers: frozenset[str] = frozenset()
+    #: The gid allowed to reach the socket, or None to leave it in the
+    #: broker's own group. Reachability only; see ``ipc.bind_listener``.
+    socket_group: int | None = None
     max_telemetry_requests_per_minute: int = MAX_TELEMETRY_REQUESTS_PER_MINUTE
+    max_telemetry_counter_requests_per_minute: int = \
+        MAX_TELEMETRY_COUNTER_REQUESTS_PER_MINUTE
     max_replay_cache: int = MAX_REPLAY_CACHE
     #: Refuse to start as an unprivileged process pretending to be a broker,
     #: unless a test says otherwise.
@@ -163,6 +178,7 @@ class Broker:
         # one that hands back a descriptor reading nothing.
         self._telemetry: TelemetrySource = telemetry or UnavailableTelemetry()
         self._telemetry_recent: dict[str, collections.deque[datetime]] = {}
+        self._counters_recent: dict[str, collections.deque[datetime]] = {}
         self.telemetry_granted = 0
         self.telemetry_refused = 0
 
@@ -209,6 +225,9 @@ class Broker:
             return self._telemetry_refusal(
                 TelemetryReason.NO_DESCRIPTOR_TRANSPORT,
                 "descriptor requests are served only over the socket")
+        if kind is MessageType.TELEMETRY_COUNTERS_REQUEST:
+            with self._lock:
+                return self._telemetry_counters(message, caller)
         try:
             request = ActionRequest.from_dict(message.get("request"))
         except (ContractError, TypeError, ValueError) as exc:
@@ -482,12 +501,64 @@ class Broker:
                 "configuration": _plain(configuration),
                 "detail": "one read-only descriptor attached"}, descriptor
 
-    def _telemetry_refusal(self, reason: TelemetryReason, detail: str) -> dict:
+    def _telemetry_refusal(self, reason: TelemetryReason, detail: str, *,
+                           kind: str = "telemetry_descriptor_response"
+                           ) -> dict:
         self.telemetry_refused += 1
-        return {"schema_version": SCHEMA_VERSION,
-                "type": "telemetry_descriptor_response",
+        return {"schema_version": SCHEMA_VERSION, "type": kind,
                 "granted": False, "reason": reason.value,
                 "detail": detail[:256]}
+
+    def _telemetry_counters(self, message: dict, caller: str) -> dict:
+        """The stream's kernel loss counters, for a caller entitled to the
+        stream (ADR-067). Same order of checks as the descriptor, and for
+        the same reason: who is asking is settled before anything about
+        the stream is said."""
+        kind = "telemetry_counters_response"
+        if caller == UNKNOWN_CALLER \
+                or caller not in self._config.telemetry_callers:
+            return self._telemetry_refusal(
+                TelemetryReason.UNAUTHORIZED_CALLER,
+                "this caller may not read host telemetry", kind=kind)
+        if set(message) != _TELEMETRY_REQUEST_KEYS:
+            return self._telemetry_refusal(
+                TelemetryReason.MALFORMED_REQUEST,
+                "unexpected or missing fields", kind=kind)
+        stream = message.get("stream")
+        if not isinstance(stream, str) or stream != self._telemetry.stream_id:
+            return self._telemetry_refusal(
+                TelemetryReason.UNKNOWN_STREAM,
+                "this broker does not serve that stream", kind=kind)
+        now = self._clock()
+        window = self._counters_recent.setdefault(caller, collections.deque())
+        cutoff = now - timedelta(minutes=1)
+        while window and window[0] < cutoff:
+            window.popleft()
+        if len(window) >= self._config.max_telemetry_counter_requests_per_minute:
+            return self._telemetry_refusal(
+                TelemetryReason.RATE_LIMITED,
+                "too many counter requests in the last minute", kind=kind)
+        window.append(now)
+        try:
+            counters = self._telemetry.counters()
+        except TelemetryUnavailable as exc:
+            return self._telemetry_refusal(
+                TelemetryReason.UNAVAILABLE, str(exc), kind=kind)
+        except Exception as exc:                    # noqa: BLE001
+            return self._telemetry_refusal(
+                TelemetryReason.UNAVAILABLE,
+                f"telemetry fault: {type(exc).__name__}", kind=kind)
+        if not _are_counters(counters):
+            # Relaying a malformed answer would make the broker vouch for
+            # numbers it cannot interpret. Unknown is the honest reply.
+            return self._telemetry_refusal(
+                TelemetryReason.UNAVAILABLE,
+                "the stream returned counters that are not counts",
+                kind=kind)
+        return {"schema_version": SCHEMA_VERSION, "type": kind,
+                "granted": True, "reason": TelemetryReason.GRANTED.value,
+                "stream": self._telemetry.stream_id,
+                "counters": dict(counters)}
 
     def start_telemetry(self) -> bool:
         """Make the telemetry stream available. Never raises: a broker
@@ -575,6 +646,13 @@ class Broker:
                 "request_id": request.request_id, "decision": Decision.ALLOW.value,
                 "reasons": [], "state": ActionState.FAILED.value,
                 "enforcement": "unavailable", "detail": detail[:256]}
+
+
+def _are_counters(value: object) -> bool:
+    return (isinstance(value, dict) and len(value) <= MAX_TELEMETRY_COUNTERS
+            and all(isinstance(k, str) and 0 < len(k) <= 64
+                    and type(v) is int and 0 <= v < 1 << 63
+                    for k, v in value.items()))
 
 
 def _is_current_schema(value: object) -> bool:
@@ -667,7 +745,8 @@ class BrokerServer:
                 "this platform cannot identify local peers; the broker will "
                 "not run without caller authentication")
         self._listener = ipc.bind_listener(self._config.socket_path,
-                                           backlog=MAX_CONCURRENT_CONNECTIONS)
+                                           backlog=MAX_CONCURRENT_CONNECTIONS,
+                                           group=self._config.socket_group)
         self._listener.settimeout(0.5)
         # After the privilege check and before serving. A stream that
         # cannot be provided is reported in status and refused per

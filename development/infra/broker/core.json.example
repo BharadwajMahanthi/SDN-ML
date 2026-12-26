@@ -1,0 +1,10 @@
+{
+  "broker_socket": "/run/annulon/broker.sock",
+  "telemetry_from_broker": true,
+  "process_table": true,
+  "liveness_enabled": true,
+  "liveness_interval_seconds": 300,
+  "propose_containment": false,
+  "containment_seconds": 300,
+  "workloads": []
+}

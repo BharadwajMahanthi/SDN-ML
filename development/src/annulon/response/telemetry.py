@@ -38,6 +38,13 @@ class TelemetrySource(Protocol):
     def status(self) -> dict:
         """Bounded, and free of anything read from the stream itself."""
 
+    def counters(self) -> dict:
+        """The kernel's loss counters for the stream, for a holder that
+        cannot read them itself: names to non-negative integers. Empty
+        when the holder's own descriptor already answers the question.
+        Raises :class:`TelemetryUnavailable` when they cannot be read --
+        never returns zeros for "unknown"."""
+
 
 class UnavailableTelemetry:
     """The stream a broker has when it was not configured with one."""
@@ -63,3 +70,6 @@ class UnavailableTelemetry:
     def status(self) -> dict:
         return {"stream": self.stream_id, "available": False,
                 "detail": self._reason}
+
+    def counters(self) -> dict:
+        raise TelemetryUnavailable(self._reason)

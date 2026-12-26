@@ -3933,3 +3933,90 @@ device. The broker's refusal of an unauthorized caller is
 `SUPPORTED_BY_STATIC_ANALYSIS` (unit tests, mutation 87/0/1 hung). The
 corrected role has not itself run as root: its first execution will be
 the owner's re-run.
+
+### KF-132 — resolution (2026-12-27)
+
+Fixed by ADR-067. The broker owns the trace instance and hands the
+core a read-only descriptor; the agent ran the full chain at uid 59001
+with no capability (`docs/evidence/kf-132-refvm-separated-chain.json`,
+`VERIFIED`, 14 answers). `refvm_chain_verify.sh`, which ran both as
+root, is deleted and replaced by `refvm_separated_chain_verify.py`.
+Scope: one kernel, one architecture, started by a lab script and not
+by systemd. Building it exposed KF-139 to KF-142 below.
+
+### KF-139 — the shipped broker and core units could not talk to each other
+
+**What was true.** The broker's socket directory was created `0750
+root:root` and the socket `0660 root:root`. The core unit runs as
+`annulon-core`. That user cannot enter the directory. Nothing in the
+broker's configuration could change the group. The macOS device
+verifier had already recorded the same thing as a gap and worked around
+it by hand.
+
+**Why nobody saw it.** Every run started both processes as root.
+
+**Fix.** `socket_group` in the broker's configuration (a group name or
+gid). The directory and socket keep their modes and take that group.
+It grants reach and nothing else: the broker still authorizes on the
+peer's kernel-reported uid. The directory is handed over only if it is
+a real directory, owned by the broker, and not world-writable.
+
+**Evidence.** With the setting: a stranger *inside* the group reached
+the socket and was refused by the broker (`unauthorized_caller`).
+Without it (the control run): the core's uid got `EACCES` and the agent
+exited. Offline: `test_socket_group.py`, 14 tests; mutation of the new
+`ipc.py` code, 0 survivors.
+
+**Not run.** As root on macOS.
+
+### KF-140 — an unprivileged agent died on a traceback instead of saying what it lacked
+
+**Found** by the first run of the new verifier, which asked whether
+the pre-ADR-067 agent refuses cleanly when unprivileged. It did not:
+`Path.is_dir()` raises on `EACCES` under Python 3.12 rather than
+returning false, and `_locate_tracefs` let it through. The run is kept
+as `kf-132-refvm-separated-chain-run1-refuted.json`.
+
+**Fix.** A permission error while looking for tracefs is
+`TracefsUnavailable` naming the uid and the paths; the agent command
+adds which setting to change. Any other error is reported as itself.
+
+### KF-141 — adopting a trace instance did not empty it
+
+**What was wrong.** My first `TracefsTelemetry._write` opened without
+`O_TRUNC` and wrote the value. For `trace`, the value is the empty
+string, and a zero-byte write clears nothing: the kernel empties the
+ring buffer on a *truncating open*. A broker killed with events in its
+buffer would be followed by a broker that handed those events to the
+core as current.
+
+**How it was found.** By the model, not the kernel: the offline test
+tree is ordinary files, where a non-truncating write of `512` over
+`1408` leaves `5128`. The assertion on the buffer size failed, and the
+same missing flag was the reason `trace` was not being cleared. The
+first two kernel runs had passed, because neither restarted a broker
+over a dirty buffer.
+
+**Confirmed on the kernel both ways.** A crash-recovery stage was added
+to the verifier (kill the broker, make five connections into the
+unread buffer, start a new broker, read its descriptor as the core).
+With the fix: none of the five pids appear. With the flag removed
+again: all five appear and the verdict is `REFUTED`
+(`kf-141-refvm-stale-buffer-control.json`).
+
+**Family.** A write that "succeeds" and changes nothing. The
+provisioning code reads back every `enable` it writes for this reason;
+`trace` cannot be read back the same way, so the kernel run is its
+check.
+
+### KF-142 — the core's unit invited the operator to grant CAP_NET_ADMIN
+
+`annulon-core.service` carried a commented line,
+`AmbientCapabilities=CAP_NET_ADMIN`, "where the proc connector is
+used". `CAP_NET_ADMIN` is also what changes packet filter rules: a
+core holding it could apply or remove restrictions itself, and the
+broker would be a formality — the exact property the file's first
+comment says it protects. Measured on REF-VM, the connector needs no
+capability (KF-99, and again in the ADR-067 probe). The line is
+removed, the comment now says not to, and a test fails if a capability
+grant reappears in the unit, commented or not.

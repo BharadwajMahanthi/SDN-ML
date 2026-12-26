@@ -954,6 +954,11 @@ class BsmAuditTelemetry:
             self._degraded = degraded
         return tuple(notes)
 
+    def counters(self) -> dict:
+        # The holder reads the pipe's own drop counters by ioctl on its
+        # descriptor; there is nothing only the broker can see.
+        return {}
+
     def status(self) -> dict:
         body = {"stream": self.stream_id,
                 "available": self._provisioner.active and not self._degraded,

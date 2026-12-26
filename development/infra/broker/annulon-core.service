@@ -15,10 +15,18 @@ CapabilityBoundingSet=
 AmbientCapabilities=
 NoNewPrivileges=yes
 
-# Except one: reading process events from the kernel requires CAP_NET_ADMIN
-# for the netlink connector. That is a read capability here, and it is worth
-# stating plainly that it is the single exception and why.
-# AmbientCapabilities=CAP_NET_ADMIN   # uncomment where the proc connector is used
+# No exception for the process connector. An earlier version of this file
+# suggested granting the core CAP_NET_ADMIN as an ambient capability
+# "where the proc connector is used". Do not: CAP_NET_ADMIN is also the capability that changes packet
+# filter rules, so a core holding it could do the broker's job itself and
+# the boundary above would mean nothing. Measured on Linux 6.8 (REF-VM,
+# uid with no capability): the connector binds and delivers without it
+# (KF-99, ADR-067). On a kernel that refuses the bind the core says so and
+# reports attribution as PID_ONLY; it does not get a capability.
+#
+# Kernel network telemetry comes from the broker as one read-only
+# descriptor ("telemetry_from_broker": true in core.json, ADR-067). The
+# core never opens tracefs.
 
 ProtectSystem=strict
 ProtectHome=yes

@@ -27,8 +27,12 @@ The response boundary: a privileged broker authorizes typed, time-bounded
 egress restrictions and applies them with nftables. Restriction and recovery
 were measured on Ubuntu x86_64 (EC2) and on Ubuntu and LinuxKit arm64, with
 unauthorized-caller controls. Those runs establish the chain on those hosts.
-They do not establish privilege separation in deployment: the Linux VM
-demonstration ran core and broker both as root (KF-132).
+Privilege separation was then exercised on one of them: on the arm64
+Ubuntu VM the same chain ran with the agent under a uid holding no
+capability, reading kernel telemetry through one read-only descriptor the
+broker handed it (ADR-067). That uid was refused by the kernel when it
+reached for tracing or the packet filter itself. The shipped systemd units
+have not been started as units.
 
 ## Where each platform stands
 
@@ -39,7 +43,7 @@ caller identity, authorization, traffic effect and recovery.
 
 | | Sensing | Caller identity | Enforcement and recovery |
 |---|---|---|---|
-| **Linux** | process and connect telemetry measured; 37 of 54 process starts lacked live enrichment; 25 of 4,000 attempts seen under forced overload (loss was reported) | `SO_PEERCRED`, tested | nftables, measured on the hosts above; the deadline is held by the kernel and was shown to expire with no Annulon process running, on one arm64 VM (ADR-066) |
+| **Linux** | process and connect telemetry measured; 37 of 54 process starts lacked live enrichment; 25 of 4,000 attempts seen under forced overload (loss was reported) | `SO_PEERCRED`, tested; an unprivileged core and a root broker run as separate uids on one arm64 VM | nftables, measured on the hosts above; the deadline is held by the kernel and was shown to expire with no Annulon process running, on one arm64 VM (ADR-066) |
 | **macOS** | kernel audit stream through the broker, measured on one idle Mac (Darwin 27.2, arm64): 300 of 300 short-lived loopback processes attributed in each of two runs, host audit state restored after a stop and after a kill; not measured under load or on any other macOS version | `LOCAL_PEERCRED`, tested | none: no packet-filter backend exists |
 | **Windows** | none: ETW is a named candidate with no implementation | none | none |
 
