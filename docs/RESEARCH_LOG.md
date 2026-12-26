@@ -487,3 +487,67 @@ enforcement backend had 30 surviving mutants against its own tests,
 including the removal of the destination and port matches — which would
 turn a narrow restriction into a block on everything the uid sends.
 The code was right; the tests would not have noticed it going wrong.
+
+## 2026-12-26 — first root run of the macOS device verifier (REF-MAC)
+
+**Command (owner, as root):**
+`sudo python3 development/infra/lab/refmac_broker_verify.py`
+**Artifact:** `docs/evidence/v2-tel-01-refmac-broker-verify-run1.json`
+(Darwin 27.2.0, arm64; started 17:10:29Z, finished 17:10:43Z).
+
+**Result as printed:** 21 of 21 `VERIFIED`. **Result as it stands after
+reading the artifact:** 20 `VERIFIED`, 1 `NOT_RUN` (KF-138 — a prober
+that crashed was scored as a refusal).
+
+**Measurements that hold, with their source keys.**
+
+| Question | Measured | Key |
+|---|---|---|
+| Core uid without the broker | open device `EACCES`; `auditon` get/set `EPERM` ×4 | `unprivileged_controls` |
+| Kernel before / during / after stop | condition 2 → 1 → 2; kernel mask `[0,0]` → `[384,384]` → `[0,0]`; policy 1 → 5 → 1 | `kernel_before`, `kernel_while_provisioned`, `kernel_after_stop` |
+| Halt-on-failure bit | policy 5 = `CNT` (1) + `ARGV` (4); bit 2 clear | same |
+| A process the broker did not start | bystander mask `[384,384]` | `kernel_while_provisioned.process_masks` |
+| First sweep | 729 processes seen, 729 selected, 0 refused | `broker_telemetry_status.last_sweep` |
+| Descriptor | access mode 0 (read-only); `write` → `EBADF`; `auditon` → `EPERM`; opening the device directly → `EACCES` | `core` |
+| Short-lived processes | 300 connected, 300 attributed, 0 missed, 0 wrong destination | `attribution` |
+| Refused connect | 3 of 3 reported `refused` (children saw errno 61) | `refused_connect` |
+| IPv6 port | 3 of 3 reported the listener's port | `ipv6_connect` |
+| Kernel loss | drops 0, truncates 0, 2489 inserted, queue limit 1024 | `sensor.kernel_stats` |
+| After SIGKILL | auditing still on; state file and one trail present | `kernel_after_kill`, `state_dir_after_kill` |
+| Next broker | restored from the state file; kernel equal to `kernel_before` | `broker_after_recovery`, `kernel_after_recovery` |
+
+**Arithmetic.** With 0 misses in n = 300 independent trials, the
+one-sided 95% upper bound on the miss rate is 1 − 0.05^(1/300) =
+0.00994, i.e. below 1%. "Independent" is an assumption: all 300 were
+spawned by one parent in one 14-second run on an idle machine. It
+bounds the miss rate under those conditions, not under load. Compare
+the Linux fallback tier's 37 of 54 unenriched (review finding 02) —
+different mechanism, different host, not a controlled comparison.
+
+**ADR-065 hypotheses, against this run.**
+1. *A process already running, not descended from the broker, is
+   attributed once swept* — supported: bystander mask set, and its 300
+   children attributed.
+2. *Stopping restores the host exactly* — supported: snapshots equal,
+   state directory empty.
+3. *A killed broker is recoverable by the next one* — supported.
+One run each. None is a rate.
+
+**Something the run showed that was not a question.** The read-only
+descriptor accepts the pipe's own preselection ioctl
+(`ioctl_set_preselect_on_readonly_fd: OK`). The holder cannot change
+host audit state (`auditon` → `EPERM`) but can change what its own pipe
+selects. That is local to the descriptor and is what lets the sensor
+narrow its stream; it also means "read-only" describes the data
+direction, not the control surface. Recorded, not yet assessed against
+ADR-065's threat model.
+
+**Problem and resolution.** See KF-138. The lesson for the paper's
+method section: the verifier's own negative paths need a control. Each
+"must be refused" question now distinguishes *refused by the party
+under test* from *never asked*, and a regression test replays the
+recorded crash.
+
+**Not run.** The corrected stranger role as root; the whole verifier a
+second time; anything under load; anything on another macOS version or
+on Intel.

@@ -3881,3 +3881,48 @@ work). It generates real protocol frames between simulated stacks. By
 this project's own rule it is a development aid: a result obtained on
 it is not evidence about a kernel, a switch or a host, and no
 capability may be claimed on the strength of one.
+
+### KF-138 — the macOS device verifier scored a crashed prober as a refusal
+
+**Found** 2026-12-26, in the output of the first root run of
+`infra/lab/refmac_broker_verify.py`, by reading the traceback printed
+above twenty-one `VERIFIED` lines.
+
+**What happened.** The role that asks the broker for a descriptor as an
+unknown uid ran as `nobody`. The checkout sits under a home directory
+that uid cannot traverse, so `from annulon.response.client import …`
+raised `ModuleNotFoundError` and the role exited 1 with no result. The
+verdict was `stranger.get("granted") is False or "error" in stranger`.
+The crash satisfied the second half. The evidence file says so plainly:
+`measurements.stranger = {"error": "role stranger produced no result",
+"exit": 1}` beside `VERIFIED`.
+
+**Family.** The same as review finding 06 (KF-134): the absence of an
+answer read as the answer the author hoped for. I fixed that in the
+Linux chain script and wrote the same mistake into the next verifier
+the same day. A search of this verifier for the family found two more
+shapes of it, neither of which fired in run 1: `!= "OK"` in two
+verdicts (a missing key satisfies it), and "connections before the
+descriptor are not reported", which would have passed if the five early
+connections had never been made.
+
+**A second defect the first hid.** Even with the import working, the
+old role had gid `nobody` and the socket directory is `0750 root:<core
+group>`. It would have been stopped by the filesystem, and the broker's
+own authorization would still have gone unmeasured.
+
+**Fix.** The role imports the client before dropping privilege; it runs
+twice — inside the socket group, where only the broker can refuse, and
+outside it, where the filesystem should — and records the raw
+`connect` result separately from the broker's reason. The verdict is
+`VERIFIED` only for `connect == OK`, `granted is False`, `reason ==
+"unauthorized_caller"`; a grant is `REFUTED`; everything else is
+`NOT_RUN`. A role that exits non-zero is an error whatever it printed.
+`tests/response/test_device_verifier_verdicts.py` (23 tests) feeds the
+verdict functions the recorded crash verbatim.
+
+**Status.** `an_unknown_uid_is_given_no_descriptor`: `NOT_RUN` on the
+device. The broker's refusal of an unauthorized caller is
+`SUPPORTED_BY_STATIC_ANALYSIS` (unit tests, mutation 87/0/1 hung). The
+corrected role has not itself run as root: its first execution will be
+the owner's re-run.

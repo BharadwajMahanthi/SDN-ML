@@ -1,0 +1,361 @@
+{
+  "$comment": "Device verifier for ADR-065. The broker under test is the product's own, run as a separate process.",
+  "$correction": "Run 1, kept as produced except for this key. The answer 'an_unknown_uid_is_given_no_descriptor' is recorded VERIFIED and is wrong: measurements.stranger shows the probing role exited 1 with no result (it could not import the product from a checkout its uid cannot read), and the verifier scored that as a refusal. Read that answer as NOT_RUN. See KF-138. The other twenty answers rest on the measurements beside them.",
+  "answers": {
+    "a_killed_broker_left_auditing_on": "VERIFIED",
+    "a_process_the_broker_did_not_start_was_selected": "VERIFIED",
+    "a_refused_connect_is_reported_as_refused": "VERIFIED",
+    "an_ipv6_destination_port_is_reported_correctly": "VERIFIED",
+    "an_unknown_uid_is_given_no_descriptor": "VERIFIED",
+    "broker_provisioned_kernel_auditing": "VERIFIED",
+    "connections_before_the_descriptor_are_not_reported": "VERIFIED",
+    "core_uid_cannot_open_the_audit_device": "VERIFIED",
+    "core_uid_cannot_read_or_set_audit_configuration": "VERIFIED",
+    "every_short_lived_process_was_attributed": "VERIFIED",
+    "halt_on_audit_failure_was_not_set": "VERIFIED",
+    "holding_the_descriptor_grants_no_audit_control": "VERIFIED",
+    "kernel_reports_auditing_active": "VERIFIED",
+    "no_connection_was_attributed_to_the_wrong_destination": "VERIFIED",
+    "no_trail_or_restore_record_was_left": "VERIFIED",
+    "stopping_the_broker_restored_the_host": "VERIFIED",
+    "the_core_was_granted_one_descriptor": "VERIFIED",
+    "the_cores_attempts_changed_nothing": "VERIFIED",
+    "the_descriptor_is_read_only": "VERIFIED",
+    "the_next_broker_recovered_and_restored_the_host": "VERIFIED",
+    "the_sensor_attested_a_complete_read": "VERIFIED"
+  },
+  "exit_status": 0,
+  "finished_at": "2026-12-26T17:10:43Z",
+  "kernel": "27.2.0",
+  "machine": "arm64",
+  "measurements": {
+    "attribution": {
+      "attributed": 300,
+      "attributed_to_a_different_destination": 0,
+      "bystander_pid": 15897,
+      "children_that_connected": 300,
+      "missed": 0,
+      "trials": 300,
+      "upper_95_bound_on_miss_rate_if_none_missed": 0.00994
+    },
+    "broker_after_recovery": {
+      "active": true,
+      "available": true,
+      "classes": 384,
+      "descriptors_opened": 0,
+      "detail": "kernel auditing provisioned",
+      "events": 11,
+      "last_sweep": {
+        "already_selected": 0,
+        "newly_selected": 726,
+        "refused": {},
+        "seen": 726,
+        "vanished": 0
+      },
+      "processes_found_unselected_after_first_sweep": 0,
+      "recovered": [
+        "restored the host from a previous broker's state file"
+      ],
+      "stream": "bsm_audit",
+      "sweeps": 1,
+      "trail_rotations": 0
+    },
+    "broker_exit": 0,
+    "broker_telemetry_status": {
+      "active": true,
+      "available": true,
+      "classes": 384,
+      "descriptors_opened": 0,
+      "detail": "kernel auditing provisioned",
+      "events": 11,
+      "last_sweep": {
+        "already_selected": 0,
+        "newly_selected": 729,
+        "refused": {},
+        "seen": 729,
+        "vanished": 0
+      },
+      "processes_found_unselected_after_first_sweep": 0,
+      "recovered": [],
+      "stream": "bsm_audit",
+      "sweeps": 1,
+      "trail_rotations": 0
+    },
+    "core": {
+      "access_mode": 0,
+      "auditon_getcond": "EPERM",
+      "auditon_setcond": "EPERM",
+      "configuration": {
+        "local_preselect": true,
+        "preselect_flags": true,
+        "preselect_naflags": true,
+        "queue_limit": 1024,
+        "requested_classes": 384
+      },
+      "euid": 501,
+      "granted": true,
+      "ioctl_set_preselect_on_readonly_fd": "OK",
+      "open_device_directly": "EACCES",
+      "uid": 501,
+      "write": "EBADF"
+    },
+    "ipv6_connect": {
+      "observed": [
+        {
+          "address": "::1",
+          "outcome": "established",
+          "pid": 16523,
+          "port": 59172
+        },
+        {
+          "address": "::1",
+          "outcome": "established",
+          "pid": 16524,
+          "port": 59172
+        },
+        {
+          "address": "::1",
+          "outcome": "established",
+          "pid": 16525,
+          "port": 59172
+        }
+      ],
+      "port": 59172
+    },
+    "kernel_after_kill": {
+      "condition": 1,
+      "event_classes": {
+        "1": 128,
+        "183": 256,
+        "2": 128,
+        "200": 128,
+        "215": 128,
+        "23": 128,
+        "25": 128,
+        "32": 256,
+        "40": 128,
+        "43190": 128,
+        "7": 128
+      },
+      "kernel_mask": [
+        384,
+        384
+      ],
+      "policy": 5,
+      "process_masks": {
+        "bystander": [
+          384,
+          384
+        ],
+        "verifier": [
+          384,
+          384
+        ]
+      }
+    },
+    "kernel_after_recovery": {
+      "condition": 2,
+      "event_classes": {
+        "1": 0,
+        "183": 0,
+        "2": 0,
+        "200": 0,
+        "215": 0,
+        "23": 0,
+        "25": 0,
+        "32": 0,
+        "40": 0,
+        "43190": 0,
+        "7": 0
+      },
+      "kernel_mask": [
+        0,
+        0
+      ],
+      "policy": 1,
+      "process_masks": {
+        "bystander": [
+          0,
+          0
+        ],
+        "verifier": [
+          0,
+          0
+        ]
+      }
+    },
+    "kernel_after_stop": {
+      "condition": 2,
+      "event_classes": {
+        "1": 0,
+        "183": 0,
+        "2": 0,
+        "200": 0,
+        "215": 0,
+        "23": 0,
+        "25": 0,
+        "32": 0,
+        "40": 0,
+        "43190": 0,
+        "7": 0
+      },
+      "kernel_mask": [
+        0,
+        0
+      ],
+      "policy": 1,
+      "process_masks": {
+        "bystander": [
+          0,
+          0
+        ],
+        "verifier": [
+          0,
+          0
+        ]
+      }
+    },
+    "kernel_before": {
+      "condition": 2,
+      "event_classes": {
+        "1": 0,
+        "183": 0,
+        "2": 0,
+        "200": 0,
+        "215": 0,
+        "23": 0,
+        "25": 0,
+        "32": 0,
+        "40": 0,
+        "43190": 0,
+        "7": 0
+      },
+      "kernel_mask": [
+        0,
+        0
+      ],
+      "policy": 1,
+      "process_masks": {
+        "bystander": [
+          0,
+          0
+        ],
+        "verifier": [
+          0,
+          0
+        ]
+      }
+    },
+    "kernel_while_provisioned": {
+      "condition": 1,
+      "event_classes": {
+        "1": 128,
+        "183": 256,
+        "2": 128,
+        "200": 128,
+        "215": 128,
+        "23": 128,
+        "25": 128,
+        "32": 256,
+        "40": 128,
+        "43190": 128,
+        "7": 128
+      },
+      "kernel_mask": [
+        384,
+        384
+      ],
+      "policy": 5,
+      "process_masks": {
+        "bystander": [
+          384,
+          384
+        ],
+        "verifier": [
+          384,
+          384
+        ]
+      }
+    },
+    "readonly_descriptor_accepts_pipe_ioctls": "OK",
+    "refused_connect": {
+      "children": [
+        {
+          "pid": 16520,
+          "port": 59168,
+          "result": "61"
+        },
+        {
+          "pid": 16521,
+          "port": 59168,
+          "result": "61"
+        },
+        {
+          "pid": 16522,
+          "port": 59168,
+          "result": "61"
+        }
+      ],
+      "observed": [
+        {
+          "address": "127.0.0.1",
+          "outcome": "refused",
+          "pid": 16520,
+          "port": 59168
+        },
+        {
+          "address": "127.0.0.1",
+          "outcome": "refused",
+          "pid": 16521,
+          "port": 59168
+        },
+        {
+          "address": "127.0.0.1",
+          "outcome": "refused",
+          "pid": 16522,
+          "port": 59168
+        }
+      ]
+    },
+    "sensor": {
+      "attests_completeness": true,
+      "blind_spot": "",
+      "health_detail": "reading descriptor under the host's global audit configuration; kernel loss counters available",
+      "kernel_stats": {
+        "drops": 0,
+        "inserts": 2489,
+        "loss_is_measurable": true,
+        "queue_length": 53,
+        "queue_limit": 1024,
+        "reads": 2024,
+        "stream_is_live": true,
+        "truncates": 0
+      },
+      "observations_total": 309,
+      "process_events": 1552
+    },
+    "state_dir_after_kill": [
+      "provisioned.json",
+      "trail-3534b972b6bfc11f.bsm"
+    ],
+    "state_dir_after_stop": [],
+    "stranger": {
+      "error": "role stranger produced no result",
+      "exit": 1
+    },
+    "unprivileged_controls": {
+      "getcond": "EPERM",
+      "getkmask": "EPERM",
+      "getpolicy": "EPERM",
+      "open_device": "EACCES",
+      "setcond_noaudit": "EPERM",
+      "uid": 501
+    }
+  },
+  "notes": [
+    "GAP: the socket directory's group had to be set by the verifier; the broker has no configuration for it"
+  ],
+  "profile": "REF-MAC",
+  "started_at": "2026-12-26T17:10:29Z",
+  "trials_planned": 300
+}

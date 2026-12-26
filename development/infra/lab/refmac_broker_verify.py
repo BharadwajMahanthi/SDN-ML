@@ -54,6 +54,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 SRC = REPO / "development" / "src"
+#: ``nobody``: a uid and gid the broker's configuration never names.
+STRANGER_ID = 4294967294
+#: What the kernel says when it refuses, as opposed to a missing answer.
+REFUSALS = frozenset({"EACCES", "EPERM", "EBADF"})
 DEFAULT_OUT = REPO / "docs" / "evidence" / "v2-tel-01-refmac-broker-verify.json"
 
 #: Short-lived processes. 299 clean trials bound the miss rate below 1%
@@ -153,14 +157,59 @@ def role_unprivileged_controls() -> dict:
 
 
 def role_stranger(socket_path: str) -> dict:
-    sys.path.insert(0, str(SRC))
+    """Ask for the descriptor as a uid the broker was never told about.
+
+    Two separate things are recorded, because they are refusals by two
+    different parties: whether the socket could be reached at all (the
+    filesystem's answer) and what the broker said to the request (the
+    broker's). The product's client was imported before privilege was
+    dropped -- this uid cannot read the checkout, and run 1 of this
+    verifier crashed here and scored the crash as a refusal (KF-138).
+    """
     from annulon.response.client import BrokerClient, TelemetryRefused
+    out: dict = {"uid": os.getuid(), "gid": os.getgid()}
+    probe = socket.socket(socket.AF_UNIX)
+    try:
+        probe.connect(socket_path)
+        out["connect"] = "OK"
+    except OSError as exc:
+        out["connect"] = _name(exc.errno)
+    finally:
+        probe.close()
     try:
         grant = BrokerClient(socket_path).request_telemetry_descriptor("bsm_audit")
     except TelemetryRefused as exc:
-        return {"uid": os.getuid(), "granted": False, "reason": exc.reason}
+        out.update(granted=False, reason=exc.reason)
+        return out
     os.close(grant.descriptor)
-    return {"uid": os.getuid(), "granted": True}
+    out["granted"] = True
+    return out
+
+
+def judge_stranger_refused_by_broker(result: dict) -> str:
+    """VERIFIED only when the broker itself answered and said no.
+
+    A prober that crashed, never reached the socket, or was refused for
+    some other reason has not measured the broker's authorization.
+    """
+    if not isinstance(result, dict) or "error" in result:
+        return "NOT_RUN"
+    if result.get("granted") is True:
+        return "REFUTED"
+    if (result.get("granted") is False and result.get("connect") == "OK"
+            and result.get("reason") == "unauthorized_caller"):
+        return "VERIFIED"
+    return "NOT_RUN"
+
+
+def judge_stranger_stopped_by_filesystem(result: dict) -> str:
+    if not isinstance(result, dict) or "error" in result:
+        return "NOT_RUN"
+    if result.get("granted") is True or result.get("connect") == "OK":
+        return "REFUTED"
+    if result.get("connect") == "EACCES" and result.get("granted") is False:
+        return "VERIFIED"
+    return "NOT_RUN"
 
 
 def role_bystander() -> None:
@@ -278,13 +327,16 @@ def spawn_role(role: str, uid: int, gid: int, *args: str, **popen):
 
 
 def run_role(role: str, uid: int, gid: int, *args: str) -> dict:
-    proc = spawn_role(role, uid, gid, *args)
-    out, _ = proc.communicate(timeout=60)
+    proc = spawn_role(role, uid, gid, *args, stderr=subprocess.PIPE)
+    out, err = proc.communicate(timeout=60)
     try:
-        return json.loads(out.strip().splitlines()[-1])
+        result = json.loads(out.strip().splitlines()[-1])
     except (ValueError, IndexError):
+        result = None
+    if not isinstance(result, dict) or proc.returncode != 0:
         return {"error": f"role {role} produced no result",
-                "exit": proc.returncode}
+                "exit": proc.returncode, "stderr_tail": (err or "")[-400:]}
+    return result
 
 
 class BrokerProcess:
@@ -436,10 +488,18 @@ def main() -> int:
             return _finish(report, out_path, 1)
 
         # 2 -- a uid the broker does not know.
-        stranger = run_role("stranger", 4294967294, 4294967294, socket_path)
-        measured["stranger"] = stranger
-        answers["an_unknown_uid_is_given_no_descriptor"] = verdict(
-            stranger.get("granted") is False or "error" in stranger)
+        #      First inside the socket directory's group, so the request
+        #      reaches the broker and the broker has to be the one to say
+        #      no; then outside it, where the filesystem should say no
+        #      first. A role that failed to run answers neither.
+        stranger = run_role("stranger", STRANGER_ID, gid, socket_path)
+        measured["stranger_in_socket_group"] = stranger
+        answers["an_unknown_uid_is_given_no_descriptor"] = \
+            judge_stranger_refused_by_broker(stranger)
+        outsider = run_role("stranger", STRANGER_ID, STRANGER_ID, socket_path)
+        measured["stranger_outside_socket_group"] = outsider
+        answers["a_uid_outside_the_socket_group_cannot_reach_the_broker"] = \
+            judge_stranger_stopped_by_filesystem(outsider)
 
         # 6 -- connections made before the descriptor exists.
         for _ in range(LISTENERS):
@@ -465,11 +525,11 @@ def main() -> int:
             return _finish(report, out_path, 1)
         answers["the_descriptor_is_read_only"] = verdict(
             ready.get("access_mode") == os.O_RDONLY
-            and ready.get("write") != "OK")
+            and ready.get("write") in REFUSALS)
         answers["holding_the_descriptor_grants_no_audit_control"] = verdict(
             ready.get("auditon_getcond") == "EPERM"
             and ready.get("auditon_setcond") == "EPERM"
-            and ready.get("open_device_directly") != "OK")
+            and ready.get("open_device_directly") in REFUSALS)
         measured["readonly_descriptor_accepts_pipe_ioctls"] = ready.get(
             "ioctl_set_preselect_on_readonly_fd")
         still = kernel_snapshot(pids)
@@ -539,8 +599,16 @@ def main() -> int:
             n >= 299 and attributed == n)
         answers["no_connection_was_attributed_to_the_wrong_destination"] = \
             verdict(wrong_destination == 0, ran=n > 0)
+        # Only a statement about connections that were really made: five
+        # children that each connected, none of whose pids came back.
+        early_connected = [c for c in early["children"] if c["result"] == "ok"]
+        measured["early_connections"] = {
+            "children": len(early["children"]),
+            "connected": len(early_connected),
+            "reported": sorted(early_pids & set(by_pid))}
         answers["connections_before_the_descriptor_are_not_reported"] = \
-            verdict(not (early_pids & set(by_pid)))
+            verdict(not (early_pids & set(by_pid)),
+                    ran=len(early_connected) == 5 and len(early_pids) == 5)
 
         refused_seen = [o for c in refused["children"]
                         for o in by_pid.get(c["pid"], [])
@@ -673,6 +741,11 @@ def _finish(report: dict, out: Path, status: int) -> int:
 if __name__ == "__main__":
     if len(sys.argv) >= 5 and sys.argv[1] == "--role":
         role, role_uid, role_gid = sys.argv[2], int(sys.argv[3]), int(sys.argv[4])
+        if role == "stranger":
+            # Loaded while still root: the stranger's uid cannot read the
+            # checkout, and must not need to in order to be refused.
+            sys.path.insert(0, str(SRC))
+            import annulon.response.client  # noqa: F401
         _drop(role_uid, role_gid)
         if role == "controls":
             print(json.dumps(role_unprivileged_controls()))

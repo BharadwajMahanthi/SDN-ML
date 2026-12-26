@@ -2204,3 +2204,20 @@ Windows.
 **Also recorded today:** KF-137 — the SDN host-hijack check reaches
 only the test double; the real OS-Ken adapter never delivers a probe
 reply. Reported by the Codex session, confirmed by search.
+
+### macOS device run 1 (2026-12-26) — 20 answers verified, 1 withdrawn
+
+The owner ran `refmac_broker_verify.py` as root. The artifact is
+`docs/evidence/v2-tel-01-refmac-broker-verify-run1.json`. Twenty
+answers are `VERIFIED` on one device in one run, including 300 of 300
+short-lived processes attributed (95% upper bound on the miss rate
+0.994% under idle conditions) and exact restoration after a stop and
+after a kill. One printed `VERIFIED` was false — the unknown-uid prober
+crashed and the crash was scored as a refusal (KF-138). The verifier is
+corrected and has a regression test; the corrected role has not run as
+root.
+
+`NETWORK_TELEMETRY_INKERNEL` (darwin) stays `NOT_RUN` until the
+corrected verifier runs clean:
+
+    sudo python3 <repo>/development/infra/lab/refmac_broker_verify.py
