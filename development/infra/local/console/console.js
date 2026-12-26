@@ -13,9 +13,21 @@ const words = (s) =>
     s
       .replaceAll("_", " ")
       .toLowerCase()
-      .replace(/^./, (c) => c.toUpperCase()),
+      .replace(/^./, (c) => c.toUpperCase())
+      .replace(/\b(ipv[46]|sdn|tcp|udp|dns|api|ssh)\b/gi, (v) =>
+        v.toUpperCase().replace("IPV", "IPv"),
+      )
+      .replace(/\binkernel\b/gi, "in-kernel"),
   );
 const paths = {
+  search: "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6",
+
+  upload: "M3 15v4q0 2 2 2h14q2 0 2-2v-4 M12 16V3 M6 9l6-6 6 6",
+  target:
+    "M3 3h6 M3 3v6 M21 3v6 M21 3h-6 M3 21h6 M3 21v-6 M21 21h-6 M21 21v-6 M8 12h8 M12 8v8",
+  packets: "M2 7l10-5 10 5-10 5Z M2 12l10 5 10-5 M2 17l10 5 10-5",
+  network:
+    "M12 7a5 5 0 1 1-5 5 5 5 0 0 1 5-5 M3 3l5 5 M16 8l5-5 M16 16l5 5 M8 16l-5 5",
   overview: "M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z",
   runs: "M6 3h12v18H6z M9 8h6 M9 12h6 M9 16h4",
   capabilities: "M12 2l8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5z M8 11l3 3 5-5",
@@ -42,32 +54,103 @@ const metrics = (rows) =>
 const table = (heads, body, cls = "") =>
   `<div class="scroll"><table class="${cls}"><thead><tr>${heads.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${body || `<tr><td colspan="${heads.length}">No matching records</td></tr>`}</tbody></table></div>`;
 const pages = {
-  overview: "Overview",
+  lab: "Netlab",
+  network: "Live network",
+  packets: "Packets",
+  overview: "Evidence overview",
   runs: "Evidence runs",
   capabilities: "Capabilities",
   agent: "Agent reports",
-  lab: "Netlab",
 };
 const formats = {
-  SUPPORTED: "#0e9b82",
-  REPORTED: "#758be0",
+  SUPPORTED: "#56dac2",
+  REPORTED: "#84a4ff",
   NOT_RUN: "#e3ab4b",
-  NOT_IMPLEMENTED: "#dce3ed",
+  NOT_IMPLEMENTED: "#3c4d67",
 };
 const view = $("#view");
 let data,
-  busy = false,
-  lastLab = null,
-  selected = "linear,4",
   loading = false;
 const date = (s) => new Date(s).toISOString().slice(0, 19).replace("T", " ");
-$("nav").innerHTML = Object.entries(pages)
+const groups = {
+  Network: ["lab", "network", "packets"],
+  Security: ["overview", "runs", "capabilities", "agent"],
+};
+const groupOf = (id) =>
+  Object.keys(groups).find((group) => groups[group].includes(id));
+const navLink = (id) =>
+  `<a class="navitem" href="#${id}" aria-label="${pages[id]}">${ico(id, 18)}<span>${pages[id]}</span></a>`;
+$("nav").innerHTML = Object.entries(groups)
   .map(
-    ([id, title]) =>
-      `<a class="navitem" href="#${id}">${ico(id, 18)}${title}</a>`,
+    ([name, ids]) =>
+      `<div class="navgroup"><div class="eyebrow">${name}</div>${ids.map(navLink).join("")}</div>`,
   )
   .join("");
-$("[data-refresh]").innerHTML = ico("refresh", 15) + " Refresh";
+$("[data-refresh]").innerHTML = ico("refresh", 16);
+$("#jump").innerHTML =
+  ico("search", 16) + "<span>Jump to…</span><kbd>⌘ K</kbd>";
+if (!/Mac|iPhone|iPad/.test(navigator.platform))
+  $("#jump kbd").textContent = "Ctrl K";
+const mobileBrand = $(".brand svg").cloneNode(true);
+mobileBrand.querySelector("linearGradient").id = "mobile-brand";
+mobileBrand.querySelector("path").setAttribute("fill", "url(#mobile-brand)");
+$(".crumb").prepend(mobileBrand);
+$("#skip").onclick = (e) => {
+  e.preventDefault();
+  view.focus();
+};
+function setupNavigation() {
+  const dialog = $("dialog"),
+    input = $(".finder input"),
+    choices = $("#choices");
+  const options = () => [...choices.querySelectorAll("a")];
+  const fill = () => {
+    const items = Object.keys(pages).filter((id) =>
+      (pages[id] + " " + groupOf(id))
+        .toLowerCase()
+        .includes(input.value.trim().toLowerCase()),
+    );
+    choices.innerHTML =
+      items.map(navLink).join("") || "<p>No matching workspaces</p>";
+    options().forEach((a) =>
+      a.classList.toggle("active", a.hash === "#" + page()),
+    );
+  };
+  function open() {
+    if (dialog.open) return;
+    input.value = "";
+    fill();
+    dialog.showModal();
+    input.focus();
+  }
+  input.oninput = fill;
+  $("#jump").onclick = open;
+  $("#dismiss").onclick = () => dialog.close();
+  choices.onclick = (e) => {
+    if (e.target.closest("a")) dialog.close();
+  };
+  document.addEventListener("keydown", (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      open();
+      return;
+    }
+    if (!dialog.open) return;
+    const links = options();
+    if (e.key === "Enter" && e.target === input) {
+      e.preventDefault();
+      links[0]?.click();
+    }
+    if (["ArrowDown", "ArrowUp"].includes(e.key) && links.length) {
+      e.preventDefault();
+      const idx = links.indexOf(document.activeElement);
+      const next =
+        e.key === "ArrowDown" ? idx + 1 : idx < 0 ? links.length - 1 : idx - 1;
+      (links[next] || input).focus();
+    }
+  });
+}
+setupNavigation();
 
 function ring() {
   const total = data.capabilities.length;
@@ -128,8 +211,8 @@ function overview() {
   const m = r?.metrics || {};
   view.innerHTML =
     heading(
-      "Security overview",
-      "Recorded experiments · Linux privilege separation (KF-132)",
+      "Recorded evidence",
+      "Archive · Linux privilege separation (KF-132) · no live readings",
       `<a class="button" href="#lab">${ico("lab")} Open Netlab</a>`,
     ) +
     metrics([
@@ -148,6 +231,9 @@ function overview() {
 function directory(caps) {
   const rows = caps ? data.capabilities : data.runs;
   const state = (row) => (caps ? row.status : row.verdict);
+  const totals = new Map();
+  for (const row of rows)
+    totals.set(state(row), (totals.get(state(row)) || 0) + 1);
   view.innerHTML =
     heading(
       caps ? "Capabilities" : "Evidence runs",
@@ -155,10 +241,14 @@ function directory(caps) {
         ? "Declared status and the profiles covered by each claim."
         : "Selected device experiments and their negative controls. All times are UTC.",
     ) +
-    `<div class="filter"><input aria-label="Search records" placeholder="Search ${caps ? "capabilities" : "runs"}…"><select aria-label="Status"><option value="">All statuses</option>${[...new Set(rows.map(state))].map((s) => `<option value="${s}">${words(s)}</option>`).join("")}</select></div><div id="results" class="card tablecard"></div>`;
+    `<div class="summary" aria-label="Filter by status">${[...totals].map(([status, n]) => `<button class="count ${esc(status)}" aria-pressed="false" data-status="${esc(status)}"><i></i>${words(status)} <strong>${n}</strong></button>`).join("")}</div>
+    <div class="filter"><label>${ico("search")}<input type="search" aria-label="Search records" placeholder="Search ${caps ? "capabilities" : "runs"}…"></label><select aria-label="Status"><option value="">All statuses</option>${[...new Set(rows.map(state))].map((s) => `<option value="${s}">${words(s)}</option>`).join("")}</select></div><div id="results" class="card tablecard"></div>`;
   function filter() {
-    const q = $("input").value.toLowerCase().trim().replaceAll("_", " "),
-      s = $("select").value;
+    const q = $(".filter input")
+        .value.toLowerCase()
+        .trim()
+        .replaceAll("_", " "),
+      s = $(".filter select").value;
     const subset = rows.filter(
       (r) =>
         (!s || s === state(r)) &&
@@ -168,6 +258,11 @@ function directory(caps) {
           .replaceAll("_", " ")
           .includes(q),
     );
+    document
+      .querySelectorAll(".count")
+      .forEach((b) =>
+        b.setAttribute("aria-pressed", String(b.dataset.status === s)),
+      );
     $("#results").innerHTML = caps
       ? table(
           ["Capability", "Pack", "Status", "Declared profiles"],
@@ -180,8 +275,16 @@ function directory(caps) {
         )
       : runTable(subset);
   }
-  $("input").oninput = filter;
-  $("select").onchange = filter;
+  $(".summary").onclick = (e) => {
+    const button = e.target.closest("[data-status]");
+    if (!button) return;
+    const select = $(".filter select");
+    select.value =
+      select.value === button.dataset.status ? "" : button.dataset.status;
+    filter();
+  };
+  $(".filter input").oninput = filter;
+  $(".filter select").onchange = filter;
   filter();
 }
 function detail(key) {
@@ -216,15 +319,18 @@ function detail(key) {
        <div class="kicker space">SHA-256</div><div class="mono">${r.sha256}</div>
        ${list ? `<h2 class="space">Measurements</h2>${list}` : ""}
        <button class="space" data-export>Export summary JSON</button></section></div></div>`;
-  $("[data-export]").onclick = () => {
-    const a = document.createElement("a");
-    a.download = r.key + "-summary.json";
-    a.href = URL.createObjectURL(
+  $("[data-export]").onclick = () =>
+    download(
+      r.key + "-summary.json",
       new Blob([JSON.stringify(r, null, 2)], { type: "application/json" }),
     );
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  };
+}
+function download(name, blob) {
+  const a = document.createElement("a");
+  a.download = name;
+  a.href = URL.createObjectURL(blob);
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 function agent() {
@@ -234,7 +340,7 @@ function agent() {
     "Last complete turns from the selected local JSONL file. Counts are per turn unless marked cumulative.",
   );
   if (!rows?.length) {
-    view.innerHTML += `<div class="card"><h2>${rows ? "No complete reports" : "No report connected"}</h2>
+    view.innerHTML += `<div class="card empty"><span class="emptyicon">${ico("agent", 30)}</span><h2>${rows ? "No complete reports" : "No report connected"}</h2>
       <p class="space">Point the console at an existing agent stdout file. The console reads up to 60 complete records and refreshes this page every five seconds.</p>
       <pre>python3 development/infra/local/console serve --report agent.jsonl</pre>
       <p class="space">Recorded experiments are available separately. ${link("runs", "View evidence")}</p></div>`;
@@ -272,72 +378,7 @@ function agent() {
     )}</section>
     <p>Degraded can mean unknown loss. Report age and current process health cannot be inferred from the last line.</p>`;
 }
-function diagram(spec) {
-  const xs = [80, 240, 400, 560];
-  const switches = {
-    "linear,4": xs.map((x) => [x, 85]),
-    "tree,2,2": [
-      [320, 33],
-      [160, 105],
-      [480, 105],
-    ],
-    "single,4": [[320, 76]],
-  }[spec];
-  const edge = (a, b) =>
-    `<path d="M${a.join(" ")} L${b.join(" ")}" fill="none" stroke="#7da7b6" stroke-width="2.2"/>`;
-  const node = ([x, y], name, color) =>
-    `<rect x="${x - 29}" y="${y - 18}" width="58" height="36" rx="9" fill="${color}"/><text x="${x}" y="${y + 5}" fill="white" font-size="15" font-weight="600" text-anchor="middle">${name}</text>`;
-  return `<svg viewBox="0 0 640 245" role="img" aria-label="${esc(spec)} topology preview">
-    ${switches
-      .slice(1)
-      .map((s, i) => edge(s, switches[spec === "tree,2,2" ? 0 : i]))
-      .join("")}
-    ${xs.map((x, i) => edge([x, 209], switches[spec === "tree,2,2" ? 1 + Math.floor(i / 2) : i % switches.length]) + node([x, 209], "h" + (i + 1), "#0b806f")).join("")}
-    ${switches.map((s, i) => node(s, "s" + (i + 1), "#233651")).join("")}</svg>`;
-}
-function lab() {
-  const { enabled, installed, presets } = data.lab,
-    ready = enabled && installed;
-  const labels = {
-    "linear,4": "Linear · 4 hosts",
-    "single,4": "Single switch · 4 hosts",
-    "tree,2,2": "Tree · 4 hosts",
-  };
-  view.innerHTML =
-    heading(
-      "Netlab",
-      "Isolated userspace experiment · virtual time · no host interfaces",
-    ) +
-    `<div class="card"><div class="cardhead"><h2>Network topology</h2><div class="toolbar">
-    <select aria-label="Topology" ${busy ? "disabled" : ""}>${presets.map((p) => `<option ${p === selected ? "selected" : ""} value="${esc(p)}">${esc(labels[p])}</option>`).join("")}</select>
-    <button class="primary" id="run" ${busy || !ready ? "disabled" : ""}>${ico("play", 14)} ${busy ? "Running…" : "Run demo"}</button></div></div>
-    <div class="net">${diagram(selected)}</div><p class="space">Send ICMP, UDP and TCP traffic from h1 to h4, disconnect h4, verify the drop and reconnect.</p>
-    ${ready ? "" : `<div class="notice space">${installed ? "Start the console with --enable-lab to allow demos." : "Build Netlab in release mode and start the console as a regular user."}</div>`}</div>
-    <div id="labresult" class="space">${lastLab ? `<div class="card"><div class="cardhead"><h2>Netlab output</h2>${badge(lastLab.ok ? "VERIFIED" : "FAILED")}</div><pre>${esc(lastLab.output)}</pre></div>` : ""}</div>`;
-  $("select").onchange = (e) => {
-    selected = e.target.value;
-    lastLab = null;
-    lab();
-  };
-  $("#run").onclick = async () => {
-    if (busy || !ready) return;
-    busy = true;
-    lastLab = null;
-    lab();
-    try {
-      lastLab = await request("/api/demo/" + selected, "POST");
-    } catch {
-      lastLab = {
-        ok: false,
-        output: "The console could not complete the demo.",
-      };
-    } finally {
-      busy = false;
-      if (page() === "lab") lab();
-    }
-  };
-}
-const page = () => location.hash.slice(1).split("/")[0] || "overview";
+const page = () => location.hash.slice(1).split("/")[0] || "lab";
 function render() {
   if (!data) return;
   const p = page(),
@@ -346,25 +387,41 @@ function render() {
     location.hash = "overview";
     return;
   }
-  $("#section").textContent = pages[p];
+  $("#category").textContent = groupOf(p);
+  $("#section").innerHTML = ico("arrow", 13) + pages[p];
   document.title = pages[p] + " · Annulon";
-  document.querySelectorAll(".navitem").forEach((a) => {
+  document.querySelectorAll("nav .navitem").forEach((a) => {
     const active = a.hash === "#" + p;
     a.classList.toggle("active", active);
     if (active) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
   });
+  networkView.stop();
+  document.body.dataset.page = p;
   if (p === "overview") overview();
   if (p === "runs") run ? detail(run) : directory(false);
   if (p === "capabilities") directory(true);
   if (p === "agent") agent();
-  if (p === "lab") lab();
+  if (p === "lab") studioView.show();
+  if (p === "network") networkView.show();
+  if (p === "packets") captureView();
 }
-async function request(url, method = "GET") {
+async function request(url, method = "GET", payload) {
+  const binary = payload instanceof ArrayBuffer;
   const res = await fetch(url, {
     method,
-    headers: { "X-Annulon": "console" },
-    signal: AbortSignal.timeout(15000),
+    headers: {
+      "X-Annulon": "console",
+      ...(payload
+        ? {
+            "Content-Type": binary
+              ? "application/octet-stream"
+              : "application/json",
+          }
+        : {}),
+    },
+    body: binary ? payload : payload ? JSON.stringify(payload) : undefined,
+    signal: AbortSignal.timeout(24000),
   });
   if (!res.ok) throw Error("Request failed");
   return res.json();
@@ -376,7 +433,7 @@ async function refresh() {
   try {
     data = await request("/api/overview");
     $("#connection").innerHTML = '<i class="dot"></i>Local console';
-    $("#updated").textContent = "Read at " + new Date().toLocaleTimeString();
+    $("#updated").textContent = "Updated " + new Date().toLocaleTimeString();
     $("#alerts").innerHTML = data.issues
       .map((i) => `<div class="notice">${esc(i)}</div>`)
       .join("");
@@ -397,6 +454,11 @@ document.addEventListener("click", (e) => {
 });
 window.addEventListener("hashchange", () => {
   render();
+  view.focus({ preventScroll: true });
+  view.classList.remove("entered");
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => view.classList.add("entered")),
+  );
   window.scrollTo(0, 0);
 });
 $("[data-refresh]").onclick = refresh;
@@ -404,3 +466,55 @@ setInterval(() => {
   if (!document.hidden && page() === "agent" && data?.turns != null) refresh();
 }, 5000);
 refresh();
+
+// Files are decoded by this workstation's loopback service and never saved.
+function captureView() {
+  const ready = data.lab.enabled && data.lab.installed;
+  view.innerHTML =
+    heading(
+      "Packet inspector",
+      "Local PCAP and PCAPNG · Built-in decoder",
+      `<a class="swap" href="#lab">${ico("lab")} Topology studio</a>`,
+    ) +
+    `<div class="card empty filepanel">
+ <label class="filetarget">
+ <span class="emptyicon">${ico("packets", 32)}</span>
+ <strong>Open a saved capture</strong>
+ <span>${ready ? "PCAP or PCAPNG · Up to 2 MiB and 4,096 frames" : "Build Netlab and start the console with --enable-lab."}</span>
+ <span class="button">${ico("upload")} Choose file</span>
+ <input id="openpcap" aria-label="Open capture" type="file" accept=".pcap,.pcapng" ${ready ? "" : "disabled"}>
+ </label>
+ <p>${ico("lock", 14)} Decoded locally in memory. Only open authorized captures. Raw bytes may contain private data.</p>
+ <button id="forget" hidden>Clear capture</button>
+ </div><div id="inspection" class="below"></div>`;
+  const input = $("#openpcap"),
+    panel = $("#inspection");
+  $("#forget").onclick = captureView;
+  input.onchange = async () => {
+    const file = input.files[0];
+    if (!file) return;
+    panel.classList.remove("packets");
+    if (file.size < 24 || file.size > 2 * 1024 * 1024) {
+      panel.textContent = "Choose a complete capture within the size limit.";
+      input.value = "";
+      return;
+    }
+    input.disabled = true;
+    panel.textContent = "Reading capture…";
+    try {
+      const bytes = await file.arrayBuffer();
+      if (!input.isConnected) return;
+      const decoded = await request("/api/inspect", "POST", bytes);
+      if (!input.isConnected) return;
+      $(".filepanel").classList.add("opened");
+      $("#forget").hidden = false;
+      panel.classList.add("packets");
+      packetPanel(panel, decoded);
+    } catch {
+      panel.textContent = "Local packet inspection failed.";
+    } finally {
+      input.disabled = false;
+      input.value = "";
+    }
+  };
+}

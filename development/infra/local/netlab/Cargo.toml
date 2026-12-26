@@ -17,3 +17,5 @@ smoltcp = { version = "0.14", default-features = false, features = [
     "std", "medium-ethernet", "proto-ipv4", "auto-icmp-echo-reply",
     "socket-icmp", "socket-tcp", "socket-udp",
 ] }
+etherparse = { version = "0.19", default-features = false, features = ["std"] }
+serde_json = "1"

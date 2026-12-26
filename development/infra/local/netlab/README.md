@@ -62,6 +62,27 @@ stats
 exit
 ```
 
+## Studio and device configuration
+
+The [operator console](../console/README.md) provides a visual editor,
+configuration consoles and a built-in packet inspector. The native CLI
+accepts repeatable host addresses and a transport destination port.
+
+```text
+annulon-netlab --topo single,2 --address h1=192.0.2.1/24 --address h2=192.0.2.2/24 --service-port 65535 --run "h1 udp h2" --run forwarding --run stats
+```
+
+IPv4 assignments must be unique unicast host addresses. Initial prefixes are
+applied before traffic starts. The service port applies to TCP and UDP and
+must be in 1–65535. The default remains 8080. The forwarding command prints
+learned switch, MAC and peer triples. The isolated stack has no routes between
+different subnets.
+
+The standalone option `--inspect` reads a PCAP or PCAPNG stream from
+standard input, returns frame metadata and literal captured bytes in JSON
+and never opens an interface. Limits are 2 MiB and 4,096 frames. The
+console README describes block support, offline exports and data handling.
+
 ## Design an experiment
 
 | Option or command | Effect |

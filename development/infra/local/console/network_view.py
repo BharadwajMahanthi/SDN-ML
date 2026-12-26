@@ -1,0 +1,293 @@
+"""Read this workstation's OS tables. No network probes, name lookups or payloads."""
+
+from __future__ import annotations
+
+import ipaddress
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+from datetime import UTC, datetime
+from pathlib import Path
+
+# Bound each local tool separately and never include its diagnostics in the API.
+MAX_BYTES = 2 * 1024 * 1024
+MAX_ROWS = 512
+
+
+def _read(*args: str) -> str:
+    with subprocess.Popen(
+        args,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+    ) as p:
+        timer = threading.Timer(4, p.kill)
+        timer.start()
+        try:
+            data = p.stdout.read(MAX_BYTES + 1)
+            if len(data) > MAX_BYTES:
+                p.kill()
+                raise ValueError("output limit")
+            if p.wait() != 0:
+                raise OSError("collector unavailable")
+            return data.decode("utf-8")
+        finally:
+            timer.cancel()
+
+
+def _address(raw: str) -> str:
+    addr = ipaddress.ip_address(raw.split("%")[0])
+    return str(getattr(addr, "ipv4_mapped", None) or addr)
+
+
+def _mac_interfaces():
+    name = None
+    for line in _read("/sbin/ifconfig", "-a").splitlines():
+        if line and not line[0].isspace():
+            name = line.partition(":")[0]
+        elif name and (fields := line.split()) and fields[0] in ("inet", "inet6"):
+            yield name, fields[1]
+
+
+def _mac_sockets(text: str):
+    for line in text.splitlines():
+        if line.startswith("n") and "->" in line:
+            local, remote = line[1:].split("->", 1)
+            src, _, sport = local.rpartition(":")
+            dst, _, dport = remote.rpartition(":")
+            yield src.strip("[]"), int(sport), dst.strip("[]"), int(dport)
+
+
+def _linux(tool: str, *args: str) -> str:
+    for parent in ("/usr/sbin", "/usr/bin", "/sbin", "/bin"):
+        candidate = Path(parent) / tool
+        if candidate.is_file():
+            return _read(str(candidate), *args)
+    raise OSError("iproute2 missing")
+
+
+def _linux_sockets(text: str):
+    for line in text.splitlines():
+        local, remote = line.split()[-2:]
+        src, _, sport = local.rpartition(":")
+        dst, _, dport = remote.rpartition(":")
+        if dst not in ("*", "0.0.0.0", "[::]"):
+            yield src.strip("[]"), int(sport), dst.strip("[]"), int(dport)
+
+
+def _windows(table: str):
+    # Queries are constants and receive no user-supplied host, address or command.
+    queries = {
+        "interfaces": "Get-NetIPAddress | Select-Object InterfaceAlias,IPAddress",
+        "tcp": "Get-NetTCPConnection | Where-Object { $_.State -eq 'Established' } | Select-Object LocalAddress,LocalPort,RemoteAddress,RemotePort",
+        "neighbors": "Get-NetNeighbor | Where-Object { $_.State -notin 'Unreachable','Incomplete' } | Select-Object InterfaceAlias,IPAddress,LinkLayerAddress",
+    }
+    cmd = (
+        Path(os.environ["SystemRoot"])
+        / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    )
+    raw = _read(
+        str(cmd),
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        "$ErrorActionPreference='Stop';[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
+        "ConvertTo-Json -Compress -InputObject @(" + queries[table] + ")",
+    )
+    rows = json.loads(raw)
+    if type(rows) is not list:
+        raise ValueError("invalid inventory")
+    return rows
+
+
+def _connections(kind):
+    if sys.platform == "darwin":
+        flags = ("-iTCP", "-sTCP:ESTABLISHED") if kind == "tcp" else ("-iUDP",)
+        yield from _mac_sockets(_read("/usr/sbin/lsof", "-nP", *flags, "-Fn"))
+    elif sys.platform.startswith("linux"):
+        yield from _linux_sockets(
+            _linux(
+                "ss",
+                "-H",
+                "-n",
+                "-t" if kind == "tcp" else "-u",
+                "state",
+                "established",
+            )
+        )
+    elif sys.platform == "win32" and kind == "tcp":
+        for row in _windows("tcp"):
+            yield (
+                row["LocalAddress"],
+                row["LocalPort"],
+                row["RemoteAddress"],
+                row["RemotePort"],
+            )
+    else:
+        raise OSError("socket type unavailable")
+
+
+def _interfaces():
+    if sys.platform == "darwin":
+        yield from _mac_interfaces()
+    elif sys.platform.startswith("linux"):
+        for item in json.loads(_linux("ip", "-j", "addr", "show")):
+            for addr in item.get("addr_info", []):
+                yield item["ifname"], addr["local"]
+    elif sys.platform == "win32":
+        for item in _windows("interfaces"):
+            yield item["InterfaceAlias"], item["IPAddress"]
+    else:
+        raise OSError("unsupported OS")
+
+
+def _mac_cache(text: str, ipv6: bool):
+    for line in text.splitlines():
+        cols = line.split()
+        if ipv6:
+            if len(cols) >= 4 and not line.startswith("Neighbor"):
+                yield cols[2], cols[0], cols[1]
+        elif len(cols) >= 6 and cols[2] == "at" and cols[4] == "on":
+            yield cols[5], cols[1].strip("()"), cols[3]
+
+
+def _platform_cache():
+    if sys.platform == "win32":
+        for row in _windows("neighbors"):
+            yield row["InterfaceAlias"], row["IPAddress"], row["LinkLayerAddress"]
+    elif sys.platform.startswith("linux"):
+        for row in json.loads(_linux("ip", "-j", "neigh", "show")):
+            if row.get("lladdr") and not {"FAILED", "INCOMPLETE"}.intersection(
+                row.get("state", [])
+            ):
+                yield row["dev"], row["dst"], row["lladdr"]
+    else:
+        raise OSError("unsupported platform")
+
+
+def _unicast(mac: str) -> bool:
+    # Retain no hardware identifiers. A cached binding doesn't prove presence.
+    if not isinstance(mac, str) or not re.fullmatch(
+        r"(?i)[0-9a-f]{1,2}([:-][0-9a-f]{1,2}){5}", mac
+    ):
+        return False
+    octets = [int(b, 16) for b in re.split("[:-]", mac)]
+    return bool(any(octets)) and not octets[0] & 1
+
+
+def _usable(addr: str) -> bool:
+    ip = ipaddress.ip_address(addr)
+    return not (ip.is_unspecified or ip.is_loopback or ip.is_multicast)
+
+
+def network_snapshot() -> dict:
+    """Capture each source independently. Absence of a row cannot attest absence."""
+    issues = []
+
+    def collect(label, source):
+        try:
+            return list(source())
+        except (OSError, ValueError, IndexError, KeyError, TypeError, AttributeError):
+            issues.append(f"{label} unavailable or unreadable.")
+        return []
+
+    interfaces = collect("Interfaces", _interfaces)
+    streams = [
+        (*row, kind.upper())
+        for kind in ("tcp", "udp")
+        for row in collect(kind.upper() + " sockets", lambda k=kind: _connections(k))
+    ]
+    if sys.platform == "darwin":
+        neighbors = collect(
+            "IPv4 cache", lambda: _mac_cache(_read("/usr/sbin/arp", "-an"), False)
+        )
+        neighbors += collect(
+            "IPv6 cache", lambda: _mac_cache(_read("/usr/sbin/ndp", "-an"), True)
+        )
+    else:
+        neighbors = collect("Neighbor cache", _platform_cache)
+    return project(interfaces, streams, neighbors, issues)
+
+
+def project(interfaces, streams, neighbors, issues):
+    bindings = {}
+    cache = set()
+    flows = set()
+    skipped = 0
+    for name, raw in interfaces:
+        try:
+            addr = _address(raw)
+            if not isinstance(name, str) or not name or len(name) > 128:
+                raise ValueError("invalid interface name")
+            if _usable(addr):
+                bindings.setdefault(addr, set()).add(name)
+        except (ValueError, AttributeError):
+            skipped += 1
+    for name, raw, mac in neighbors:
+        if not _unicast(mac):
+            continue
+        try:
+            addr = _address(raw)
+            if (
+                _usable(addr)
+                and addr not in bindings
+                and isinstance(name, str)
+                and name
+            ):
+                cache.add((name, addr))
+        except (ValueError, AttributeError):
+            skipped += 1
+    for src, sport, dst, dport, protocol in streams:
+        try:
+            src, dst = _address(src), _address(dst)
+            if not _usable(dst) or dst in bindings:
+                continue
+            if (
+                type(sport) is not int
+                or type(dport) is not int
+                or not (0 < sport <= 65535 and 0 < dport <= 65535)
+            ):
+                raise ValueError("invalid port")
+            names = bindings.get(src, set())
+            interface = next(iter(names)) if len(names) == 1 else None
+            flows.add((src, sport, dst, dport, interface, protocol))
+        except (ValueError, AttributeError, TypeError):
+            skipped += 1
+    if skipped:
+        issues.append(f"{skipped} invalid address records skipped.")
+    if not bindings:
+        issues.append("No non-loopback interface addresses observed.")
+
+    def bounded(label, rows):
+        if len(rows) > MAX_ROWS:
+            issues.append(f"{label} limited to {MAX_ROWS} of {len(rows)} rows.")
+        return sorted(rows)[:MAX_ROWS]
+
+    return {
+        "observed_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "platform": sys.platform,
+        "issues": issues,
+        "interfaces": [
+            {"name": n, "address": a}
+            for n, a in bounded(
+                "Addresses", [(n, a) for a, v in bindings.items() for n in v]
+            )
+        ],
+        "neighbors": [
+            {"interface": n, "address": a} for n, a in bounded("Neighbors", cache)
+        ],
+        "connections": [
+            {
+                "local": src,
+                "local_port": sp,
+                "peer": dst,
+                "peer_port": dp,
+                "interface": n,
+                "protocol": proto,
+            }
+            for src, sp, dst, dp, n, proto in bounded("Connections", flows)
+        ],
+    }

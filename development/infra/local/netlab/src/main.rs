@@ -3,6 +3,7 @@
 mod capture;
 mod fabric;
 mod host;
+mod inspect;
 mod topology;
 mod traffic;
 
@@ -15,16 +16,25 @@ use std::path::PathBuf;
 use topology::{Topology, edge, parse_edge};
 use traffic::{DEFAULT_TRANSFER, Flow, FlowError};
 
-const HELP: &str = "nodes | net | links | stats | pingall | demo | exit
+const HELP: &str = "nodes | net | links | stats | forwarding | pingall | demo | exit
 h1 ping h2 | h1 udp h2 | h1 tcp h2 [bytes]
 link h1 s1 up|down | delay h1 s1 <1..10 ms> | rate h1 s1 <1..1000 Mbps>";
 
 #[derive(Parser)]
 #[command(version, about="Native, isolated Ethernet lab. Without --run, read commands from stdin.", after_help=HELP)]
 struct Options {
+    /// Read a bounded offline PCAP/PCAPNG from stdin and print JSON.
+    #[arg(long, exclusive = true)]
+    inspect: bool,
     /// single,N | linear,N | tree,DEPTH,FANOUT | links,h1-s1,s1-h2,...
     #[arg(long, default_value = "single,4")]
     topo: String,
+    /// Assign one lab host an IPv4 prefix. Repeat for additional hosts.
+    #[arg(long)]
+    address: Vec<String>,
+    /// UDP and TCP destination port inside the isolated lab.
+    #[arg(long,default_value_t=traffic::DEFAULT_SERVICE_PORT,value_parser=clap::value_parser!(u16).range(1..))]
+    service_port: u16,
     /// One-way delay per link in virtual milliseconds.
     #[arg(long,default_value_t=1,value_parser=clap::value_parser!(i64).range(1..=10))]
     delay: i64,
@@ -41,7 +51,25 @@ struct Options {
 
 fn main() -> Result<()> {
     let args = Options::parse();
+    if args.inspect {
+        println!("{}", inspect::decode(io::stdin().lock())?);
+        return Ok(());
+    }
     let mut lab = Lab::new(Topology::build(&args.topo)?, args.delay);
+    lab.service_port = args.service_port;
+    let mut configured = std::collections::BTreeSet::new();
+    for setting in args.address {
+        let (name, cidr) = setting
+            .split_once('=')
+            .ok_or_else(|| anyhow::anyhow!("use h1=IPv4/prefix"))?;
+        let node = name.parse()?;
+        ensure!(configured.insert(node), "duplicate assignment");
+        lab.host(node)?.configure(cidr)?;
+    }
+    let mut unique = std::collections::BTreeSet::new();
+    for h in lab.hosts.values() {
+        ensure!(unique.insert(h.ip), "duplicate IPv4 address");
+    }
     if let Some(path) = args.capture {
         let pair = args.tap.as_deref().map(parse_edge).transpose()?;
         if let Some(p) = pair {
@@ -105,6 +133,7 @@ fn command(lab: &mut Lab, line: &str) -> Result<bool> {
             links(lab);
         }
         ["links"] => links(lab),
+        ["forwarding"] => lab.forwarding_table(),
         ["stats"] => {
             println!(
                 "{} virtual ms, {} frames emitted by hosts",

@@ -43,6 +43,7 @@ pub struct Lab {
     pub links: BTreeMap<Edge, Link>,
     pub now: i64,
     pub emitted: u64,
+    pub service_port: u16,
     ports: Topology,
     learned: BTreeMap<(Node, EthernetAddress), Node>,
     pending: BTreeMap<i64, Vec<Transit>>,
@@ -76,6 +77,7 @@ impl Lab {
             links,
             now: 0,
             emitted: 0,
+            service_port: crate::traffic::DEFAULT_SERVICE_PORT,
             ports,
             learned: BTreeMap::new(),
             pending: BTreeMap::new(),
@@ -170,6 +172,12 @@ impl Lab {
             }
         }
         Ok(())
+    }
+
+    pub fn forwarding_table(&self) {
+        for ((switch, mac), peer) in &self.learned {
+            println!("learned {switch} {mac} {peer}");
+        }
     }
 
     pub fn step(&mut self) -> Result<()> {

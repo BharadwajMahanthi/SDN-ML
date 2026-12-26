@@ -1,0 +1,211 @@
+"use strict";
+const networkView = (() => {
+  const ids = new Map();
+  let version = 0,
+    timer = null,
+    paused = false,
+    showAddresses = false,
+    watch = [],
+    latest = null;
+  const period = 3000;
+  function stop() {
+    version++;
+    clearTimeout(timer);
+    latest = null;
+    ids.clear();
+  }
+  function matching(...values) {
+    return values.some((value) => watch.includes(String(value).toLowerCase()));
+  }
+  function paint() {
+    const {
+      interfaces,
+      neighbors,
+      connections,
+      observed_at,
+      issues,
+      platform,
+    } = latest;
+    if (ids.size > 4096) ids.clear();
+    const label = (ip) => {
+      if (!ip) return "—";
+      if (showAddresses) return esc(ip);
+      if (!ids.has(ip)) ids.set(ip, "Address " + (ids.size + 1));
+      return ids.get(ip);
+    };
+    const groups = new Map();
+    function group(name) {
+      if (!groups.has(name))
+        groups.set(name, { addresses: [], peers: new Map() });
+      return groups.get(name);
+    }
+    function peer(name, ip) {
+      const { peers } = group(name);
+      if (!peers.has(ip)) peers.set(ip, { ip, cached: false, flows: [] });
+      return peers.get(ip);
+    }
+    for (const i of interfaces) group(i.name).addresses.push(i.address);
+    for (const n of neighbors) peer(n.interface, n.address).cached = true;
+    for (const c of connections) peer(c.interface, c.peer).flows.push(c);
+    const watched = (c) =>
+      matching(c.peer, c.local, c.peer_port, c.local_port, c.protocol);
+    const hits = connections.filter(watched).length;
+    const unique = new Set(connections.map((c) => c.peer)).size;
+    const groupsSorted = [...groups].sort(
+      (a, b) => b[1].peers.size - a[1].peers.size,
+    );
+    $("#nettime").textContent =
+      `${paused ? "Paused" : "Observed"} · ${new Date(observed_at).toLocaleTimeString()} · ${platform}`;
+    $("#netissue").innerHTML = issues
+      .map((s) => `<p class="warn">${esc(s)}</p>`)
+      .join("");
+    $("#counts").innerHTML = [
+      [groups.size - Number(groups.has(null)), "Interfaces in view"],
+      [neighbors.length, "Cached neighbors"],
+      [unique, "Remote addresses"],
+      [connections.length, "Connected sockets"],
+      [hits, "Watched sockets"],
+    ]
+      .map(([n, k]) => `<div><strong>${n}</strong>${k}</div>`)
+      .join("");
+    const rows = groupsSorted
+      .map(([name, group]) => {
+        const peers = [...group.peers.values()];
+        return `<div class="branch"><div class="adapter ${group.addresses.some((a) => matching(a)) ? "watch" : ""}"><b>${ico("server")} ${esc(name ?? "Unresolved")}</b><small>${group.addresses.map(label).join(" · ") || "No bound address"}</small></div>
+ <div class="peers">${
+   peers
+     .map((p) => {
+       const active = p.flows.length > 0;
+       return `<div class="peer ${active ? "active" : ""} ${matching(p.ip) || p.flows.some(watched) ? "watch" : ""}"><b>${label(p.ip)}</b>
+ <small>${p.cached ? "Neighbor cache" : ""}${p.cached && active ? " · " : ""}${active ? [...new Set(p.flows.map((c) => c.protocol))].join(" + ") + " × " + p.flows.length : ""}</small></div>`;
+     })
+     .join("") || "<small>No peers observed</small>"
+ }</div></div>`;
+      })
+      .join("");
+    $("#netgraph").innerHTML =
+      `<div class="machine">${ico("network", 23)} This host</div>${rows || "<p>No network records available</p>"}`;
+    $("#sockets").innerHTML = table(
+      [
+        "Protocol",
+        "Local address",
+        "Port",
+        "Remote address",
+        "Port",
+        "Interface",
+      ],
+      connections
+        .map(
+          (c) =>
+            `<tr class="${watched(c) ? "watch" : ""}"><td>${esc(c.protocol)}</td><td>${label(c.local)}</td><td>${c.local_port}</td><td>${label(c.peer)}</td><td>${c.peer_port}</td><td>${esc(c.interface ?? "Unresolved")}</td></tr>`,
+        )
+        .join(""),
+    );
+    $("#cacheinfo").textContent = neighbors.length
+      ? "Cached addresses can be stale or refer to the same device."
+      : "No usable neighbor bindings returned. Other devices may still be connected.";
+  }
+  function show() {
+    const active = version;
+    view.innerHTML = heading(
+      "Live network",
+      "Passive OS snapshots  ·  Established TCP and connected UDP  ·  Neighbor cache",
+      `<a class="swap" href="#lab">${ico("lab")} Topology studio ${ico("arrow", 13)}</a>`,
+    );
+    if (!data.network_enabled) {
+      view.insertAdjacentHTML(
+        "beforeend",
+        `<section class="controls"><div><h3>Network visibility is off</h3><p>Enable this view only on a trusted single-user computer. It reads local socket and neighbor tables.</p><pre>python3 development/infra/local/console serve --enable-lab --enable-network</pre></div></section>`,
+      );
+      return;
+    }
+    paused = false;
+    view.insertAdjacentHTML(
+      "beforeend",
+      `<div class="workbench"><div class="toolrow">
+ <span id="nettime">Reading local tables…</span><button id="pause">Pause</button><button id="reveal">${showAddresses ? "Mask" : "Show"} addresses</button>
+ <div class="righttools"><label for="watch">Watchlist</label><input id="watch" type="text" maxlength="512" placeholder="IPs, ports, TCP or UDP" value="${esc(watch.join(", "))}"><button id="applywatch">Apply</button></div></div>
+ <div id="netissue" role="status"></div><div id="counts"></div>
+ <div class="netlegend"><span>Logical associations</span><span>Connected peer</span><span>Cached only</span><span>Watchlist</span></div>
+ <div id="netgraph" class="board"></div>
+ <div class="netnotes"><p id="cacheinfo"></p><p>Refreshes 3 seconds after each read. Cached entries do not establish presence. A single host cannot see all switches, other clients’ traffic, short flows or unconnected datagrams.</p></div></div>
+ <div class="resultbox below"><h3>Socket table</h3><div id="sockets"></div></div>`,
+    );
+    async function update() {
+      if (version !== active || paused) return;
+      if (!document.hidden) {
+        try {
+          const r = await request("/api/network");
+          if (version !== active || paused) return;
+          latest = r;
+          paint();
+        } catch {
+          if (version !== active || paused) return;
+          $("#netissue").textContent =
+            "Snapshot failed. Previous observations are stale.";
+          $("#nettime").textContent = "Stale";
+        }
+      }
+      if (active === version && !paused) timer = setTimeout(update, period);
+    }
+    $("#pause").onclick = () => {
+      if (paused) {
+        stop();
+        show();
+        return;
+      }
+      paused = true;
+      clearTimeout(timer);
+      $("#pause").textContent = "Resume";
+      $("#nettime").textContent = "Paused · last snapshot";
+      if (latest) paint();
+    };
+    $("#reveal").onclick = () => {
+      showAddresses = !showAddresses;
+      $("#reveal").textContent =
+        (showAddresses ? "Mask" : "Show") + " addresses";
+      if (latest) paint();
+    };
+    $("#applywatch").onclick = () => {
+      const input = $("#watch");
+      const next = [
+        ...new Set(
+          input.value
+            .toLowerCase()
+            .split(/[,\s]+/)
+            .filter(Boolean),
+        ),
+      ];
+      const valid = (v) => {
+        if (["tcp", "udp"].includes(v)) return true;
+        if (/^\d+$/.test(v)) return +v <= 65535;
+        if (!/^[\da-f:.]+$/.test(v) || !/[.:]/.test(v)) return false;
+        try {
+          return (
+            new URL(
+              "http://" + (v.includes(":") ? "[" + v + "]" : v),
+            ).hostname.replace(/[\[\]]/g, "") === v
+          );
+        } catch {
+          return false;
+        }
+      };
+      if (!next.every(valid)) {
+        input.setCustomValidity(
+          "Use canonical IP addresses, numeric ports (0–65535), TCP or UDP.",
+        );
+        input.reportValidity();
+        return;
+      }
+      input.setCustomValidity("");
+      watch = next;
+      if (latest) paint();
+    };
+    $("#watch").oninput = (e) => e.target.setCustomValidity("");
+    $("#watch").onkeydown = (e) => {
+      if (e.key === "Enter") $("#applywatch").click();
+    };
+    update();
+  }
+  return { show, stop };
+})();

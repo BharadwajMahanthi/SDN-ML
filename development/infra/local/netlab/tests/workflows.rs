@@ -149,3 +149,56 @@ fn stdin_scripts_are_repeatable() {
     let text = output(child.wait_with_output().unwrap());
     assert_eq!(text.matches("delivered").count(), 2);
 }
+
+#[test]
+fn configured_addresses_affect_reachability_and_invalid_configuration_is_rejected() {
+    let invoke = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_annulon-netlab"))
+            .args(["--topo", "single,2"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let run = invoke(&[
+        "--address",
+        "h1=192.0.2.1/24",
+        "--address",
+        "h2=192.0.2.2/24",
+        "--service-port",
+        "65535",
+        "--run",
+        "h1 udp h2",
+        "--run",
+        "h1 tcp h2",
+        "--run",
+        "forwarding",
+    ]);
+    assert!(run.status.success());
+    let output = String::from_utf8(run.stdout).unwrap();
+    assert_eq!(output.matches("delivered").count(), 2);
+    assert_eq!(output.matches("learned s1").count(), 2);
+    let mismatch = invoke(&["--address", "h1=192.0.2.1/24", "--run", "h1 ping h2"]);
+    assert!(!mismatch.status.success());
+    assert!(String::from_utf8_lossy(&mismatch.stdout).contains("timeout"));
+    for bad in [
+        "h3=192.0.2.3/24",
+        "h1=10.0.0.2/24",
+        "h1=192.0.2.255/24",
+        "h1=0.0.0.0/0",
+        "s1=192.0.2.1/24",
+        "h1=127.0.0.2/24",
+    ] {
+        assert!(
+            !invoke(&["--address", bad, "--run", "stats"])
+                .status
+                .success()
+        );
+    }
+    for invalid in ["0", "65536"] {
+        assert!(
+            !invoke(&["--service-port", invalid, "--run", "stats"])
+                .status
+                .success()
+        )
+    }
+}

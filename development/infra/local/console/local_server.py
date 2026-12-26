@@ -1,70 +1,36 @@
 """Loopback-only GUI with a fixed read surface and optional local lab."""
 
 import json
-import os
-import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 from evidence import snapshot
+from lab_runner import TOPOLOGIES, demo, executable, experiment
+from network_view import network_snapshot
+from packets import MAX_CAPTURE, dissect
 
 HERE = Path(__file__).resolve().parent
-TOPOLOGIES = ("linear,4", "single,4", "tree,2,2")
 ASSETS = {
     "/": ("index.html", "text/html"),
     "/console.css": ("console.css", "text/css"),
+    "/packets.js": ("packets.js", "text/javascript"),
+    "/packets.css": ("packets.css", "text/css"),
+    "/terminal.js": ("terminal.js", "text/javascript"),
+    "/studio.js": ("studio.js", "text/javascript"),
+    "/network.js": ("network.js", "text/javascript"),
+    "/studio.css": ("studio.css", "text/css"),
     "/console.js": ("console.js", "text/javascript"),
 }
 
 
-def executable() -> Path | None:
-    binary = (
-        HERE.parent
-        / "netlab/target/release"
-        / ("annulon-netlab.exe" if os.name == "nt" else "annulon-netlab")
-    )
-    if (
-        binary.resolve() != binary
-        or not binary.is_file()
-        or not os.access(binary, os.X_OK)
-    ):
-        return None
-    if hasattr(os, "geteuid") and os.geteuid() == 0:
-        return None
-    return binary
-
-
-def demo(topology: str) -> dict:
-    binary = executable()
-    if binary is None or topology not in TOPOLOGIES:
-        return {
-            "ok": False,
-            "output": "Choose an installed, unprivileged Netlab preset.",
-        }
-    try:
-        proc = subprocess.run(
-            [str(binary), "--topo", topology, "--run", "demo", "--run", "stats"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            cwd=binary.parent,
-            timeout=10,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return {"ok": False, "output": "Netlab unavailable or timed out."}
-    output = proc.stdout.decode("utf-8", "replace").strip()
-    if (
-        not output
-        or len(output) > 8192
-        or any(not (c.isprintable() or c in "\r\n") for c in output)
-    ):
-        return {"ok": False, "output": "Netlab returned no usable output."}
-    return {"ok": proc.returncode == 0, "output": output, "exit_code": proc.returncode}
-
-
-def server(root: Path, report: Path | None, port: int, enable_lab: bool) -> HTTPServer:
+def server(
+    root: Path,
+    report: Path | None,
+    port: int,
+    enable_lab: bool,
+    enable_network: bool = False,
+) -> HTTPServer:
     class Handler(BaseHTTPRequestHandler):
         timeout = 3
         server_version = "Annulon"
@@ -101,21 +67,32 @@ def server(root: Path, report: Path | None, port: int, enable_lab: bool) -> HTTP
                 "none",
             ):
                 return False
-            if api and self.headers.get("X-Annulon") != "console":
+            if api and self.headers.get_all("X-Annulon") != ["console"]:
                 return False
             if self.command == "POST" or "Origin" in self.headers:
                 return self.headers.get_all("Origin") == [f"http://{expected}"]
             return True
 
         def do_GET(self):
-            if not self.allowed(api=self.path == "/api/overview"):
+            if not self.allowed(api=self.path in ("/api/overview", "/api/network")):
                 return self.reply(403)
             if self.path in ASSETS:
                 file, mime = ASSETS[self.path]
                 return self.reply(200, (HERE / file).read_bytes(), mime)
+            if self.path == "/api/network":
+                if not enable_network:
+                    return self.reply(403)
+                result = network_snapshot()
+                if result["issues"]:
+                    print(
+                        f"Network snapshot has {len(result['issues'])} collection warnings",
+                        flush=True,
+                    )
+                return self.reply(200, json.dumps(result).encode(), "application/json")
             if self.path != "/api/overview":
                 return self.reply(404)
             data = snapshot(root, report)
+            data["network_enabled"] = enable_network
             data["lab"] = {
                 "enabled": enable_lab,
                 "installed": bool(executable()),
@@ -126,6 +103,47 @@ def server(root: Path, report: Path | None, port: int, enable_lab: bool) -> HTTP
         def do_POST(self):
             if not enable_lab or not self.allowed(api=True):
                 return self.reply(403)
+            if self.path in ("/api/experiment", "/api/inspect"):
+                inspect = self.path == "/api/inspect"
+                lengths = self.headers.get_all("Content-Length", [])
+                limit = MAX_CAPTURE if inspect else 16384
+                required_type = (
+                    "application/octet-stream" if inspect else "application/json"
+                )
+                if (
+                    "Transfer-Encoding" in self.headers
+                    or len(lengths) != 1
+                    or self.headers.get_all("Content-Type") != [required_type]
+                    or not lengths[0].isascii()
+                    or not lengths[0].isdecimal()
+                    or len(lengths[0]) > 7
+                    or not 1 <= int(lengths[0]) <= limit
+                ):
+                    return self.reply(400)
+                try:
+                    raw = self.rfile.read(int(lengths[0]))
+                    if len(raw) != int(lengths[0]):
+                        return self.reply(400)
+                    if inspect:
+                        engine = executable()
+                        if engine is None:
+                            return self.reply(503)
+                        decoded = dissect(engine, raw)
+                        print(
+                            f"Offline inspection ok={'packets' in decoded}", flush=True
+                        )
+                        return self.reply(
+                            200, json.dumps(decoded).encode(), "application/json"
+                        )
+                    spec = json.loads(raw.decode("utf-8"))
+                    result = experiment(spec)
+                except (ValueError, RecursionError, TimeoutError):
+                    return self.reply(400)
+                print(
+                    f"Netlab {spec['mode']} nodes={len(spec['nodes'])} ok={result['ok']}",
+                    flush=True,
+                )
+                return self.reply(200, json.dumps(result).encode(), "application/json")
             if (
                 self.headers.get("Content-Length", "0") != "0"
                 or "Transfer-Encoding" in self.headers
@@ -142,9 +160,15 @@ def server(root: Path, report: Path | None, port: int, enable_lab: bool) -> HTTP
     return HTTPServer(("127.0.0.1", port), Handler)
 
 
-def serve(root: Path, report: Path | None, port: int, enable_lab: bool) -> int:
+def serve(
+    root: Path,
+    report: Path | None,
+    port: int,
+    enable_lab: bool,
+    enable_network: bool = False,
+) -> int:
     try:
-        with server(root, report, port, enable_lab) as http:
+        with server(root, report, port, enable_lab, enable_network) as http:
             print(
                 f"Annulon  http://127.0.0.1:{http.server_port}/   Ctrl+C to stop",
                 flush=True,

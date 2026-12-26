@@ -6,7 +6,10 @@ import sys
 from pathlib import Path
 
 from evidence import RUNS, snapshot
-from local_server import TOPOLOGIES, demo, serve
+from lab_runner import TOPOLOGIES, demo, executable
+from local_server import serve
+from network_view import network_snapshot
+from packets import inspect_file
 
 
 def main() -> int:
@@ -28,6 +31,15 @@ def main() -> int:
     commands.add_parser("lab", help="run the native Netlab demo").add_argument(
         "--topology", choices=TOPOLOGIES, default="linear,4"
     )
+    inspect = commands.add_parser(
+        "inspect", help="create a private offline HTML packet inspector"
+    )
+    inspect.add_argument("capture", type=Path)
+    inspect.add_argument("html", type=Path)
+    commands.add_parser(
+        "network",
+        help="one passive OS network snapshot (local addresses and TCP peers)",
+    )
     web = commands.add_parser("serve", help="serve the console on IPv4 loopback")
     web.add_argument(
         "--port", type=int, default=0, help="default asks the OS for a free port"
@@ -38,7 +50,32 @@ def main() -> int:
     web.add_argument(
         "--enable-lab", action="store_true", help="allow the built-in userspace demos"
     )
+    web.add_argument(
+        "--enable-network", action="store_true", help="allow local OS network snapshots"
+    )
     args = parser.parse_args()
+    if args.command == "inspect":
+        try:
+            engine = executable()
+            if not engine:
+                parser.error(
+                    "Build Netlab in release mode first and use a regular account."
+                )
+            count = inspect_file(engine, args.capture, args.html)
+        except ValueError as exc:
+            parser.error(str(exc))
+        except OSError:
+            parser.error("Cannot read capture or create new HTML file.")
+        print(
+            json.dumps({"frames": count})
+            if args.json
+            else f"{count} frames. The private report contains raw bytes."
+        )
+        return 0
+    if args.command == "network":
+        record = network_snapshot()
+        print(json.dumps(record, indent=None if args.json else 2))
+        return 1 if record["issues"] else 0
     root = next(
         (
             p
@@ -56,7 +93,7 @@ def main() -> int:
     if args.command == "serve":
         if not 0 <= args.port <= 65535:
             parser.error("Expected a port from 0 to 65535")
-        return serve(root, args.report, args.port, args.enable_lab)
+        return serve(root, args.report, args.port, args.enable_lab, args.enable_network)
 
     data = snapshot(root, getattr(args, "report", None))
     if args.command == "show":

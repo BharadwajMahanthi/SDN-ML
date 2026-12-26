@@ -1,0 +1,120 @@
+.packets {
+  min-width: 0;
+  grid-column: 1/-1;
+  color: #cee0ed;
+  background: #101725;
+  border: 1px solid #243043;
+  border-radius: 10px;
+  overflow: hidden;
+  padding: 15px;
+  font: 13px/1.5 system-ui;
+}
+.packets .packethead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 4px 0 12px;
+}
+.packethead h3 {
+  margin: 0;
+  color: #f0f8ff;
+  font-size: 15px;
+}
+.packethead span {
+  color: #a7bfd2;
+}
+.packethead input {
+  margin-left: auto;
+  background: #0b121e;
+  color: #fff;
+  border: 1px solid #405469;
+  padding: 8px 10px;
+  border-radius: 6px;
+  width: min(100%, 248px);
+  min-width: 0;
+}
+.packetlist {
+  max-height: 285px;
+  overflow: auto;
+}
+.packetlist table {
+  border-spacing: 0;
+  width: 100%;
+  text-align: left;
+  border-collapse: separate;
+  white-space: nowrap;
+}
+.packetlist th,
+.packetlist td {
+  font:
+    12px/1.6 ui-monospace,
+    monospace;
+  padding: 7px 11px;
+  border: none;
+  color: inherit;
+  text-align: left;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.packetlist th {
+  position: sticky;
+  top: 0;
+  background: #192436;
+}
+.packetlist tbody tr {
+  cursor: pointer;
+  background: #0b121e;
+}
+.packetlist tbody tr:nth-child(even) {
+  background: #101a2b;
+}
+.packetlist tbody tr:hover,
+.packetlist tbody tr.picked {
+  background: #1d3862;
+  color: #b4d3ff;
+}
+.frame {
+  margin-top: 14px;
+}
+.frame .packethead {
+  padding-bottom: 5px;
+}
+.layers {
+  color: #70e2d4;
+}
+.frame pre {
+  white-space: pre;
+  overflow: auto;
+  max-height: 300px;
+  margin: 10px 0 0;
+  background: #080e18;
+  padding: 12px;
+  color: #ccdfec;
+  font:
+    12px/1.65 ui-monospace,
+    monospace;
+}
+
+.packetlist .picked td:first-child {
+  box-shadow: inset 3px 0 #82b5ff;
+}
+.packetlist tr:focus-visible {
+  outline: 2px solid #9fc5ff;
+  outline-offset: -2px;
+}
+.packetlist tbody tr {
+  scroll-margin-top: 36px;
+}
+@media (max-width: 660px) {
+  .packethead input {
+    width: 100%;
+    margin-left: 0;
+  }
+  .packets {
+    padding: 10px;
+  }
+  .packets .packethead {
+    gap: 7px;
+  }
+}

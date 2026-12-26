@@ -10,7 +10,7 @@ use smoltcp::{
 use crate::{fabric::Lab, topology::Node};
 
 const DATA: &[u8] = b"annulon-netlab";
-const SERVER: u16 = 8080;
+pub const DEFAULT_SERVICE_PORT: u16 = 8080;
 const CLIENT: u16 = 49152;
 const TIMEOUT_MS: i64 = 2000;
 pub const MAX_TRANSFER: usize = 1024 * 1024;
@@ -110,10 +110,11 @@ impl Lab {
         let buffer = || udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY], vec![0; 128]);
         let mut sender = udp::Socket::new(buffer(), buffer());
         let mut receiver = udp::Socket::new(buffer(), buffer());
-        receiver.bind(SERVER)?;
+        let port = self.service_port;
+        receiver.bind(port)?;
         sender.bind(CLIENT)?;
         let source = self.host(a)?.ip;
-        sender.send_slice(DATA, (self.host(b)?.ip, SERVER))?;
+        sender.send_slice(DATA, (self.host(b)?.ip, port))?;
         self.host(a)?.sockets.add(sender);
         let handle = self.host(b)?.sockets.add(receiver);
         for _ in 0..TIMEOUT_MS {
@@ -136,8 +137,9 @@ impl Lab {
         let mut client = tcp::Socket::new(buffer(), buffer());
         let mut server = tcp::Socket::new(buffer(), buffer());
         let peer = self.host(b)?.ip;
-        server.listen(SERVER)?;
-        client.connect(self.host(a)?.interface.context(), (peer, SERVER), CLIENT)?;
+        let port = self.service_port;
+        server.listen(port)?;
+        client.connect(self.host(a)?.interface.context(), (peer, port), CLIENT)?;
         let sender = self.host(a)?.sockets.add(client);
         let receiver = self.host(b)?.sockets.add(server);
         let data: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
