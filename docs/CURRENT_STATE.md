@@ -1940,3 +1940,44 @@ inbound flood detection are registered `NOT_IMPLEMENTED`. No code exists
 for any of them. ADR-063 also records the owner's verification rule:
 probes and verification scripts are written fresh each round; the
 regression and known-failure suites are kept and tested by mutation.
+
+### First suite rotation (ADR-063): the in-kernel contract suite
+
+The owner's rule is that suites are rotated, including regression
+suites: rewritten stronger, old one deleted. Procedure in ADR-063.
+
+`test_inkernel_conformance.py` was deleted and replaced by
+`test_inkernel_contract.py`, written from the requirement and the
+fixtures' metadata.
+
+| Measured alone, `tools/mutate.py` | old suite | new suite |
+|---|---|---|
+| `bsm/sensor.py` | 40 of 66 killed | 55 of 66 killed |
+| `bsm/auditpipe.py` | 11 of 38 killed | 13 of 38 killed before the bound test was added |
+| `inkernel.py` | 3 of 3 | 3 of 3 |
+
+Every `sensor.py` mutant the new suite misses, the old one missed too.
+Combined with the unrotated suites: `sensor.py` 66 of 66;
+`auditpipe.py` 36 of 38, the two survivors being the two already named.
+One regression was caught by the procedure and repaired before commit:
+the first draft dropped the bound on kept decode-failure detail.
+
+What changed in kind: the kernel is a model whose counters follow
+submitted records; the sensor is built through its public constructor on
+a borrowed descriptor; attestation is checked over all 256 states
+against an independent oracle; streams are generated from seeds and cut
+at arbitrary byte boundaries; the registry is compared with
+`docs/capabilities.json`; the adapter's source is parsed for
+audit-configuration calls.
+
+What it found: KF-123 (health raised on a half-readable pipe, fixed) and
+KF-124 (errno numbering, HYPOTHESIS). Two of its own first-draft
+assertions were wrong — an assumed pid and an assumed outcome — and were
+corrected from the fixture generator's metadata, not from the sensor's
+output.
+
+Not rotated yet: every other suite in the repository. Rotation is one
+suite at a time under the procedure; no schedule is claimed here.
+
+**Run 5** additionally connects to a closed port and records the raw
+return status, to settle KF-124.

@@ -1529,17 +1529,30 @@ the audit pipe. Each pack needs a real counterpart per platform.
 - *Overclaiming.* Each capability is per-platform and per-profile; none
   inherits another's status.
 
-**Verification rule added by the owner (2026-12-26).** Verification
-scripts are not trusted because they passed before. For every live or
-adversarial verification round, the checks are written fresh for that
-round and independently of the previous round's, and a check that a newer
-one fully supersedes is deleted rather than kept alongside it. This is
-applied to *probes and verification scripts*. It is deliberately **not**
-applied to the regression suite and the known-failure family tests:
-deleting those would remove the only guard against every defect in
-`docs/KNOWN_FAILURES.md` returning, which is the opposite of the intent.
-Their independence is tested by mutation, not by rewriting. The owner can
-overrule this reading.
+**Verification rule set by the owner (2026-12-26).** No suite is
+trusted because it passed before, and none is kept indefinitely. Suites
+are rotated: rewritten from the requirement with stronger cases and more
+exploration, and the old one deleted. This applies to the regression
+suites as well as to probes. An earlier draft of this ADR exempted the
+regression suites; the owner overruled that, and the first rotation
+showed why — the replacement found a crash the old suite had never
+reached (KF-123).
+
+Rotation must not open a window with weaker coverage, so it follows a
+fixed procedure and the deletion is the last step:
+
+1. Measure the old suite alone with `tools/mutate.py` and record its
+   survivors.
+2. Write the new suite from the requirement and the fixtures' own
+   metadata, not from the old suite's assertions.
+3. Measure the new suite alone. It replaces the old one only if every
+   mutant it misses is one the old suite also missed, and it kills more.
+4. Delete the old suite, then re-measure the combined result.
+5. Record the rotation, the two measurements and anything the new suite
+   found in `docs/CURRENT_STATE.md`.
+
+Every known-failure family must still have a test after a rotation;
+losing one is a regression of the rule, not an application of it.
 
 **Migration.** None; additive. Sequenced after the macOS tier of
 `NETWORK_TELEMETRY_INKERNEL`, which the owner asked to finish first, and

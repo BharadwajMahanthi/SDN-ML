@@ -3237,3 +3237,61 @@ actually are.
 **Family.** KF-56 / KF-119. The generalisation: every stage between the
 kernel and the finding that can discard an event must be able to
 withdraw the attestation, not only the stage that owns a counter.
+
+### KF-123 — the health report of a degraded pipe raised instead of reporting
+
+**Found by.** The first suite rotation under ADR-063, not by a live run.
+
+**What happened.** `AuditPipeStats.loss_is_measurable` tested the drop
+counter alone. `known_loss` needs the truncate counter as well and raises
+when it is missing. A pipe that answered one ioctl and refused the other
+was therefore declared measurable, and `health()` then raised
+`ValueError` from inside the health report.
+
+**Consequence.** The state in which the sensor most needs to say
+"degraded" was the state in which asking it crashed. Whether that
+surfaced as a dead agent loop or a swallowed exception depends on the
+caller; neither is a health report.
+
+**Why the old suite missed it.** Its double set drops and truncates
+together from one flag, so the mixed state was unreachable — KF-119's
+cause again. The replacement enumerates every combination of running,
+inserts, drops, truncates and decode errors (256 states) against an
+oracle written from the requirement, and the first run failed here.
+
+**Fix.** `loss_is_measurable` requires both counters.
+
+**Family.** KF-56 / KF-119: a double that cannot reach a state the real
+component can. The generalisation: where a health predicate depends on
+several independently failing inputs, the test is the product of their
+states, not a sample of it.
+
+### KF-124 — HYPOTHESIS: connect failures are numbered in BSM errnos, and the outcome table is keyed on Darwin's
+
+**Status: HYPOTHESIS.** Measured by REF-MAC run 5.
+
+**Observation.** The sensor maps a connect record's return status to an
+outcome with a table keyed on Darwin errno values: 61 refused, 60 timed
+out, 65 and 51 unreachable, 35 and 36 pending. Apple's libbsm, asked
+directly on this host, converts those to different numbers before
+writing a return token: 61→146, 60→145, 65→148, 36→150, 35→11. In BSM's
+numbering 61 is `ENODATA`.
+
+**If the kernel writes BSM numbering,** every refused, timed-out or
+unreachable connect is reported as `OTHER_ERROR`, and a record carrying
+BSM 61 would be reported as refused. Scanning — which is what failed
+connects look like — would lose its most specific signal.
+
+**Why no test showed it.** The only failing-connect fixture carries
+status 13, and 1 and 13 are identical in both numberings. The fixture is
+named "refused", and the old suite asserted only that the outcome was
+*not established*, which any error satisfies.
+
+**What is not known.** Which numbering the kernel's own writer uses. No
+offline fixture can settle that. Run 5 connects to a closed loopback
+port and reports the raw status in the record. The table is not changed
+until that is read.
+
+**Family.** §52, and KF-107's exactly: a field whose encoding differs
+between Apple's userland writer and what was assumed, with a fixture
+that happens not to discriminate.

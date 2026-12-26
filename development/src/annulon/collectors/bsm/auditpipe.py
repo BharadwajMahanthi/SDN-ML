@@ -158,8 +158,15 @@ class AuditPipeStats(object):
 
     @property
     def loss_is_measurable(self) -> bool:
-        """Whether 'no drops' would mean anything coming from this pipe."""
-        return self.drops is not None
+        """Whether 'no loss' would mean anything coming from this pipe.
+
+        Both loss counters, not one. This used to test ``drops`` alone
+        while ``known_loss`` needed ``truncates`` as well, so a pipe that
+        answered one and refused the other was declared measurable and
+        then raised from inside ``health()`` -- the health report of a
+        degraded sensor crashed instead of saying "degraded" (KF-123).
+        """
+        return self.drops is not None and self.truncates is not None
 
     @property
     def stream_is_live(self) -> bool:

@@ -617,6 +617,9 @@ def main() -> int:
         # could not say what it was.
         event_tally: dict[int, int] = {}
         subject_pids: set[int] = set()
+        #: (pid, raw return status) for every connect record, before the
+        #: sensor's outcome table has interpreted it.
+        connect_status: list[tuple[int | None, int | None]] = []
         _real_drain = sensor._pipe.drain
 
         def _tallying_drain(*args, **kwargs):
@@ -625,6 +628,10 @@ def main() -> int:
                 event_tally[rec.event] = event_tally.get(rec.event, 0) + 1
                 if rec.subject is not None:
                     subject_pids.add(rec.subject.pid)
+                if rec.event == 32:
+                    connect_status.append(
+                        (rec.subject.pid if rec.subject else None,
+                         rec.return_status))
             return got
 
         sensor._pipe.drain = _tallying_drain
@@ -688,6 +695,7 @@ def main() -> int:
 
         held = _connect_hold(port, 0.3)
         quick = [_connect_die(port) for _ in range(20)]
+        refused_pid, refused_port = _connect_refused()
         v6_port, v6_ran = _connect_v6()
 
         # Accept pending connections so nothing blocks.
@@ -768,6 +776,20 @@ def main() -> int:
             "workload_pids_seen_in_any_record": len(ours & subject_pids),
         }
         report["decode_failures"] = list(sensor._pipe.decode_failures)
+        refused_seen = [st for pid, st in connect_status if pid == refused_pid]
+        report["questions"]["kf_124_refused_connect_status"] = (
+            {"raw_status_in_record": refused_seen,
+             "darwin_errno_ECONNREFUSED": 61,
+             "bsm_errno_ECONNREFUSED": 146,
+             "kernel_writes_bsm_numbering": (
+                 True if 146 in refused_seen else
+                 False if 61 in refused_seen else "UNDETERMINED")}
+            if refused_seen else
+            "NOT_RUN: no connect record for the refused workload")
+        report["connect_status_tally"] = {
+            str(k): sum(1 for _, st in connect_status if st == k)
+            for k in sorted({st for _, st in connect_status
+                             if st is not None})}
 
         report["sample_observations"] = [
             {"pid": o.process.pid,
@@ -864,6 +886,33 @@ def _connect_hold(port: int, seconds: float) -> int:
         return int(proc.stdout.strip())
     except ValueError:
         return -1
+
+
+def _connect_refused() -> tuple[int, int]:
+    """Connect to a loopback port nothing listens on. Returns (pid, port).
+
+    The point is the *number* the kernel writes for the failure. libbsm
+    maps ECONNREFUSED (61 on Darwin) to BSM error 146, and the sensor's
+    outcome table is keyed on 61. If the kernel writes 146 the table is
+    wrong for every network failure but EPERM and EACCES, whose numbers
+    coincide (KF-124). No offline fixture can tell which it is.
+    """
+    probe = socket.socket()
+    probe.bind(("127.0.0.1", 0))
+    port = probe.getsockname()[1]
+    probe.close()                       # nothing listens here now
+    code = (f"import socket,os\n"
+            f"s=socket.socket()\n"
+            f"r=s.connect_ex(('127.0.0.1',{port}))\n"
+            f"os.write(1,(str(os.getpid())+' '+str(r)).encode())\n"
+            f"os._exit(0)\n")
+    proc = subprocess.run([sys.executable, "-c", code],
+                          capture_output=True, text=True)
+    try:
+        pid, _local_errno = proc.stdout.split()
+        return int(pid), port
+    except ValueError:
+        return -1, port
 
 
 def _connect_die(port: int) -> int:

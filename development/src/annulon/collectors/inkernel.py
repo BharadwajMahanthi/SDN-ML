@@ -18,9 +18,8 @@ duplicated per platform:
   row reads as "no gap" and AGENTS.md forbids rendering ``NOT_RUN`` as
   ``PASS``.
 
-The shared conformance suite lives in
-``development/tests/collectors/test_inkernel_conformance.py`` and is
-parametrised over this registry. An adapter is not finished when its own
+The shared contract suite lives in
+``development/tests/collectors/test_inkernel_contract.py``. An adapter is not finished when its own
 tests pass; it is finished when it passes the same suite as every other
 adapter, which is the rule that keeps a second platform from quietly
 redefining what the tier means.
