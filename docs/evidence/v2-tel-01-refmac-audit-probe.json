@@ -11,18 +11,23 @@
   "questions": {
     "auditon_readable_as_root": true,
     "auditon_setcond_permitted": true,
-    "auditctl_permitted": false,
-    "auditing_actually_enabled": false,
+    "auditctl_permitted": true,
+    "auditing_actually_enabled": true,
     "auditpipe_ioctls_answered": [
+      "drops",
+      "inserts",
       "preselect_flags",
       "preselect_naflags",
       "qlen",
       "qlimit",
       "qlimit_max",
-      "set_preselect_mode"
+      "reads",
+      "set_preselect_mode",
+      "truncates"
     ],
+    "auditpipe_ioctls_refused": [],
     "auditpipe_ioctl_numbers_correct": true,
-    "drop_counter_readable": false,
+    "drop_counter_readable": true,
     "records_arrive": false,
     "connect_records_arrive": false,
     "short_lived_attributed": "0 of 20",
@@ -37,25 +42,22 @@
     "decode_errors": 0,
     "partial_tails": 0,
     "backpressure_events": 0,
-    "attests_completeness": false,
-    "trustworthy_absence": false,
-    "blind_spot": "the kernel's drop and truncate counters are unreadable on this pipe, so loss is unknown rather than zero and absence of events is not evidence",
+    "attests_completeness": true,
+    "trustworthy_absence": true,
+    "blind_spot": "",
     "kernel_stats_at_end": {
-      "inserts": null,
-      "reads": null,
-      "drops": null,
-      "truncates": null,
+      "inserts": 0,
+      "reads": 0,
+      "drops": 0,
+      "truncates": 0,
       "queue_length": 0,
       "queue_limit": 1024,
-      "loss_is_measurable": false
+      "loss_is_measurable": true
     },
     "short_lived_workloads": 20,
     "short_lived_attributed": 0
   },
   "limitations": [
-    "auditctl refused with ENOENT. /usr/sbin/auditd carries the Apple-private entitlement com.apple.private.protected-audit-control, so the enable path may be gated on an entitlement no third party can obtain. If so this mechanism is closed to us and ADR-062's ALTERNATIVE_ANALYSIS must be reopened.",
-    "the audit condition is AUC_NOAUDIT after both A_SETCOND and auditctl succeeded, so no records can flow and every measurement below is NOT_RUN rather than a negative result",
-    "the kernel drop and truncate counters are unreadable on this pipe, so loss is unknown rather than zero and absence from this tier is not evidence",
     "no audit records were read at all. The subsystem may be present but inert on this release, which would make the mechanism unavailable regardless of the adapter's correctness."
   ],
   "audit_condition_at_start": {
@@ -85,13 +87,14 @@
     "errno": "OK"
   },
   "auditctl": {
-    "errno": "ENOENT",
-    "trail": "/var/audit/annulon-probe/20261207192727.not_terminated",
-    "note": "attaching a trail vnode is what sets the kernel's audit_enabled flag; A_SETCOND alone does not (KF-113). The trail is written here, never to the system default location, and is deleted on exit."
+    "errno": "OK",
+    "trail": "/var/audit/annulon-probe/20261226132923.not_terminated",
+    "trail_file_created": true,
+    "note": "attaching a trail vnode is what sets the kernel's audit_enabled flag; A_SETCOND alone does not (KF-113). The kernel opens the path without O_CREAT, so the file is created here first (KF-115). The trail is written here, never to the system default location, and is truncated and deleted on exit."
   },
   "audit_condition_after_enable": {
-    "value": 2,
-    "name": "AUC_NOAUDIT"
+    "value": 1,
+    "name": "AUC_AUDITING"
   },
   "preflight": {
     "ok": true,
@@ -109,24 +112,332 @@
     "preselect_flags": true,
     "preselect_naflags": true,
     "qlimit_max": true,
-    "inserts": false,
-    "reads": false,
-    "drops": false,
-    "truncates": false,
+    "inserts": true,
+    "reads": true,
+    "drops": true,
+    "truncates": true,
     "qlen": true,
     "qlimit": true
   },
   "kernel_stats_at_start": {
-    "inserts": null,
-    "reads": null,
-    "drops": null,
-    "truncates": null,
+    "inserts": 0,
+    "reads": 0,
+    "drops": 0,
+    "truncates": 0,
     "queue_length": 0,
     "queue_limit": 1024,
-    "loss_is_measurable": false
+    "loss_is_measurable": true
+  },
+  "ioctl_errors": {},
+  "ioctl_table_sweep": {
+    "method": "read-type ioctl at 4 and 8 bytes per command number; ENOTTY at both widths means the command does not exist. No write-type request is issued, so the sweep cannot reconfigure the pipe.",
+    "numbers_tried": [
+      [
+        1,
+        26
+      ],
+      [
+        98,
+        107
+      ]
+    ],
+    "implemented_commands": [
+      "1",
+      "2",
+      "4",
+      "5",
+      "6",
+      "8",
+      "14",
+      "17",
+      "100",
+      "101",
+      "102",
+      "103"
+    ],
+    "absent_commands": [
+      "3",
+      "7",
+      "9",
+      "10",
+      "11",
+      "12",
+      "13",
+      "15",
+      "16",
+      "18",
+      "19",
+      "20",
+      "21",
+      "22",
+      "23",
+      "24",
+      "25",
+      "26",
+      "98",
+      "99",
+      "104",
+      "105",
+      "106",
+      "107"
+    ],
+    "detail": {
+      "1": {
+        "implemented": true,
+        "read": {
+          "4B": "OK",
+          "8B": "ENOTTY"
+        }
+      },
+      "2": {
+        "implemented": true,
+        "read": {
+          "4B": "OK",
+          "8B": "ENOTTY"
+        }
+      },
+      "3": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      },
+      "4": {
+        "implemented": true,
+        "read": {
+          "4B": "OK",
+          "8B": "ENOTTY"
+        }
+      },
+      "5": {
+        "implemented": true,
+        "read": {
+          "4B": "OK",
+          "8B": "ENOTTY"
+        }
+      },
+      "6": {
+        "implemented": true,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "OK"
+        }
+      },
+      "7": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      },
+      "8": {
+        "implemented": true,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "OK"
+        }
+      },
+      "9": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      },
+      "10": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      },
+      "11": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      },
+      "12": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      },
+      "13": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      },
+      "14": {
+        "implemented": true,
+        "read": {
+          "4B": "OK",
+          "8B": "ENOTTY"
+        }
+      },
+      "15": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      },
+      "16": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      },
+      "17": {
+        "implemented": true,
+        "read": {
+          "4B": "OK",
+          "8B": "ENOTTY"
+        }
+      },
+      "18": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      },
+      "19": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      },
+      "20": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      },
+      "21": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      },
+      "22": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      },
+      "23": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      },
+      "24": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      },
+      "25": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      },
+      "26": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      },
+      "98": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      },
+      "99": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      },
+      "100": {
+        "implemented": true,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "OK"
+        }
+      },
+      "101": {
+        "implemented": true,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "OK"
+        }
+      },
+      "102": {
+        "implemented": true,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "OK"
+        }
+      },
+      "103": {
+        "implemented": true,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "OK"
+        }
+      },
+      "104": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      },
+      "105": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      },
+      "106": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      },
+      "107": {
+        "implemented": false,
+        "read": {
+          "4B": "ENOTTY",
+          "8B": "ENOTTY"
+        }
+      }
+    }
   },
   "positive_control": {
-    "destination": "127.0.0.1:57545",
+    "destination": "127.0.0.1:56948",
     "reachable": true,
     "note": "a real listener. A connect to an unroutable address cannot fail and therefore measures nothing; V2-REL-01 made that mistake with TEST-NET-3."
   },

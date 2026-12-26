@@ -1860,3 +1860,49 @@ refusal of a null path rather than a failed detach.
 whether the drop counter is readable, whether short-lived processes are
 attributable, and KF-107's IPv6 port byte order. All four remain
 `NOT_RUN`.
+
+### REF-MAC run 3: auditing on, ioctls verified, zero records — and a false attestation
+
+Artifact: `docs/evidence/v2-tel-01-refmac-probe-run3-no-inserts.json`.
+`NETWORK_TELEMETRY_INKERNEL` stays `NOT_RUN`.
+
+**Established by this run (VERIFIED on REF-MAC, Darwin 27.2.0 arm64).**
+
+- `auditctl(2)` is permitted to root with no entitlement once the trail
+  file exists; the condition moved to `AUC_AUDITING`.
+- All ten auditpipe requests the adapter uses are answered, including
+  the four statistics counters. The kernel sweep agrees with the header:
+  read-type commands 1, 2, 4, 5, 6, 8, 14, 17 and 100–103 exist at
+  exactly the widths the header declares, and nothing else in the swept
+  ranges does.
+- State was restored: condition, kernel mask, policy, trail removed.
+
+**Not established.** Whether any record arrives. The kernel reported
+`inserts: 0` for the pipe. Attribution of short-lived processes, the
+drop counter's behaviour under load, and KF-107 are all still `NOT_RUN`.
+
+**The defect this run exposed (KF-119).** With every counter readable
+and zero, the sensor reported `attests_completeness: true` and
+`trustworthy_absence: true` on a stream that had carried nothing.
+`health()` guarded against losing events and not against never having
+been able to see any; the conformance double hardcoded `inserts=1` and
+so could not reach the state the real kernel produced first. The sensor
+now requires demonstrated liveness before attesting, and the harness can
+model a dead stream. Mutation: `sensor.py` 64 of 64 killed;
+`auditpipe.py` 32 of 34, the two survivors being the same two already
+named (queue-limit raise unreachable without the device; `wait`'s
+closed-guard equivalent).
+
+**Why zero records (KF-120, HYPOTHESIS).** Per-process preselection is
+ruled out by measurement: the probe's audit session mask is
+`0xffffffff/0xffffffff`. The leading hypothesis is that the kernel's
+event-to-class table, which `auditd` loads with `A_SETCLASS`, is empty
+because `auditd` cannot run (KF-112), so every event is class 0 and
+matches no mask. Run 4 reads the table before touching it, loads only the
+eleven events the adapter consumes from the system's own
+`/etc/security/audit_event`, re-reads each, restores them, and compares
+trail growth with pipe inserts so a remaining fault can be placed on one
+side of the pipe or the other.
+
+ADR-062 carries an addendum correcting its claim that `audit_ioctl.h` is
+absent from the SDK and recording `auditd`'s two load-bearing duties.

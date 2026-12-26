@@ -3107,3 +3107,72 @@ inside a dependency rather than at one. The generalisation: before
 recording a capability or artifact as unavailable, state the search
 performed; "not at the path I expected" and "not on this machine" are
 different findings, and only the second licenses a workaround.
+
+### KF-119 — a sensor on a dead stream attested completeness
+
+**Round.** REF-MAC run 3,
+`docs/evidence/v2-tel-01-refmac-probe-run3-no-inserts.json`.
+
+**What happened.** Run 3 was the first with auditing genuinely enabled
+and every ioctl answering. The kernel's counters for the pipe read
+`inserts 0, reads 0, drops 0, truncates 0`. The sensor reported
+`attests_completeness: true`, `trustworthy_absence: true`, and an empty
+blind spot — having read zero records, on a pipe the kernel had never
+submitted one to, while twenty-two processes it was built to observe
+connected to a listener in front of it.
+
+**Why.** `health()` started from `attests = True` and withdrew it for two
+reasons only: counters unreadable, or counters reporting loss. Both guard
+against *losing* events. Nothing guarded against never having been able
+to see any. Rounds 1 and 2 were protected by accident — the wrong ioctl
+numbers made loss unmeasurable — so fixing the numbers is what exposed
+it.
+
+**Why this is the worst of the series.** It is the exact failure the
+honest-degradation rule exists to prevent, arriving through the gap the
+rule left. A mis-preselected, misconfigured or silently disabled sensor
+looks like this from the inside: healthy, complete, nothing to report.
+
+**The test double hid it.** The conformance harness hardcoded
+`inserts=1`, so it could only model a live stream. The first state the
+real kernel produced was one the double could not reach.
+
+**Fix.** `AuditPipeStats.stream_is_live` (`inserts` known and positive);
+`health()` withholds the attestation until it holds, with a blind spot
+that says the sensor has not demonstrated it would observe an event. The
+harness takes `inserts` as a parameter, and four tests cover the dead
+stream, an unreadable insert counter, the 0/1 boundary from both sides,
+and precedence against measured loss. A quiet host therefore does not
+attest completeness either; the property can only withhold.
+
+**Family.** KF-56 — a predicate that cannot reach one outcome — in the
+attestation path. The generalisation: an attestation of completeness
+needs a positive control as well as an absence of measured loss, and a
+test double must be able to reach every state the real component can
+report, starting with all-zeros.
+
+### KF-120 — HYPOTHESIS: the kernel's event-to-class table is empty without auditd
+
+**Round.** REF-MAC run 3. **Status: HYPOTHESIS**, tested by run 4.
+
+**Observation.** Condition `AUC_AUDITING`, trail attached, pipe
+preselection accepted for `pc,nt`, and the probe's own audit session
+carries mask `0xffffffff/0xffffffff` (measured with `getaudit_addr`, so
+per-process preselection is ruled out). Zero records inserted.
+
+**Hypothesis.** Preselection tests whether an event's *class* is in a
+mask. The kernel's event-to-class table is loaded from
+`/etc/security/audit_event` by `auditd` using `A_SETCLASS`; `auditd`
+cannot run on this host (KF-112). If the table is empty every event is
+class 0 and matches no mask however permissive.
+
+**What would refute it.** `A_GETCLASS` returning the expected classes at
+start; or records still absent after the table is loaded. The probe now
+reads the table before changing it, sets only entries that differ from
+the system's own files, re-reads each, restores them on exit, and
+compares trail growth against pipe inserts to say which side of the pipe
+a remaining fault is on.
+
+**If confirmed,** loading the table is part of the adapter's job on
+macOS, belongs with the broker's privileged setup under ADR-062, and an
+adapter that omits it reads nothing while passing every other check.

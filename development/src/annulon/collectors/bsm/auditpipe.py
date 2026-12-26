@@ -162,6 +162,29 @@ class AuditPipeStats(object):
         return self.drops is not None
 
     @property
+    def stream_is_live(self) -> bool:
+        """Whether the kernel has ever submitted a record to this pipe.
+
+        This is the second half of trustworthy absence and the half that
+        REF-MAC run 3 was missing. That run had every counter readable
+        and all of them zero, so ``loss_is_measurable`` was True, no loss
+        was reported, and the sensor attested completeness -- while
+        ``inserts`` was 0, meaning the kernel had never submitted a
+        single record to the pipe (KF-119).
+
+        Zero drops on a stream that has never carried anything is not
+        evidence of completeness. It is evidence of nothing at all. Until
+        ``inserts`` is positive the sensor has no demonstration that it
+        would observe an event if one occurred, and silence from it must
+        not be read as "nothing happened".
+
+        A quiet host therefore does not attest completeness either, which
+        is conservative on purpose: this property can only ever withhold
+        an attestation, never grant one that was not earned.
+        """
+        return self.inserts is not None and self.inserts > 0
+
+    @property
     def known_loss(self) -> int:
         """Loss the kernel reported. Raises rather than guessing when the
         counter is unavailable, so a caller cannot accidentally render
@@ -177,7 +200,8 @@ class AuditPipeStats(object):
                 "drops": self.drops, "truncates": self.truncates,
                 "queue_length": self.queue_length,
                 "queue_limit": self.queue_limit,
-                "loss_is_measurable": self.loss_is_measurable}
+                "loss_is_measurable": self.loss_is_measurable,
+                "stream_is_live": self.stream_is_live}
 
 
 class AuditPipe(object):

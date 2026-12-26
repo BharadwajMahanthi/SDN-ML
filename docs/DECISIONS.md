@@ -1424,3 +1424,35 @@ continuing to report the in-kernel tier.
    Closing the attribution window on macOS does not close it on REF-VM;
    `NETWORK_TELEMETRY_INKERNEL` stays `NOT_RUN` for Linux until a Linux
    adapter passes the same suite.
+
+### ADR-062 addendum (2026-12-26): corrections from REF-MAC runs 1–3
+
+Three statements in ADR-062 are corrected or sharpened by measurement.
+The selection of BSM is unchanged.
+
+**1. `audit_ioctl.h` is not absent from the public SDK.** The comparison
+table lists that as a cost of BSM. It is false: the header ships at
+`usr/include/security/audit/audit_ioctl.h`; only the `bsm/` path OpenBSM
+uses is missing (KF-118). The request numbers are now quoted from it,
+checked against the compiled constants, and — as of run 3 — all ten the
+adapter uses are answered by the running kernel. That cost is removed.
+
+**2. The deprecation risk, with its evidence.** ADR-062 records that
+Apple has signalled deprecation. The specific marker is
+`__API_DEPRECATED("audit is deprecated", macos(10.4, 11.0))` in
+`bsm/audit.h`, repeated on the libbsm entry points. On Darwin 27.2.0
+`auditon(2)`, `auditctl(2)` and `/dev/auditpipe` nevertheless function as
+root with no entitlement. No statement about later releases is
+supported, and the adapter must refuse loudly where the interface is
+gone.
+
+**3. `auditd` did more than manage trail files.** ADR-062 and the probe
+treated the daemon as dispensable once `auditctl(2)` was called directly.
+Two of its duties have since turned out to be load-bearing: creating the
+trail file the kernel will not create (KF-115), and — as a hypothesis
+under test in run 4 — loading the kernel's event-to-class table (KF-120).
+If confirmed, that load joins the broker's privileged provisioning step
+under decision 4; the core still receives only a read-only descriptor.
+
+**Status.** `NETWORK_TELEMETRY_INKERNEL` remains `NOT_RUN`: no audit
+record has been read on REF-MAC.

@@ -259,10 +259,22 @@ class BsmAuditSensor(object):
         """Honest health, including the loss this sensor cannot see.
 
         ``attests_completeness`` is the field that decides whether a
-        detector may treat silence as meaningful, so it is False whenever
-        the kernel's drop counters are unreadable. A sensor reporting
-        zero drops because it could not ask would make a degraded
-        observation read as a security success.
+        detector may treat silence as meaningful, so it has to be earned
+        on three counts, and failing any one withholds it:
+
+        1. the kernel's drop counters are readable -- a sensor reporting
+           zero drops because it could not ask would make a degraded
+           observation read as a security success;
+        2. those counters report no loss;
+        3. the stream has demonstrably carried at least one record.
+
+        The third was missing until REF-MAC run 3, and its absence
+        produced the worst artifact of the whole exercise: every counter
+        readable, every counter zero, ``attests_completeness: true`` --
+        on a pipe the kernel had never submitted a record to. A sensor
+        wired perfectly to a dead stream reported itself complete
+        (KF-119). The first two conditions guard against losing events.
+        Only the third guards against never having been able to see any.
         """
         running = self._pipe is not None and not self._pipe.closed
         blind_spot = ""
@@ -289,6 +301,15 @@ class BsmAuditSensor(object):
                     blind_spot = (
                         f"the kernel reported {stats.known_loss} dropped or "
                         f"truncated records")
+                elif not stats.stream_is_live:
+                    attests = False
+                    blind_spot = (
+                        "the kernel has never submitted a record to this "
+                        "pipe, so this sensor has not demonstrated that it "
+                        "would observe an event if one occurred; zero "
+                        "drops on a stream that has carried nothing is not "
+                        "evidence of completeness, and absence of events "
+                        "is not evidence")
 
         if self._pipe is not None:
             self._stats.decode_errors = self._pipe.decode_errors

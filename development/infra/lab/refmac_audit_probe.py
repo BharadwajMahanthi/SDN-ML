@@ -61,6 +61,8 @@ sys.path.insert(0, str(REPO / "development" / "src"))
 # auditon(2) commands, from bsm/audit.h in the macOS SDK.
 A_GETKMASK = 4
 A_SETKMASK = 5
+A_GETCLASS = 22
+A_SETCLASS = 23
 A_GETPOLICY = 33
 A_SETPOLICY = 34
 A_GETCOND = 37
@@ -85,6 +87,15 @@ _libc.auditon.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
 _libc.auditon.restype = ctypes.c_int
 _libc.auditctl.argtypes = [ctypes.c_char_p]
 _libc.auditctl.restype = ctypes.c_int
+_libc.getaudit_addr.argtypes = [ctypes.c_void_p, ctypes.c_int]
+_libc.getaudit_addr.restype = ctypes.c_int
+
+#: sizeof(auditinfo_addr_t) and its field offsets, from compiling
+#: bsm/audit.h on this SDK: auid@0, mask@4 (two u32), asid@36, flags@40.
+_AUDITINFO_ADDR_SIZE = 48
+
+AUDIT_CLASS_FILE = Path("/etc/security/audit_class")
+AUDIT_EVENT_FILE = Path("/etc/security/audit_event")
 
 #: Where the kernel writes the audit trail while this probe runs. A trail
 #: is unavoidable: ``A_SETCOND`` alone only clears the *suspended* flag,
@@ -127,6 +138,77 @@ def auditctl(path: bytes | None) -> int:
     ctypes.set_errno(0)
     rc = _libc.auditctl(path)
     return ctypes.get_errno() if rc != 0 else 0
+
+
+def _own_audit_session() -> dict:
+    """This process's audit identity and preselection mask.
+
+    Children inherit it, so it is what the workloads run under. Reported
+    because run 3 read zero records and the first thing to rule out is
+    that the processes being watched were never selected for audit.
+    """
+    buf = ctypes.create_string_buffer(_AUDITINFO_ADDR_SIZE)
+    ctypes.set_errno(0)
+    rc = _libc.getaudit_addr(ctypes.cast(buf, ctypes.c_void_p),
+                             _AUDITINFO_ADDR_SIZE)
+    if rc != 0:
+        return {"errno": _errname(ctypes.get_errno())}
+    raw = buf.raw
+    u32 = lambda off: int.from_bytes(raw[off:off + 4], sys.byteorder)
+    return {
+        "errno": "OK",
+        "auid": u32(0),
+        "mask_success": f"{u32(4):#010x}",
+        "mask_failure": f"{u32(8):#010x}",
+        "asid": u32(36),
+        "selects_process_class": bool(u32(4) & CLASS_PROCESS),
+        "selects_network_class": bool(u32(4) & CLASS_NETWORK),
+    }
+
+
+def _system_event_classes() -> tuple[dict[int, int], str]:
+    """The event-to-class mapping the system itself ships, parsed from
+    ``/etc/security``. Quoted from the host rather than remembered:
+    the lesson of KF-118.
+
+    Returns ``({event: class_mask}, source_note)``; an empty mapping if
+    the files cannot be read, which the caller reports and does not
+    paper over.
+    """
+    try:
+        names: dict[str, int] = {}
+        for line in AUDIT_CLASS_FILE.read_text().splitlines():
+            if not line or line.startswith("#"):
+                continue
+            mask, name, *_ = line.split(":")
+            names[name] = int(mask, 16)
+        mapping: dict[int, int] = {}
+        for line in AUDIT_EVENT_FILE.read_text().splitlines():
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split(":")
+            if len(parts) < 4:
+                continue
+            mask = 0
+            for cls in parts[3].split(","):
+                mask |= names.get(cls.strip(), 0)
+            mapping[int(parts[0])] = mask
+        return mapping, f"{AUDIT_EVENT_FILE} + {AUDIT_CLASS_FILE}"
+    except (OSError, ValueError) as exc:
+        return {}, f"UNREADABLE: {exc}"
+
+
+def _get_event_class(event: int) -> tuple[int, int | None]:
+    """(errno, class mask) the kernel currently maps ``event`` to."""
+    err, raw = auditon(A_GETCLASS, _u32(event) + _u32(0), 8)
+    if err:
+        return err, None
+    return 0, int.from_bytes(raw[4:8], sys.byteorder)
+
+
+def _set_event_class(event: int, mask: int) -> int:
+    err, _ = auditon(A_SETCLASS, _u32(event) + _u32(mask), 8)
+    return err
 
 
 def _u32(value: int) -> bytes:
@@ -271,9 +353,14 @@ def main() -> int:
         "failure": int.from_bytes(raw_mask[4:8], sys.byteorder) if not err_mask else None,
     }
 
+    report["own_audit_session"] = _own_audit_session()
+
     enabled_by_us = False
     policy_set_by_us = False
     mask_set_by_us = False
+    #: event -> the class the kernel held before this probe changed it.
+    classes_changed: dict[int, int] = {}
+    trail = None
 
     try:
         # ---- policy: count drops, never halt the machine -----------
@@ -293,6 +380,62 @@ def main() -> int:
         err_sm, _ = auditon(A_SETKMASK, _u32(classes) + _u32(classes), 8)
         report["kmask_set"] = {"errno": _errname(err_sm), "classes": classes}
         mask_set_by_us = err_sm == 0
+
+        # ---- the kernel's event-to-class table ---------------------
+        # Run 3's result: auditing on, every ioctl answering, this
+        # process's own mask selecting everything -- and the kernel
+        # inserted nothing into the pipe. Preselection asks whether an
+        # event's CLASS is in a mask, and the kernel's event-to-class
+        # table is not built in: auditd loads it from
+        # /etc/security/audit_event with A_SETCLASS at startup. auditd
+        # cannot run here (KF-112), so the hypothesis is that every
+        # event maps to class 0 and therefore matches no mask at all,
+        # however permissive. This block tests that instead of assuming
+        # it: read the table first, and change only what differs.
+        from annulon.collectors.bsm.records import AuditEvent
+
+        wanted_events = sorted({int(e) for e in AuditEvent})
+        system_classes, class_source = _system_event_classes()
+        table: dict[str, dict] = {}
+        for event in wanted_events:
+            err_g, before = _get_event_class(event)
+            entry: dict = {"kernel_class_before":
+                           f"{before:#010x}" if before is not None
+                           else _errname(err_g)}
+            want = system_classes.get(event)
+            entry["system_file_class"] = (
+                f"{want:#010x}" if want is not None else "NOT_LISTED")
+            if before is not None and want and before != want:
+                err_s = _set_event_class(event, want)
+                entry["set"] = _errname(err_s)
+                if err_s == 0:
+                    classes_changed[event] = before
+                # Read it back. A_SETCOND returned OK and changed
+                # nothing (KF-113); a set is not believed until re-read.
+                _, after = _get_event_class(event)
+                entry["kernel_class_after"] = (
+                    f"{after:#010x}" if after is not None else "UNREADABLE")
+            table[str(event)] = entry
+        unmapped = [e for e, v in table.items()
+                    if v["kernel_class_before"] == "0x00000000"]
+        report["event_class_table"] = {
+            "source": class_source,
+            "events": table,
+            "unmapped_at_start": unmapped,
+            "note": "an event the kernel maps to class 0 matches no "
+                    "preselection mask, so it is never audited whatever "
+                    "the masks say. auditd normally loads this table.",
+        }
+        report["questions"]["class_table_was_populated"] = (
+            not unmapped if table else "NOT_RUN: no events queried")
+        if unmapped:
+            report["limitations"].append(
+                f"{len(unmapped)} of {len(table)} events this adapter "
+                f"consumes were mapped to class 0 in the kernel at start "
+                f"-- the table auditd would have loaded was empty. An "
+                f"adapter that does not load it itself reads nothing on "
+                f"a host where auditd cannot run, while every health "
+                f"check passes.")
 
         # ---- enable auditing ---------------------------------------
         # Two steps, and the first run showed why both are needed.
@@ -489,6 +632,18 @@ def main() -> int:
             "blind_spot": health.blind_spot,
             "kernel_stats_at_end": sensor.kernel_stats(),
         }
+        end_stats = report["measurements"]["kernel_stats_at_end"]
+        report["measurements"]["stream_is_live"] = bool(
+            end_stats.get("stream_is_live"))
+        # The discriminating measurement. If the trail grew while the
+        # pipe received nothing, records are being generated and the
+        # fault is pipe-side (preselection). If the trail is empty too,
+        # nothing is being generated and the fault is upstream of both.
+        try:
+            report["measurements"]["trail_bytes"] = (
+                os.stat(trail).st_size if trail is not None else None)
+        except OSError as exc:
+            report["measurements"]["trail_bytes"] = _errname(exc.errno)
         report["questions"]["records_arrive"] = records > 0
         report["questions"]["connect_records_arrive"] = len(connects) > 0
 
@@ -522,11 +677,18 @@ def main() -> int:
         ]
 
         if not records:
+            trail_bytes = report["measurements"]["trail_bytes"]
+            where = (
+                "the trail file grew, so records are generated and the "
+                "pipe's own preselection is what excluded them"
+                if isinstance(trail_bytes, int) and trail_bytes > 0 else
+                "the trail file is empty too, so no record was generated "
+                "at all and the fault is upstream of the pipe")
             report["limitations"].append(
-                "no audit records were read at all. The subsystem may be "
-                "present but inert on this release, which would make the "
-                "mechanism unavailable regardless of the adapter's "
-                "correctness.")
+                f"no audit records were read, and the kernel reports "
+                f"{end_stats.get('inserts')} inserted into this pipe; "
+                f"{where}. Every attribution measurement in this "
+                f"artifact is NOT_RUN, not a negative result.")
 
         sensor.stop()
         listener.close()
@@ -564,6 +726,14 @@ def main() -> int:
                 notes.append(f"{TRAIL_DIR} truncated and removed")
             except OSError as exc:
                 notes.append(f"{TRAIL_DIR} NOT removed: {exc}")
+        if classes_changed:
+            failed = [ev for ev, cls in classes_changed.items()
+                      if _set_event_class(ev, cls) != 0]
+            notes.append(
+                f"event classes restored: "
+                f"{len(classes_changed) - len(failed)} of "
+                f"{len(classes_changed)}"
+                + (f" (FAILED: {failed})" if failed else ""))
         if mask_set_by_us and original_mask is not None:
             e, _ = auditon(A_SETKMASK, original_mask, 8)
             notes.append(f"kmask restored: {_errname(e)}")

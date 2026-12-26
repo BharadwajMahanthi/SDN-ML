@@ -77,12 +77,20 @@ class DarwinBsmHarness(object):
 
     @staticmethod
     def make_sensor(chunks, *, measurable_loss: bool = False,
-                    drops: int = 0):
+                    drops: int = 0, inserts: int | None = 1):
         """A started sensor whose stream is ``chunks``.
 
         ``measurable_loss`` controls whether the pipe can answer the
         kernel's drop ioctl, because that is the input to the honesty
         property and must be settable from a test.
+
+        ``inserts`` is the kernel's count of records it has submitted to
+        this pipe. It used to be hardcoded to 1, which meant this double
+        could only ever model a live stream -- and the first state the
+        real kernel produced was the one it could not: every counter
+        readable and all of them zero (KF-119). A double that cannot
+        reach a state the real thing reaches on its first run was hiding
+        the defect, not testing for it.
         """
         from annulon.collectors.bsm.auditpipe import AuditPipe, AuditPipeStats
         from annulon.collectors.bsm.sensor import BsmAuditSensor
@@ -104,7 +112,8 @@ class DarwinBsmHarness(object):
 
             def kernel_stats(self) -> AuditPipeStats:
                 if measurable_loss:
-                    return AuditPipeStats(inserts=1, reads=1, drops=drops,
+                    return AuditPipeStats(inserts=inserts, reads=inserts,
+                                          drops=drops,
                                           truncates=0, queue_length=0,
                                           queue_limit=1024)
                 return AuditPipeStats()
@@ -508,6 +517,65 @@ class TestHonestyAboutLoss(object):
             health = sensor.health()
             assert health.attests_completeness is True
             assert health.trustworthy_absence is True
+        finally:
+            sensor.stop()
+
+    def test_a_dead_stream_never_attests_completeness(self, harness):
+        """REF-MAC run 3, reproduced. Auditing on, every ioctl answering,
+        drops 0, truncates 0 -- and inserts 0, because the kernel never
+        submitted a record. The sensor reported itself complete.
+
+        Zero loss on a stream that has carried nothing is evidence of
+        nothing. This is the state that matters most, because it is what
+        a misconfigured, mis-preselected or silently disabled sensor
+        looks like from the inside: healthy."""
+        sensor = harness.make_sensor([], measurable_loss=True, drops=0,
+                                     inserts=0)
+        try:
+            sensor.drain_all()
+            health = sensor.health()
+            assert health.running is True
+            assert health.attests_completeness is False, (
+                "a sensor the kernel has never sent a record to attested "
+                "that it had seen everything")
+            assert health.trustworthy_absence is False
+            assert "never submitted" in health.blind_spot
+        finally:
+            sensor.stop()
+
+    def test_an_unreadable_insert_counter_is_not_liveness(self, harness):
+        """Drops readable, inserts not. Unknown is not positive."""
+        sensor = harness.make_sensor([], measurable_loss=True, drops=0,
+                                     inserts=None)
+        try:
+            health = sensor.health()
+            assert health.attests_completeness is False
+            assert health.trustworthy_absence is False
+        finally:
+            sensor.stop()
+
+    def test_one_inserted_record_is_what_earns_the_attestation(
+            self, harness):
+        """The boundary, from both sides, so 'live' cannot drift to mean
+        'at least zero'."""
+        dead = harness.make_sensor([], measurable_loss=True, inserts=0)
+        live = harness.make_sensor([], measurable_loss=True, inserts=1)
+        try:
+            assert dead.health().attests_completeness is False
+            assert live.health().attests_completeness is True
+        finally:
+            dead.stop()
+            live.stop()
+
+    def test_loss_is_reported_ahead_of_a_dead_stream(self, harness):
+        """When both are true the operator is told about the loss: it is
+        the more specific fact and the one with a number attached."""
+        sensor = harness.make_sensor([], measurable_loss=True, drops=3,
+                                     inserts=0)
+        try:
+            health = sensor.health()
+            assert health.attests_completeness is False
+            assert "3" in health.blind_spot
         finally:
             sensor.stop()
 
