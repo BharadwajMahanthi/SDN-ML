@@ -1,6 +1,10 @@
 # Annulon
 
-A local-first security agent for cloud Linux servers, built in Python.
+A local-first security agent for servers and workstations, built in Python.
+Linux distributions, Windows and macOS are each a deployment target in their
+own right, and each is measured and reported separately. **Most of what exists
+today runs on Linux**; see "Where each platform stands" below before reading
+anything else as a cross-platform claim.
 
 **Status: engineering prototype.** Not production-ready, not independently
 reviewed, and every claim below is scoped to what has actually been measured.
@@ -19,9 +23,28 @@ real Linux process
 Physically evidenced on Ubuntu 24.04 with a passing negative control: the same
 scenario with the sensor disabled produces zero events and zero findings.
 
-The response boundary is under construction. A typed action contract and
-broker-owned authorization policy exist and refuse a compromised core in unit
-tests; nothing is physically enforced yet.
+The response boundary: a privileged broker authorizes typed, time-bounded
+egress restrictions and applies them with nftables. Restriction and recovery
+were measured on Ubuntu x86_64 (EC2) and on Ubuntu and LinuxKit arm64, with
+unauthorized-caller controls. Those runs establish the chain on those hosts.
+They do not establish privilege separation in deployment: the Linux VM
+demonstration ran core and broker both as root (KF-132).
+
+## Where each platform stands
+
+One safety requirement is common to all three: a detector may request a
+narrow, reversible action, and an independently authorized component decides
+whether to apply it. Each platform must show, with its own evidence, sensing,
+caller identity, authorization, traffic effect and recovery.
+
+| | Sensing | Caller identity | Enforcement and recovery |
+|---|---|---|---|
+| **Linux** | process and connect telemetry measured; 37 of 54 process starts lacked live enrichment; 25 of 4,000 attempts seen under forced overload (loss was reported) | `SO_PEERCRED`, tested | nftables, measured on the hosts above; expiry depends on the broker running (KF-136) |
+| **macOS** | kernel audit stream: 20 of 20 short-lived loopback processes attributed in one probe run; two decoders corrected since and not re-measured; the path through the broker is built and **not run on a device** | `LOCAL_PEERCRED`, tested | none: no packet-filter backend exists |
+| **Windows** | none: ETW is a named candidate with no implementation | none | none |
+
+No comparison with other tools has been measured. `docs/CURRENT_STATE.md`,
+`docs/capabilities.json` and `docs/KNOWN_FAILURES.md` are the record.
 
 ## Design commitments
 

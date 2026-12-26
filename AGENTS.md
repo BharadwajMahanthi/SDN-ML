@@ -86,6 +86,15 @@ diffs — the store refuses probable secrets and oversized records.
 Durable knowledge belongs in `docs/`, not the journal. The journal rotates;
 `docs/` does not.
 
+**`docs/RESEARCH_LOG.md` is written as the work happens** (owner
+instruction, 2026-12-26). Every session appends what was attempted, each
+problem met and how it was resolved, every measurement with its source,
+and the arithmetic behind any number quoted — including results that
+disproved something. It is the record a paper will be written from, so
+an entry that could not be traced to an artifact or a command does not
+belong in it. `docs/COASP_COVERAGE.md` maps the owner's offensive-AI
+courseware onto the product and is updated when a gap it lists is closed.
+
 **These obligations are mandatory and survive context compaction.** A new
 context window is not a new project. Every session — including one resumed
 mid-task after a summary — must run the section 1 commands, honour the claim

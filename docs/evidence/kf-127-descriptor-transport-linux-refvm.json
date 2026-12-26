@@ -1,0 +1,49 @@
+{
+  "answers": {
+    "a_limited_receiver_survives_repeated_descriptor_floods": true,
+    "broker_reader_keeps_none_of_them": true,
+    "broker_reader_refuses_a_request_carrying_descriptors": true,
+    "core_reader_accepts_exactly_one": true,
+    "core_reader_refuses_a_flood_and_keeps_none": true,
+    "core_reader_refuses_two_and_keeps_none": true
+  },
+  "experiment": "descriptor_transport_check",
+  "kernel": "6.8.0-147-generic",
+  "machine": "aarch64",
+  "measurements": {
+    "control_buffer_offered_expecting_0": 0,
+    "control_buffer_offered_expecting_1": 24,
+    "core_reader": {
+      "1": [
+        1,
+        true
+      ],
+      "2": [
+        "refused",
+        true
+      ],
+      "253": [
+        "refused",
+        true
+      ]
+    },
+    "limited_receiver": {
+      "descriptor_limit": 256,
+      "descriptors_attached_per_request": 253,
+      "errors": {},
+      "most_left_open_after_any_request": 0,
+      "not_refused": 0,
+      "refused_as": {
+        "DescriptorError: control data was truncated: rights were attached that this reader had ": 200
+      },
+      "requests": 200
+    },
+    "most_descriptors_in_one_message": 253,
+    "plain_recv_left_open_of_8": 0
+  },
+  "platform": "linux",
+  "python": "3.12.3",
+  "started_at": "2026-12-26T14:01:40Z",
+  "uid": 501,
+  "verdict": "VERIFIED"
+}

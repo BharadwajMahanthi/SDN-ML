@@ -1,0 +1,49 @@
+{
+  "answers": {
+    "a_limited_receiver_survives_repeated_descriptor_floods": true,
+    "broker_reader_keeps_none_of_them": true,
+    "broker_reader_refuses_a_request_carrying_descriptors": true,
+    "core_reader_accepts_exactly_one": true,
+    "core_reader_refuses_a_flood_and_keeps_none": true,
+    "core_reader_refuses_two_and_keeps_none": true
+  },
+  "experiment": "descriptor_transport_check",
+  "kernel": "27.2.0",
+  "machine": "arm64",
+  "measurements": {
+    "control_buffer_offered_expecting_0": 4108,
+    "control_buffer_offered_expecting_1": 4108,
+    "core_reader": {
+      "1": [
+        1,
+        true
+      ],
+      "2": [
+        "refused",
+        true
+      ],
+      "254": [
+        "refused",
+        true
+      ]
+    },
+    "limited_receiver": {
+      "descriptor_limit": 256,
+      "descriptors_attached_per_request": 254,
+      "errors": {},
+      "most_left_open_after_any_request": 0,
+      "not_refused": 0,
+      "refused_as": {
+        "IpcError: socket error mid-message: [Errno 24] Too many open files": 200
+      },
+      "requests": 200
+    },
+    "most_descriptors_in_one_message": 254,
+    "plain_recv_left_open_of_8": 8
+  },
+  "platform": "darwin",
+  "python": "3.12.16",
+  "started_at": "2026-12-26T14:01:25Z",
+  "uid": 501,
+  "verdict": "VERIFIED"
+}

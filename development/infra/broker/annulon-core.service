@@ -4,7 +4,7 @@ After=annulon-broker.service
 
 [Service]
 Type=exec
-ExecStart=/opt/annulon/bin/annulon-core --config /etc/annulon/core.json
+ExecStart=/opt/annulon/bin/annulon-agent --config /etc/annulon/core.json
 User=annulon-core
 Group=annulon-core
 

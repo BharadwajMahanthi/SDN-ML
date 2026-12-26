@@ -83,20 +83,40 @@ import time; time.sleep(180)
 sleep 1
 
 # --- the prober. Never consults Annulon -------------------------------
-probe() {   # probe <uid> -> OPEN | BLOCKED
+# What the prober reports, and why it is more than OPEN or BLOCKED.
+#
+# The backend's rule is a *drop*, so a contained connection must TIME
+# OUT. Any other failure is something else: REFUSED means the service is
+# not listening (an outage, not containment), UNREACHABLE means routing,
+# ERROR_<errno> is anything unanticipated. Calling all of those BLOCKED
+# let a service outage pass for containment. And a probe that printed
+# nothing at all -- setpriv or python missing, the outer timeout firing,
+# a crash -- used to be reported as BLOCKED too, the answer the
+# containment step hopes for (KF-134). That is now PROBE_ERROR.
+probe() {   # probe <uid> -> OPEN | TIMEOUT | REFUSED | UNREACHABLE | ERROR_<n> | PROBE_ERROR
   local as_uid="$1"
   local out
   out=$(setpriv --reuid="${as_uid}" --regid="${as_uid}" --clear-groups \
         timeout 4 python3 -c "
-import socket
+import errno, socket
 s = socket.socket(); s.settimeout(1.5)
 try:
     s.connect(('${ADDR}', ${PORT})); print('OPEN')
-except OSError:
-    print('BLOCKED')
+except (socket.timeout, TimeoutError):
+    print('TIMEOUT')
+except ConnectionRefusedError:
+    print('REFUSED')
+except OSError as exc:
+    if exc.errno in (errno.EHOSTUNREACH, errno.ENETUNREACH):
+        print('UNREACHABLE')
+    else:
+        print('ERROR_%s' % exc.errno)
 finally:
     s.close()" 2>/dev/null)
-  echo "${out:-BLOCKED}"
+  case "${out}" in
+    OPEN|TIMEOUT|REFUSED|UNREACHABLE|ERROR_*) echo "${out}" ;;
+    *)                                        echo "PROBE_ERROR" ;;
+  esac
 }
 
 echo "=== BASELINE (no agent running) ==="
@@ -144,7 +164,7 @@ echo "=== CONTAINED ==="
 nft list table inet annulon 2>/dev/null | grep -c "drop" | sed 's/^/  drop rules: /'
 CONTAINED_WORKLOAD=$(probe "${U}")
 CONTAINED_BYSTANDER=$(probe 0)
-echo "  uid ${U} (should be BLOCKED): ${CONTAINED_WORKLOAD}"
+echo "  uid ${U} (should be TIMEOUT): ${CONTAINED_WORKLOAD}"
 echo "  uid 0   (should be OPEN)   : ${CONTAINED_BYSTANDER}"
 
 echo "=== agent outcomes ==="
@@ -167,6 +187,18 @@ export ANNULON_TRAFFIC="{\"baseline_workload\":\"${BASELINE_WORKLOAD}\",
   \"contained_workload\":\"${CONTAINED_WORKLOAD}\",
   \"contained_bystander\":\"${CONTAINED_BYSTANDER}\",
   \"recovered_workload\":\"${RECOVERED_WORKLOAD}\"}"
+
+PROBE_ERRORS=0
+for answer in "${BASELINE_WORKLOAD}" "${BASELINE_BYSTANDER}" \
+              "${CONTAINED_WORKLOAD}" "${CONTAINED_BYSTANDER}" \
+              "${RECOVERED_WORKLOAD}"; do
+  [ "${answer}" = "PROBE_ERROR" ] && PROBE_ERRORS=$((PROBE_ERRORS + 1))
+done
+export ANNULON_PROBE_ERRORS="${PROBE_ERRORS}"
+if [ "${PROBE_ERRORS}" -gt 0 ]; then
+  echo "!! ${PROBE_ERRORS} probe(s) produced no answer. Nothing below may be"
+  echo "!! read as containment working or failing: the instrument did not run."
+fi
 
 # --- evidence -------------------------------------------------------
 EVIDENCE="${1:-/tmp/refvm-chain-evidence.json}"
@@ -215,17 +247,46 @@ record = {
         "process_table": (last.get("attribution") or {}).get("stats"),
     },
     "traffic": json.loads(os.environ.get("ANNULON_TRAFFIC", "{}")),
+    "probe_errors": int(os.environ.get("ANNULON_PROBE_ERRORS", "0")),
+    # Both processes are started by this script as uid 0, and the broker
+    # is configured to accept uid 0 as the core. So this run exercises
+    # the chain -- detect, request, enforce, expire -- and NOT the
+    # privilege boundary between core and broker (KF-132).
+    "core_uid": 0, "broker_uid": 0,
+    "privilege_separation_exercised": False,
     "note": "Traffic was measured by a prober that never consults Annulon. "
             "Attribution is CORRELATED, never INSTANCE_BOUND: the table "
             "captures at process start and reads /proc shortly after, so the "
             "residual race only an in-kernel capture closes remains open "
             "(NETWORK_TELEMETRY_INKERNEL, NOT_RUN).",
 }
+traffic = record["traffic"]
+# The bystander reading taken during containment is the independent
+# control for "the service was up": it reaches the same address and
+# port at the same moment. Without it OPEN, a TIMEOUT proves nothing.
+expected = {"baseline_workload": "OPEN", "baseline_bystander": "OPEN",
+            "contained_workload": "TIMEOUT", "contained_bystander": "OPEN",
+            "recovered_workload": "OPEN"}
+if record["probe_errors"] or set(traffic) != set(expected) \
+        or "PROBE_ERROR" in traffic.values():
+    record["verdict"] = "INCONCLUSIVE"       # the instrument did not run
+elif traffic == expected:
+    record["verdict"] = "VERIFIED"
+else:
+    record["verdict"] = "REFUTED"
+record["verdict_covers"] = ("the containment chain only; privilege "
+                            "separation was not exercised")
 pathlib.Path(sys.argv[1]).write_text(
     json.dumps(record, indent=2, sort_keys=True) + "\n")
 print(f"evidence written to {sys.argv[1]}")
+print(f"verdict: {record['verdict']} ({record['verdict_covers']})")
+pathlib.Path("/tmp/refvm-chain-verdict").write_text(record["verdict"])
 PYJSON
+VERDICT=$(cat /tmp/refvm-chain-verdict 2>/dev/null || echo INCONCLUSIVE)
 
 kill "${AGENT}" "${BROKER}" "${SERVICE}" 2>/dev/null
 wait "${AGENT}" "${BROKER}" "${SERVICE}" 2>/dev/null
 echo "=== agent stderr ==="; tail -3 /tmp/agent.err
+# The exit status is the verdict. It used to be whatever the last
+# command returned, so a refuted or broken run exited 0.
+[ "${VERDICT}" = "VERIFIED" ]

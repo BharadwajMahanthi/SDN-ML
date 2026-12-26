@@ -25,6 +25,7 @@ rather than returning a guess, and the broker refuses the connection.
 
 from __future__ import annotations
 
+import array
 import json
 import os
 import socket
@@ -37,6 +38,8 @@ __all__ = [
     "MAX_MESSAGE_BYTES", "MAX_JSON_DEPTH", "read_message", "write_message",
     "peer_credentials", "peer_credentials_supported", "bind_listener",
     "connect", "SOCKET_MODE", "DIRECTORY_MODE",
+    "DescriptorError", "MAX_DESCRIPTORS", "write_message_with_descriptor",
+    "read_message_with_descriptors",
 ]
 
 #: 64 KiB. Comfortably above any legitimate request -- the largest one this
@@ -53,6 +56,35 @@ MAX_JSON_DEPTH = 8
 SOCKET_MODE = 0o660
 DIRECTORY_MODE = 0o750
 
+#: How many descriptors one message may carry. One: the telemetry stream.
+#: A receiver that would accept "however many arrived" lets its peer spend
+#: the receiver's descriptor table.
+MAX_DESCRIPTORS = 1
+#: Room offered to the kernel for attached rights where the kernel
+#: installs them whether or not there is room to report them.
+#:
+#: Kernels disagree about rights the receiver made no room for, and the
+#: disagreement was measured, not read (KF-127):
+#:
+#: * **Darwin 27.2** installs every attached descriptor in the receiving
+#:   process regardless -- with a plain ``recv``, with no control buffer,
+#:   with one too small -- and reports only what fits. What is not
+#:   reported cannot be closed. The only safe reader has room for
+#:   everything. One message carries at most 254; a read never spans two
+#:   messages that carry rights; so 1024 is four times the most one read
+#:   can deliver.
+#: * **Linux 6.8** installs only what there is room to report and closes
+#:   the rest, setting ``MSG_CTRUNC``. Offering room there is harmful:
+#:   it makes the kernel install up to 253 descriptors that a reader
+#:   offering none would never receive, for the instant before they are
+#:   closed -- inside a service limited to 256.
+#:
+#: So the room is chosen per platform by :func:`_rights_room`. A platform
+#: that has not been measured is treated like Darwin: being able to
+#: close what arrives matters more than a transient.
+RIGHTS_ROOM = 1024
+_INT_SIZE = array.array("i").itemsize
+
 _LENGTH = struct.Struct("!I")
 _LINUX_PEERCRED = struct.Struct("3i")            # pid, uid, gid
 _SOL_LOCAL, _LOCAL_PEERCRED, _LOCAL_PEERPID = 0, 1, 2
@@ -66,6 +98,10 @@ class IpcError(Exception):
 
 class MessageTooLarge(IpcError):
     """A declared length beyond the cap. Refused before the body is read."""
+
+
+class DescriptorError(IpcError):
+    """A message carried descriptors it should not have, or lost some."""
 
 
 class PeerIdentityUnavailable(IpcError):
@@ -172,18 +208,31 @@ def write_message(connection: socket.socket, payload: dict) -> None:
 
 def read_message(connection: socket.socket, *,
                  max_bytes: int = MAX_MESSAGE_BYTES) -> dict:
-    """Read exactly one length-prefixed JSON object.
+    """Read exactly one length-prefixed JSON object, and no descriptors.
 
     The declared length is validated *before* the body is read, so a sender
     cannot make the broker wait on, or allocate for, a message it would
     reject anyway.
+
+    This is the broker's reader. The broker hands descriptors out and
+    does not take them in (ADR-065), so any that arrive with a request
+    are closed and the request is refused. They have to be *received*
+    to be closed -- see :data:`RIGHTS_ROOM` -- which is why this does
+    not simply call ``recv``.
     """
-    (length,) = _LENGTH.unpack(_recv_exactly(connection, _LENGTH.size))
+    payload, _ = read_message_with_descriptors(connection, expected=0,
+                                               max_bytes=max_bytes)
+    return payload
+
+
+def _check_length(length: int, max_bytes: int) -> None:
     if length == 0:
         raise IpcError("empty message")
     if length > max_bytes:
         raise MessageTooLarge(f"declared {length} bytes, cap is {max_bytes}")
-    body = _recv_exactly(connection, length)
+
+
+def _decode(body: bytes) -> dict:
     try:
         # ``json`` accepts the non-standard tokens NaN, Infinity and
         # -Infinity by default. They are not JSON, nothing in this contract
@@ -214,6 +263,109 @@ def read_message(connection: socket.socket, *,
         raise IpcError("message must be a JSON object")
     _check_depth(payload)
     return payload
+
+
+def write_message_with_descriptor(connection: socket.socket, payload: dict,
+                                  descriptor: int) -> None:
+    """Send one message with one descriptor attached (``SCM_RIGHTS``).
+
+    The descriptor rides on the first bytes of the message. The caller
+    keeps its own copy and is responsible for closing it; the receiver
+    gets a duplicate that refers to the same open file.
+    """
+    body = json.dumps(payload, separators=(",", ":"), sort_keys=True,
+                      allow_nan=False).encode("utf-8")
+    if len(body) > MAX_MESSAGE_BYTES:
+        raise MessageTooLarge(f"{len(body)} bytes exceeds the {MAX_MESSAGE_BYTES} cap")
+    data = _LENGTH.pack(len(body)) + body
+    sent = socket.send_fds(connection, [data], [descriptor])
+    # The descriptor went with the first bytes. A stream socket may take
+    # only part of the message; the remainder follows as ordinary data.
+    connection.sendall(data[sent:])
+
+
+def read_message_with_descriptors(
+        connection: socket.socket, *, expected: int = MAX_DESCRIPTORS,
+        max_bytes: int = MAX_MESSAGE_BYTES) -> tuple[dict, tuple[int, ...]]:
+    """Read one message and the descriptors that came with it.
+
+    This is the *core's* reader. It returns at most ``expected``
+    descriptors, and returns them only with a message that decoded: on
+    any failure every descriptor that arrived is closed before the
+    exception leaves, so a refused response cannot leave descriptors
+    behind in the receiver.
+
+    More descriptors than ``expected`` is a refusal, not a truncation to
+    the first few, and everything that arrived is closed.
+    """
+    if isinstance(expected, bool) or not isinstance(expected, int) \
+            or not 0 <= expected <= MAX_DESCRIPTORS:
+        raise ValueError(f"expected must be 0..{MAX_DESCRIPTORS}")
+    received: list[int] = []
+    try:
+        head = _recv_with_rights(connection, _LENGTH.size, received, expected)
+        (length,) = _LENGTH.unpack(head)
+        _check_length(length, max_bytes)
+        body = _recv_with_rights(connection, length, received, expected)
+        payload = _decode(body)
+        for descriptor in received:
+            os.set_inheritable(descriptor, False)
+    except BaseException:
+        for descriptor in received:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+        raise
+    return payload, tuple(received)
+
+
+def _rights_room(expected: int) -> int:
+    """Bytes of control buffer to offer for a read expecting ``expected``
+    descriptors. See :data:`RIGHTS_ROOM` for why this is per platform."""
+    if sys.platform.startswith("linux"):
+        # One more than expected, so an excess is reported (and closed)
+        # rather than only flagged; nothing at all when none is expected.
+        return socket.CMSG_LEN((expected + 1) * _INT_SIZE) if expected else 0
+    return socket.CMSG_SPACE(RIGHTS_ROOM * _INT_SIZE)
+
+
+def _recv_with_rights(connection: socket.socket, count: int,
+                      received: list[int], expected: int) -> bytes:
+    chunks: list[bytes] = []
+    remaining = count
+    room = _rights_room(expected)
+    while remaining:
+        try:
+            data, ancillary, flags, _ = connection.recvmsg(remaining, room)
+        except (TimeoutError, socket.timeout) as exc:
+            raise IpcError("timed out mid-message") from exc
+        except OSError as exc:
+            raise IpcError(f"socket error mid-message: {exc}") from exc
+        # Recorded before anything can raise, so the caller can close them.
+        for level, kind, payload in ancillary:
+            if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
+                whole = len(payload) - (len(payload) % _INT_SIZE)
+                descriptors = array.array("i")
+                descriptors.frombytes(payload[:whole])
+                received.extend(descriptors)
+        if flags & socket.MSG_CTRUNC:
+            # More arrived than there was room for. Whatever did not fit
+            # may be open in this process with no number to close it by.
+            raise DescriptorError(
+                "control data was truncated: rights were attached that "
+                "this reader had no room for")
+        if len(received) > expected:
+            # Refused as soon as it is known, without reading the rest of
+            # a message that will not be honoured.
+            raise DescriptorError(
+                f"{len(received)} descriptors arrived, at most {expected} "
+                f"are accepted")
+        if not data:
+            raise IpcError("connection closed mid-message")
+        chunks.append(data)
+        remaining -= len(data)
+    return b"".join(chunks)
 
 
 def _reject_deep_text(text: str) -> None:
@@ -259,20 +411,3 @@ def _check_depth(value: object, depth: int = 1) -> None:
     elif isinstance(value, list):
         for item in value:
             _check_depth(item, depth + 1)
-
-
-def _recv_exactly(connection: socket.socket, count: int) -> bytes:
-    chunks: list[bytes] = []
-    remaining = count
-    while remaining:
-        try:
-            chunk = connection.recv(remaining)
-        except (TimeoutError, socket.timeout) as exc:
-            raise IpcError("timed out mid-message") from exc
-        except OSError as exc:
-            raise IpcError(f"socket error mid-message: {exc}") from exc
-        if not chunk:
-            raise IpcError("connection closed mid-message")
-        chunks.append(chunk)
-        remaining -= len(chunk)
-    return b"".join(chunks)

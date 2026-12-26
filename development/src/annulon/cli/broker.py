@@ -21,6 +21,7 @@ import sys
 from datetime import timedelta
 from pathlib import Path
 
+from annulon.cli._config import flag, integer, number
 from annulon.response.broker import Broker, BrokerConfig, BrokerServer
 from annulon.response.enforcement import Enforcer, UnavailableEnforcer
 # Imported by module path rather than named in any string: this module is
@@ -29,6 +30,7 @@ from annulon.response.enforcement import Enforcer, UnavailableEnforcer
 # indirect.
 from annulon.response import nftables as _packet_filter
 from annulon.response.policy import BrokerPolicy, PolicyError
+from annulon.response.telemetry import TelemetrySource, UnavailableTelemetry
 
 __all__ = ["main", "build_server"]
 
@@ -77,6 +79,66 @@ def _enforcer(name: str) -> Enforcer:
         raise SystemExit(f"enforcement backend {name!r} unavailable: {exc}")
 
 
+_TELEMETRY_KEYS = {"stream", "state_dir", "callers", "sweep_seconds",
+                   "max_trail_bytes"}
+DEFAULT_AUDIT_STATE_DIR = "/var/db/annulon-audit"
+
+
+def _telemetry(raw: object, known_callers: set[str]
+               ) -> tuple[TelemetrySource, frozenset[str]]:
+    """Build the telemetry stream the configuration asks for.
+
+    No section means no stream and no change to the host. A section that
+    cannot be honoured is fatal rather than ignored: an operator who
+    asked for kernel telemetry and got a broker without it would find
+    out from the absence of findings.
+    """
+    if raw is None:
+        return UnavailableTelemetry(), frozenset()
+    if not isinstance(raw, dict):
+        raise SystemExit("telemetry must be an object")
+    unknown = set(raw) - _TELEMETRY_KEYS
+    if unknown:
+        raise SystemExit(f"unknown telemetry settings: {sorted(unknown)}")
+    callers = raw.get("callers") or []
+    if not isinstance(callers, list) \
+            or not all(isinstance(c, str) and c for c in callers):
+        raise SystemExit("telemetry.callers must be a list of caller names")
+    strangers = set(callers) - known_callers
+    if strangers:
+        # A name no uid maps to can never be granted anything. Almost
+        # certainly a typo, and silently granting nobody would hide it.
+        raise SystemExit(
+            f"telemetry.callers names {sorted(strangers)}, which no "
+            f"caller_uids entry maps to")
+    stream = raw.get("stream")
+    if stream != "bsm_audit":
+        raise SystemExit(f"unknown telemetry stream {stream!r}; "
+                         f"known: ['bsm_audit']")
+    if sys.platform != "darwin":
+        raise SystemExit(
+            f"telemetry stream 'bsm_audit' is the Darwin kernel audit "
+            f"stream and this host is {sys.platform}")
+    # Imported here so a broker on another platform never loads them.
+    from annulon.response.audit_darwin import (
+        AuditKernelUnavailable, LibSystemAuditKernel)
+    from annulon.response.audit_provisioning import (
+        DEFAULT_MAX_TRAIL_BYTES, AuditProvisioner, BsmAuditTelemetry)
+    try:
+        provisioner = AuditProvisioner(
+            LibSystemAuditKernel(),
+            state_dir=Path(str(raw.get("state_dir")
+                               or DEFAULT_AUDIT_STATE_DIR)),
+            max_trail_bytes=integer(raw, "max_trail_bytes",
+                                    DEFAULT_MAX_TRAIL_BYTES, minimum=1))
+        source = BsmAuditTelemetry(
+            provisioner,
+            sweep_interval=number(raw, "sweep_seconds", 5.0, minimum=0.05))
+    except (AuditKernelUnavailable, TypeError, ValueError) as exc:
+        raise SystemExit(f"telemetry stream 'bsm_audit' unusable: {exc}")
+    return source, frozenset(callers)
+
+
 def build_server(config_path: Path) -> tuple[Broker, BrokerServer]:
     raw = _load(config_path)
     policy_path = raw.get("policy_file")
@@ -98,6 +160,9 @@ def build_server(config_path: Path) -> tuple[Broker, BrokerServer]:
         except (TypeError, ValueError):
             raise SystemExit(f"caller_uids key {uid!r} is not a uid")
 
+    telemetry, telemetry_callers = _telemetry(raw.get("telemetry"),
+                                              set(callers.values()))
+
     config = BrokerConfig(
         host_id=str(raw.get("host_id") or os.uname().nodename),
         boot_id=str(raw.get("boot_id") or _boot_id()),
@@ -105,13 +170,16 @@ def build_server(config_path: Path) -> tuple[Broker, BrokerServer]:
         journal_path=Path(raw.get("journal_path")
                           or "/var/lib/annulon/actions.jsonl"),
         caller_uids=callers,
-        require_privilege=bool(raw.get("require_privilege", True)))
+        telemetry_callers=telemetry_callers,
+        require_privilege=flag(raw, "require_privilege", True))
 
     broker = Broker(config, policy,
                     enforcer=_enforcer(str(raw.get("backend",
-                                                       DEFAULT_BACKEND))))
+                                                       DEFAULT_BACKEND))),
+                    telemetry=telemetry)
     server = BrokerServer(broker, config,
-                          sweep_interval=float(raw.get("sweep_seconds", 1.0)))
+                          sweep_interval=number(raw, "sweep_seconds", 1.0,
+                                                minimum=0.05))
     return broker, server
 
 
@@ -139,9 +207,13 @@ def main(argv: list[str] | None = None) -> int:
     # accounted for before new actions are accepted (ADR-048).
     for note in broker.reconcile():
         print(f"[reconcile] {note}", file=sys.stderr)
+    print(f"[telemetry] {json.dumps(broker.telemetry_status(), sort_keys=True)}",
+          file=sys.stderr)
 
     def _stop(_signum, _frame) -> None:
-        server.stop()
+        # A flag only. The teardown runs below, on this thread, after the
+        # request in progress has finished and released the broker's lock.
+        server.request_stop()
 
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
@@ -149,6 +221,8 @@ def main(argv: list[str] | None = None) -> int:
         server.serve_forever()
     finally:
         server.stop()
+        for failure in server.telemetry_restore_failures:
+            print(f"[telemetry] NOT RESTORED: {failure}", file=sys.stderr)
     return 0
 
 

@@ -1700,12 +1700,18 @@ make the source lie about what it parses.
 
 ### The live run is one authorized command
 
-`development/infra/lab/refmac_audit_probe.sh` is the experiment that
-moves the darwin adapter off `NOT_RUN`, or shows it cannot be moved. It
-needs root, so an agent session cannot run it -- only the machine owner
-can, by authenticating to sudo themselves. Invoke it by absolute path:
+**Superseded 2026-12-26.** Runs 1 to 6 used
+`development/infra/lab/refmac_audit_probe.py`. That probe has been
+deleted (ADR-063, ADR-065) and its six artifacts kept in
+`docs/evidence`. The experiment that can now move the darwin adapter
+off `NOT_RUN` is the verifier that drives the product's own broker:
 
-    sudo python3 <repo>/development/infra/lab/refmac_audit_probe.py
+    sudo python3 <repo>/development/infra/lab/refmac_broker_verify.py
+
+It needs root, so an agent session cannot run it -- only the machine
+owner can, by authenticating to sudo themselves. The paragraphs below
+describe the deleted probe and are kept as the record of how it came to
+be shaped as it was.
 
 The first version of this probe used `auditd` and does not work: AMFI
 launch constraints kill that binary when anything but launchd starts it,
@@ -2071,3 +2077,107 @@ needs and does not have: loading the event-to-class table, setting the
 audit mask, attaching a trail, and restoring all of it. That belongs in
 the privileged broker with the descriptor handover of ADR-062. Building
 it there also makes the verifier small enough to rewrite safely.
+
+### ADR-065: the broker provisions auditing and hands the core a descriptor — built, not run on the device
+
+**What exists now.** The product can do what the lab probe did in run 6.
+`response/audit_provisioning.py` snapshots the host's audit
+configuration, refuses three kinds of host before changing anything,
+applies the measured sequence with every step read back, undoes it on
+failure, restores from a state file after a kill, re-selects processes
+on an interval and rotates the trail. `response/audit_darwin.py` holds
+the three system calls and nothing else. The broker hands an authorized
+core one read-only descriptor over `SCM_RIGHTS`; the core accepts
+exactly one or refuses. The old probe is deleted; its six artifacts
+remain. `infra/lab/refmac_broker_verify.py` is the fresh verifier: it
+starts the product's broker as a separate process, plays the core as
+the invoking user, runs 300 short-lived processes, and judges the
+result with its own read-only view of the kernel.
+
+**Status of `NETWORK_TELEMETRY_INKERNEL` on darwin: still `NOT_RUN`.**
+Nothing below is a device result. The verifier needs root:
+
+    sudo python3 <repo>/development/infra/lab/refmac_broker_verify.py
+
+**Assurance classes for this change.**
+
+| Class | State |
+|---|---|
+| unit | run, pass |
+| property (seeded, 200 generated hosts; identity of provision then restore) | run, pass |
+| fault injection (kernel refusal at every call index) | run, pass |
+| crash/recovery (kill at every call index, successor restores) | run, pass |
+| mutation | run; survivors below |
+| negative control on a real kernel (Darwin, unprivileged: every audit call refused, provisioning leaves nothing) | run, pass |
+| real-kernel descriptor transport (Darwin 27.2 and Linux 6.8, unprivileged) | run, `VERIFIED` on both |
+| integration with a real broker process (CLI, SIGTERM, unprivileged) | run, pass |
+| **physical E2E as root on the device** | **`NOT_RUN`** |
+| concurrency, load, soak | `NOT_RUN` |
+| fuzz of the new message type | covered only by the existing broker fuzz; no new campaign |
+
+**Mutation, final.** Survivors are named, not averaged.
+
+| Module | Killed | Survived | Hung |
+|---|---|---|---|
+| `response/audit_provisioning.py` | 208 | 0 | 0 |
+| `response/client.py` | 23 | 0 | 0 |
+| `response/broker.py` | 87 | 0 | 1 |
+| `response/ipc.py` | 36 | 3 | 0 |
+| `cli/_config.py` | 23 | 0 | 0 |
+
+The three `ipc.py` survivors, each named with why no test on this host
+reaches it: the effective-gid read when a peer has no groups (needs a
+process with an empty group list); the Linux branch of the
+control-buffer choice (not executed on Darwin — it is what the Linux
+run of `descriptor_transport_check.py` exercises, where the buffer
+offered was measured as 0 bytes); and treating a non-rights control
+message as rights (no other control message could be produced on a
+Unix socket on this kernel).
+
+The first measurement of the provisioning module was 159 killed and 65
+survived with every test passing (KF-129). The hung broker mutant
+inverts the sweeper's loop condition; it was detected only by a test
+run exceeding its limit, the responsible test was not identified, and
+a direct test of the sweeper's liveness has been added since.
+
+**Defects found while building this**, all recorded: KF-127 (attached
+descriptors stayed open in the privileged process on Darwin; does not
+exist on Linux; measured on both), KF-128 (boolean accepted as schema
+version), KF-129, KF-130 (the mutation tool crashed on a hung mutant),
+KF-131 (signal-handler deadlock, never committed).
+
+**Hypotheses the device run must settle** (ADR-065): that another
+process's audit mask can be set; whether the trail is necessary; what a
+read-only pipe descriptor permits by ioctl.
+
+### External review of 2026-12-26
+
+A seven-finding review, and its seven-page update
+(`Annulon-evidence-review.pdf`, the owner's file, not in the
+repository), were checked against the code. All seven findings are
+accurate.
+
+| # | Finding | State | Record |
+|---|---|---|---|
+| 01 | Linux VM demonstration runs core and broker as root | **open**; the evidence record now says privilege separation was not exercised | KF-132 |
+| 02 | 37 of 54 Linux process starts unenriched | **open** on Linux; macOS awaits its device run; Windows has no baseline | V2-REL-01 |
+| 03 | 25 of 4,000 attempts seen under forced overload | **open**; loss was disclosed, capacity is uncharacterised | SAFE-LOAD-01 |
+| 04 | service unit named an executable the package does not install | fixed; regression test added; unit **not started on a host** | KF-133 |
+| 05 | string `"false"` enabled proposals | fixed and tested, all four flags and every number | KF-135 |
+| 06 | missing probe output read as blocked; socket errors share a label | fixed; re-run in REF-VM with verdict `VERIFIED` for the chain, and the prober's four answers exercised as controls there; the failing verdict branches are untested | KF-134 |
+| 07 | expiry depends on the broker | **open**; decision recorded | KF-136, ADR-066 |
+
+The review's correction on KF-127 was right and was settled by
+measurement: single-request exhaustion is refuted on both platforms.
+
+**Scope.** Linux distributions, Windows and macOS are each deployment
+targets and are reported separately; `README.md` now says so and says
+what each lacks. Windows has no implementation of sensing, caller
+identity or enforcement. macOS has no enforcement backend.
+
+**Next, in order.** (1) The owner runs the macOS verifier as root.
+(2) Start the installed service units on a clean VM (the chain script
+itself was re-run in REF-VM on 2026-12-26). (3) ADR-066 on Linux, with the
+outage-past-deadline run and its negative control. (4) A Linux
+telemetry stream behind `TelemetrySource`, so the VM run can use an
+unprivileged core (KF-132).

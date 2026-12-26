@@ -134,9 +134,27 @@ def test_a_declared_length_beyond_the_cap_is_refused_before_the_body():
 
 
 def test_a_declared_length_longer_than_the_body_does_not_hang():
-    """A truncated send is closed, not waited on forever."""
-    with pytest.raises(ipc.IpcError):
-        _round_trip(b"{}", declared=4096)
+    """A truncated send is closed, not waited on forever.
+
+    Run against a deadline. Written without one, this test's only way of
+    reporting a reader that spins at end-of-stream was to hang itself --
+    which is how a mutation run found it (KF-130).
+    """
+    import threading
+    outcome: list = []
+
+    def attempt():
+        try:
+            _round_trip(b"{}", declared=4096)
+            outcome.append("returned")
+        except ipc.IpcError as exc:
+            outcome.append(str(exc))
+
+    worker = threading.Thread(target=attempt, daemon=True)
+    worker.start()
+    worker.join(timeout=10)
+    assert not worker.is_alive(), "the reader did not stop at end-of-stream"
+    assert outcome == ["connection closed mid-message"]
 
 
 def test_deep_nesting_is_refused():
@@ -158,6 +176,9 @@ def test_a_body_at_the_cap_is_accepted_and_one_byte_over_is_not():
 
 def test_the_writer_refuses_to_send_an_oversized_message():
     left, right = socket.socketpair(socket.AF_UNIX)
+    # A deadline, so that a writer which did send it fails this test
+    # instead of blocking for ever on a peer that never reads (KF-130).
+    left.settimeout(2)
     try:
         with pytest.raises(ipc.MessageTooLarge):
             ipc.write_message(left, {"a": "x" * (ipc.MAX_MESSAGE_BYTES + 10)})

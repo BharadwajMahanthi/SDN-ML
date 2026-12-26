@@ -31,6 +31,13 @@ Ordering is a safety property, not an implementation detail:
 Steps 4 and 5 are in that order because the failure they guard against --
 an unscheduled restart mid-apply -- is the one that leaves a "temporary"
 restriction in place permanently.
+
+There is one thing the broker gives the core besides a decision: a
+read-only descriptor on the host's kernel telemetry stream (ADR-062
+decision 4, ADR-065). The core cannot open that device itself. Who may
+ask is a separate list from who may request containment, the descriptor
+is opened and preselected by the broker, and the broker never accepts a
+descriptor from anyone.
 """
 
 from __future__ import annotations
@@ -55,8 +62,12 @@ from annulon.response.enforcement import (
 )
 from annulon.response.journal import ActionJournal, JournalError, OwnedResource
 from annulon.response.policy import BrokerPolicy, PolicyError
+from annulon.response.telemetry import (
+    TelemetrySource, TelemetryUnavailable, UnavailableTelemetry,
+)
 
 __all__ = ["Broker", "BrokerConfig", "BrokerServer", "MessageType",
+           "TelemetryReason", "MAX_TELEMETRY_REQUESTS_PER_MINUTE",
            "UNKNOWN_CALLER", "MAX_REPLAY_CACHE", "MAX_CONCURRENT_CONNECTIONS"]
 
 #: Bounded so a hostile or looping caller cannot grow it without limit. It is
@@ -69,12 +80,28 @@ MAX_CONCURRENT_CONNECTIONS = 16
 #: What an unrecognised uid is called in the audit record. It is never a name
 #: policy could match, so an unknown caller is denied by construction.
 UNKNOWN_CALLER = "unknown"
+#: Descriptor requests one caller may make in a minute. Each grant is a
+#: new kernel queue; a core needs one, and a handful covers restarts.
+MAX_TELEMETRY_REQUESTS_PER_MINUTE = 6
+#: Exactly these keys, and no others, make a descriptor request.
+_TELEMETRY_REQUEST_KEYS = frozenset({"schema_version", "type", "stream"})
 
 
 class MessageType(enum.Enum):
     ACTION_REQUEST = "action_request"
     RELEASE_REQUEST = "release_request"
     STATUS_REQUEST = "status_request"
+    TELEMETRY_DESCRIPTOR_REQUEST = "telemetry_descriptor_request"
+
+
+class TelemetryReason(enum.Enum):
+    GRANTED = "granted"
+    MALFORMED_REQUEST = "malformed_request"
+    UNAUTHORIZED_CALLER = "unauthorized_caller"
+    UNKNOWN_STREAM = "unknown_stream"
+    RATE_LIMITED = "rate_limited"
+    UNAVAILABLE = "unavailable"
+    NO_DESCRIPTOR_TRANSPORT = "no_descriptor_transport"
 
 
 @dataclass
@@ -89,6 +116,13 @@ class BrokerConfig:
     #: into the identity policy speaks about. A uid that is absent gets
     #: :data:`UNKNOWN_CALLER`, which no policy grants.
     caller_uids: Mapping[int, str] = field(default_factory=dict)
+    #: Caller names that may be handed the telemetry descriptor. Empty by
+    #: default, so a broker grants none until told to. Deliberately not
+    #: derived from action policy: being allowed to ask for containment
+    #: and being allowed to read every process's activity are different
+    #: rights.
+    telemetry_callers: frozenset[str] = frozenset()
+    max_telemetry_requests_per_minute: int = MAX_TELEMETRY_REQUESTS_PER_MINUTE
     max_replay_cache: int = MAX_REPLAY_CACHE
     #: Refuse to start as an unprivileged process pretending to be a broker,
     #: unless a test says otherwise.
@@ -105,7 +139,8 @@ class Broker:
 
     def __init__(self, config: BrokerConfig, policy: BrokerPolicy, *,
                  enforcer: Enforcer | None = None,
-                 clock: Callable[[], datetime] | None = None) -> None:
+                 clock: Callable[[], datetime] | None = None,
+                 telemetry: TelemetrySource | None = None) -> None:
         self._config = config
         self._policy = policy
         # Defaults to a backend that refuses, never to one that silently
@@ -124,6 +159,12 @@ class Broker:
         #: every use so an idle caller cannot leave memory behind.
         self._recent: dict[str, collections.deque[datetime]] = {}
         self.reconciliation: tuple[str, ...] = ()
+        # Like the enforcer: defaults to a source that refuses, never to
+        # one that hands back a descriptor reading nothing.
+        self._telemetry: TelemetrySource = telemetry or UnavailableTelemetry()
+        self._telemetry_recent: dict[str, collections.deque[datetime]] = {}
+        self.telemetry_granted = 0
+        self.telemetry_refused = 0
 
     # -- properties ------------------------------------------------------
 
@@ -157,10 +198,17 @@ class Broker:
             kind = MessageType(message.get("type"))
         except ValueError:
             return self._malformed("unknown message type")
-        if message.get("schema_version") != SCHEMA_VERSION:
+        if not _is_current_schema(message.get("schema_version")):
             return self._malformed("unsupported schema version")
         if kind is MessageType.STATUS_REQUEST:
             return self.status()
+        if kind is MessageType.TELEMETRY_DESCRIPTOR_REQUEST:
+            # This entry point returns a body and nothing else, so it has
+            # no way to deliver a descriptor. It refuses without opening
+            # one rather than opening one it would have to throw away.
+            return self._telemetry_refusal(
+                TelemetryReason.NO_DESCRIPTOR_TRANSPORT,
+                "descriptor requests are served only over the socket")
         try:
             request = ActionRequest.from_dict(message.get("request"))
         except (ContractError, TypeError, ValueError) as exc:
@@ -359,7 +407,110 @@ class Broker:
             "max_active_actions": self._policy.max_active_actions,
             "journal_corrupt_records": self._journal.corrupt_records,
             "replay_cache": len(self._seen),
+            # Whether a stream is on offer, and nothing about it. The
+            # detail is the broker operator's, not every caller's.
+            "telemetry_stream": self._telemetry.stream_id,
         }
+
+    # -- telemetry ------------------------------------------------------
+
+    def handle_with_descriptor(self, message: dict, *,
+                               caller: str) -> tuple[dict, int | None]:
+        """As :meth:`handle`, for a transport that can carry a descriptor.
+
+        Returns the response body and, for a granted telemetry request
+        only, a descriptor the caller of this method now owns and must
+        close after sending. Every other message goes to :meth:`handle`
+        unchanged and returns no descriptor.
+        """
+        if not isinstance(message, dict) or message.get("type") != \
+                MessageType.TELEMETRY_DESCRIPTOR_REQUEST.value:
+            return self.handle(message, caller=caller), None
+        if not _is_current_schema(message.get("schema_version")):
+            return self._malformed("unsupported schema version"), None
+        with self._lock:
+            return self._grant_telemetry(message, caller)
+
+    def _grant_telemetry(self, message: dict,
+                         caller: str) -> tuple[dict, int | None]:
+        # Authorization comes first, so a caller with no right to the
+        # stream learns nothing about it -- not whether it exists, not
+        # whether it is running, not whether its own request was well
+        # formed.
+        if caller == UNKNOWN_CALLER \
+                or caller not in self._config.telemetry_callers:
+            return self._telemetry_refusal(
+                TelemetryReason.UNAUTHORIZED_CALLER,
+                "this caller may not read host telemetry"), None
+        if set(message) != _TELEMETRY_REQUEST_KEYS:
+            return self._telemetry_refusal(
+                TelemetryReason.MALFORMED_REQUEST,
+                "unexpected or missing fields"), None
+        stream = message.get("stream")
+        if not isinstance(stream, str) or stream != self._telemetry.stream_id:
+            return self._telemetry_refusal(
+                TelemetryReason.UNKNOWN_STREAM,
+                "this broker does not serve that stream"), None
+
+        now = self._clock()
+        window = self._telemetry_recent.setdefault(caller, collections.deque())
+        cutoff = now - timedelta(minutes=1)
+        while window and window[0] < cutoff:
+            window.popleft()
+        if len(window) >= self._config.max_telemetry_requests_per_minute:
+            return self._telemetry_refusal(
+                TelemetryReason.RATE_LIMITED,
+                "too many descriptor requests in the last minute"), None
+        # Counted whether or not it succeeds: a stream that is down must
+        # not become a free retry loop against the device.
+        window.append(now)
+
+        try:
+            descriptor, configuration = self._telemetry.open_descriptor()
+        except TelemetryUnavailable as exc:
+            return self._telemetry_refusal(
+                TelemetryReason.UNAVAILABLE, str(exc)), None
+        except Exception as exc:                    # noqa: BLE001
+            return self._telemetry_refusal(
+                TelemetryReason.UNAVAILABLE,
+                f"telemetry fault: {type(exc).__name__}"), None
+        self.telemetry_granted += 1
+        return {"schema_version": SCHEMA_VERSION,
+                "type": "telemetry_descriptor_response",
+                "granted": True, "reason": TelemetryReason.GRANTED.value,
+                "stream": self._telemetry.stream_id,
+                "configuration": _plain(configuration),
+                "detail": "one read-only descriptor attached"}, descriptor
+
+    def _telemetry_refusal(self, reason: TelemetryReason, detail: str) -> dict:
+        self.telemetry_refused += 1
+        return {"schema_version": SCHEMA_VERSION,
+                "type": "telemetry_descriptor_response",
+                "granted": False, "reason": reason.value,
+                "detail": detail[:256]}
+
+    def start_telemetry(self) -> bool:
+        """Make the telemetry stream available. Never raises: a broker
+        that cannot provide telemetry still provides containment."""
+        with self._lock:
+            try:
+                return bool(self._telemetry.start())
+            except Exception:                       # noqa: BLE001
+                return False
+
+    def stop_telemetry(self) -> tuple[str, ...]:
+        with self._lock:
+            try:
+                return tuple(self._telemetry.stop())
+            except Exception as exc:                # noqa: BLE001
+                return (f"telemetry stop raised {type(exc).__name__}",)
+
+    def maintain_telemetry(self) -> tuple[str, ...]:
+        with self._lock:
+            return tuple(self._telemetry.maintain())
+
+    def telemetry_status(self) -> dict:
+        return self._telemetry.status()
 
     # -- helpers ---------------------------------------------------------
 
@@ -426,6 +577,32 @@ class Broker:
                 "enforcement": "unavailable", "detail": detail[:256]}
 
 
+def _is_current_schema(value: object) -> bool:
+    """Exactly the integer, not something equal to it.
+
+    ``True == 1`` in Python, and JSON ``true`` decodes to ``True``, so a
+    plain comparison accepted ``"schema_version": true`` as version 1
+    (KF-128). Harmless today; a version check that accepts a value of
+    the wrong type is not one to build on.
+    """
+    return type(value) is int and value == SCHEMA_VERSION
+
+
+def _plain(value: object, depth: int = 0) -> object:
+    """Reduce a configuration report to JSON scalars and small containers,
+    so nothing unexpected in it can make the response unsendable."""
+    if depth > 3:
+        return None
+    if value is None or isinstance(value, (bool, int, str)):
+        return value[:128] if isinstance(value, str) else value
+    if isinstance(value, dict):
+        return {str(k)[:64]: _plain(v, depth + 1)
+                for k, v in list(value.items())[:32]}
+    if isinstance(value, (list, tuple)):
+        return [_plain(v, depth + 1) for v in list(value)[:32]]
+    return str(value)[:128]
+
+
 def _state_for(outcome: EnforcementOutcome) -> ActionState:
     return {
         EnforcementOutcome.APPLIED: ActionState.APPLIED,
@@ -474,6 +651,9 @@ class BrokerServer:
         self._sweep_interval = sweep_interval
         self.rejected_peers: list[str] = []
         self.expired: list[str] = []
+        self.telemetry_notes: collections.deque[str] = collections.deque(
+            maxlen=64)
+        self.telemetry_restore_failures: tuple[str, ...] = ()
 
     def start(self) -> None:
         if self._config.require_privilege and os.geteuid() != 0:
@@ -489,6 +669,10 @@ class BrokerServer:
         self._listener = ipc.bind_listener(self._config.socket_path,
                                            backlog=MAX_CONCURRENT_CONNECTIONS)
         self._listener.settimeout(0.5)
+        # After the privilege check and before serving. A stream that
+        # cannot be provided is reported in status and refused per
+        # request; it does not stop the broker from containing.
+        self._broker.start_telemetry()
         # Expiry runs inside the privileged process, on its own clock. If it
         # lived in the core, killing the core would make every "temporary"
         # restriction permanent -- which is precisely the failure an attacker
@@ -504,6 +688,10 @@ class BrokerServer:
             except Exception:                   # noqa: BLE001
                 # A sweep that raises must not kill the thread; the next tick
                 # tries again. A dead sweeper is a silent expiry outage.
+                continue
+            try:
+                self.telemetry_notes.extend(self._broker.maintain_telemetry())
+            except Exception:                   # noqa: BLE001
                 continue
 
     def serve_forever(self) -> None:
@@ -553,21 +741,49 @@ class BrokerServer:
                 self._reply(connection, self._broker._malformed(
                     f"undecodable: {type(exc).__name__}"))
                 return True
+            descriptor: int | None = None
             try:
-                response = self._broker.handle(message, caller=caller)
+                response, descriptor = self._broker.handle_with_descriptor(
+                    message, caller=caller)
             except Exception as exc:                    # noqa: BLE001
                 # The broker holds the privilege. It answers every request,
                 # including ones that reveal a defect in itself.
                 response = self._broker._malformed(
                     f"broker fault: {type(exc).__name__}")
-            self._reply(connection, response)
+            try:
+                self._reply(connection, response, descriptor)
+            finally:
+                # The broker's copy is closed whether or not the send
+                # worked. The receiver holds its own; a broker that kept
+                # one per grant would run out of them.
+                if descriptor is not None:
+                    try:
+                        os.close(descriptor)
+                    except OSError:
+                        pass
         return True
 
-    def _reply(self, connection: socket.socket, body: dict) -> None:
+    def _reply(self, connection: socket.socket, body: dict,
+               descriptor: int | None = None) -> None:
         try:
-            ipc.write_message(connection, body)
+            if descriptor is None:
+                ipc.write_message(connection, body)
+            else:
+                ipc.write_message_with_descriptor(connection, body, descriptor)
         except (ipc.IpcError, OSError):
             pass
+
+    def request_stop(self) -> None:
+        """Ask the serving loop to end. Safe to call from a signal handler.
+
+        It only sets a flag. ``stop`` must not be called from a handler:
+        it restores the telemetry stream, which takes the broker's lock,
+        and a handler runs on the main thread -- which may be the thread
+        holding that lock, in the middle of a request. The handler would
+        wait for a lock its own interrupted frame holds, the broker would
+        never exit, and kernel auditing would be left on.
+        """
+        self._stop.set()
 
     def stop(self) -> None:
         # The event is set first, so a thread that wakes between the two
@@ -579,6 +795,10 @@ class BrokerServer:
         if self._listener is not None:
             self._listener.close()
             self._listener = None
+            # Only a server that started can have provisioned anything,
+            # and the sweeper is already joined, so nothing is touching
+            # the stream while it is taken down.
+            self.telemetry_restore_failures = self._broker.stop_telemetry()
         try:
             os.unlink(self._config.socket_path)
         except OSError:

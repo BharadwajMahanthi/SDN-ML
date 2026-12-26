@@ -19,6 +19,8 @@ reported as not having happened.
 from __future__ import annotations
 
 import enum
+import fcntl
+import os
 import secrets
 import socket
 from dataclasses import dataclass
@@ -31,7 +33,27 @@ from annulon.response.contract import (
 )
 
 __all__ = ["BrokerClient", "ResponseOutcome", "ContainmentResult",
-           "new_request_id"]
+           "new_request_id", "TelemetryGrant", "TelemetryRefused"]
+
+
+class TelemetryRefused(Exception):
+    """No telemetry descriptor was obtained. ``reason`` is the broker's
+    word for why, or a local one when the broker never answered."""
+
+    def __init__(self, reason: str, detail: str = "") -> None:
+        super().__init__(f"{reason}: {detail}" if detail else reason)
+        self.reason = reason
+        self.detail = detail
+
+
+@dataclass(frozen=True)
+class TelemetryGrant:
+    """A read-only descriptor on the host telemetry stream. The holder
+    owns the descriptor and closes it."""
+
+    descriptor: int
+    stream: str
+    configuration: dict
 
 
 class ResponseOutcome(enum.Enum):
@@ -136,6 +158,70 @@ class BrokerClient:
                 ResponseOutcome.ENFORCEMENT_UNAVAILABLE, request.request_id,
                 detail=f"broker did not answer: {type(exc).__name__}")
         return _interpret(body, request.request_id)
+
+    def request_telemetry_descriptor(self, stream: str) -> TelemetryGrant:
+        """Ask the broker for the read-only telemetry descriptor.
+
+        Raises :class:`TelemetryRefused` in every case but a clean grant.
+        There is no fallback here either: a core that cannot get the
+        descriptor does not open the device itself, and a sensor built
+        without one refuses to start (ADR-062 decision 4).
+
+        A grant is accepted only if exactly one descriptor arrived, the
+        response says it was granted for the stream asked for, and the
+        descriptor is open read-only. Anything else is closed and
+        refused -- including a descriptor that arrived with a response
+        saying *no*.
+        """
+        message = {"schema_version": SCHEMA_VERSION,
+                   "type": "telemetry_descriptor_request", "stream": stream}
+        try:
+            connection = ipc.connect(self._path, timeout=self._timeout)
+        except (OSError, ipc.IpcError) as exc:
+            raise TelemetryRefused(
+                "broker_unreachable", type(exc).__name__) from None
+        try:
+            with connection:
+                ipc.write_message(connection, message)
+                body, descriptors = ipc.read_message_with_descriptors(
+                    connection)
+        except (OSError, ipc.IpcError) as exc:
+            raise TelemetryRefused(
+                "no_answer", type(exc).__name__) from None
+
+        def refuse(reason: str, detail: str = "") -> TelemetryRefused:
+            for descriptor in descriptors:
+                try:
+                    os.close(descriptor)
+                except OSError:
+                    pass
+            return TelemetryRefused(reason, detail)
+
+        version = body.get("schema_version")
+        if body.get("type") != "telemetry_descriptor_response" \
+                or type(version) is not int or version != SCHEMA_VERSION:
+            raise refuse("unexpected_response")
+        if body.get("granted") is not True:
+            reason = body.get("reason")
+            detail = body.get("detail")
+            raise refuse(reason if isinstance(reason, str) else "refused",
+                         detail if isinstance(detail, str) else "")
+        if body.get("stream") != stream:
+            raise refuse("wrong_stream")
+        if len(descriptors) != 1:
+            raise refuse("no_descriptor",
+                         f"{len(descriptors)} descriptors with a grant")
+        try:
+            mode = fcntl.fcntl(descriptors[0], fcntl.F_GETFL) & os.O_ACCMODE
+        except OSError as exc:
+            raise refuse("bad_descriptor", type(exc).__name__) from None
+        if mode != os.O_RDONLY:
+            raise refuse("descriptor_not_read_only")
+        configuration = body.get("configuration")
+        return TelemetryGrant(
+            descriptor=descriptors[0], stream=stream,
+            configuration=configuration if isinstance(configuration, dict)
+            else {})
 
     def status(self) -> dict | None:
         """Broker status, or ``None`` when it cannot be reached."""

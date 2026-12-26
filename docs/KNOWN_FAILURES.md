@@ -3405,3 +3405,429 @@ and that confirm the reversal is confined to this token.
 
 **Not re-measured.** The corrected parser has not yet read an IPv6
 connect record from the device.
+
+### KF-127 — descriptors a caller attaches to a request stayed open in the privileged broker
+
+**What happened.** The broker read requests with `recv`. On Darwin that
+does not discard `SCM_RIGHTS` attached to the data: the kernel installs
+every attached descriptor in the receiving process, and a receiver that
+supplied no control buffer is never told their numbers, so it cannot
+close them. They outlive the connection.
+
+**How it was found.** Not by looking for it. ADR-065 stated that the
+broker "reads with `recv`, so rights a caller attaches are discarded by
+the kernel", and a test was written to confirm it. The test failed.
+
+**Measurement** (Darwin 27.2, arm64, same process on both ends so the
+receiver's table could be counted):
+
+| receive | sent | open in receiver afterwards | reported to receiver |
+|---|---|---|---|
+| `recv` | 8 | 8 | 0 |
+| `recvmsg`, no control buffer | 8 | 8 | 0 |
+| `recvmsg`, room for 2 | 8 | 8 | 1 control message, `MSG_CTRUNC` |
+| `recvmsg`, room for 1024 | 254 | 254 | 254 |
+
+One message carries at most 254 descriptors here; 255 is `EINVAL`. A
+read does not span two messages that each carry rights. Rights unread
+when the connection closes are disposed of by the kernel.
+
+**Consequence.** The caller is the component the design assumes may be
+compromised. It could attach 254 descriptors per request until the
+broker's table was full. A broker that cannot open a file cannot run
+the enforcement backend, so it cannot *release or expire* a restriction
+— the temporary restriction becomes permanent, which is the specific
+failure the broker's ordering rules exist to prevent. **Pre-existing**:
+the broker has read this way since it was written.
+
+**Fix.** Every read on the broker socket, by either side, uses
+`recvmsg` with room for 1024 descriptors, collects everything that
+arrives and closes it. The broker accepts none and refuses a request
+that carried any. `MSG_CTRUNC` is a refusal.
+
+**Tests.** `tests/response/test_descriptor_transport.py`
+(`TestTheBrokerTakesNoDescriptors`), including a control that performs
+a plain `recv` and asserts the 8 descriptors *do* leak on this kernel,
+and one that asks the running kernel for its per-message limit and
+fails if the room offered no longer exceeds it.
+`tests/response/test_telemetry_grant.py::test_a_caller_pushing_descriptors_at_the_broker`
+drives 200 such requests at a real broker server and compares its
+descriptor table before and after.
+
+**Linux, measured afterwards (2026-12-26, REF-VM: Ubuntu, kernel
+6.8.0-147, arm64, Python 3.12.3).** The defect does not exist there.
+
+| receive | sent | open in receiver afterwards | reported to receiver |
+|---|---|---|---|
+| `recv` | 8 | **0** | 0 |
+| `recvmsg`, no control buffer | 8 | **0** | 0, `MSG_CTRUNC` set |
+| `recvmsg`, room for 2 | 8 | 2 | 2, `MSG_CTRUNC` set |
+| `recvmsg`, room for 1024 | 253 | 253 | 253 |
+
+On Linux the kernel installs only the descriptors there is room to
+report and closes the rest; the most one message carries is 253
+(254 is `EINVAL`). So on Linux the broker as originally written was
+never exposed, and the external review was right that single-request
+exhaustion there was an unsupported inference: it is now **refuted for
+Linux**, and remains unmeasured against the broker's real limit on
+Darwin.
+
+**The fix was then wrong for Linux in a smaller way.** Offering room
+for 1024 on every platform means that on Linux the kernel *does* install
+up to 253 descriptors in the broker for the instant before they are
+closed. Under the unit's `LimitNOFILE=256` that transiently fills the
+table, where the original `recv` installed none. The room offered is
+therefore now chosen per platform: none beyond what is expected on
+Linux, where the kernel discards the excess and flags it; 1024 on
+Darwin and on any platform not yet measured, where being able to close
+what arrives matters more.
+
+**Both platforms, with the product's reader, on real kernels.**
+`development/infra/lab/descriptor_transport_check.py` runs the
+product's `ipc` module unprivileged and was run on both
+(`docs/evidence/kf-127-descriptor-transport-darwin.json`,
+`...-linux-refvm.json`). With the receiving process limited to 256
+descriptors, as the Linux unit limits the broker, 200 consecutive
+requests each carrying the most descriptors a message can hold:
+
+| | Darwin 27.2 | Linux 6.8 |
+|---|---|---|
+| requests accepted | 0 of 200 | 0 of 200 |
+| how each was refused | the kernel failed the read with `EMFILE` | `MSG_CTRUNC`, nothing installed |
+| descriptors left open after any request | 0 | 0 |
+| could the process still open a pipe after each | yes, 200 of 200 | yes, 200 of 200 |
+| control buffer the reader offers when expecting none | 4108 bytes | 0 bytes |
+
+This also answers the review's question for Darwin. A single request
+carrying 254 descriptors does **not** fill a 256-descriptor table
+there: the kernel refuses the read outright when they will not fit.
+So "single-request exhaustion" is refuted on both platforms. What the
+original code was exposed to on Darwin was accumulation — smaller
+attachments that do fit, request after request, none of them ever
+closed. That is what the first table in this entry shows and what the
+fix removes.
+
+**Lesson recorded.** The same sentence — "the kernel discards rights
+the receiver did not ask for" — is true on one supported platform and
+false on another. A cross-platform product cannot carry a kernel
+behaviour from one target to the next; each is measured.
+
+**Family.** A statement about kernel behaviour written into a design
+document from memory. The same family as KF-118 (ioctl numbers) and
+KF-121 (preselection "ruled out"): each was a confident sentence, each
+was wrong on the device. Generalisation: a sentence in an ADR of the
+form "the kernel does X" is a `HYPOTHESIS` until a test demonstrates X
+on the platform, and the ADR must say so.
+
+### KF-128 — a boolean passed the schema-version check
+
+**What happened.** The broker compared `message.get("schema_version")
+!= SCHEMA_VERSION`. `True == 1` in Python and JSON `true` decodes to
+`True`, so `"schema_version": true` was accepted as version 1 on every
+message type.
+
+**How it was found.** A parametrised test of bad versions included
+`True` and was *skipping* that case, by its own `==` comparison with the
+real version. Removing the skip made it fail.
+
+**Consequence.** None today: the message is otherwise validated
+identically. Recorded because a version check that accepts a value of
+the wrong type will be extended one day by someone who trusts it.
+
+**Fix.** `_is_current_schema`: `type(value) is int and value ==
+SCHEMA_VERSION`. Applied to the broker's three message types and to the
+client's check of a grant.
+
+**Tests.** `TestTheSchemaVersionIsAnInteger`, twelve cases across the
+three message types; one on the client side.
+
+**Family.** A test that excuses the input it should be testing. The
+skip was written to avoid a false failure and hid a true one.
+
+### KF-129 — 72 passing tests left 65 of 224 mutants of the provisioning logic alive
+
+**What happened.** The first suite for `audit_provisioning.py` passed
+on its first run. Mutation testing then showed 159 mutants killed and
+65 surviving. Among the survivors: every individual restore-failure
+report, every check inside `verify()` (the method the broker uses to
+stop issuing descriptors), the owner check on the state directory, the
+bound on the restore record's size, and the guard that stops upkeep
+touching the kernel before provisioning.
+
+**Why they survived.** Three patterns. (1) A later check produced the
+same exception, so deleting the earlier one changed only the message —
+and the test matched on a word the *test's own temporary path*
+contained (`symlink`). (2) Boundaries asserted on one side only.
+(3) Failure paths exercised only in bulk, where "some failure was
+reported" was all that was asserted.
+
+**Fix.** Tests added for each: one refusal per restore step, with the
+exact failure text and a check that the remaining steps still ran;
+`verify()` broken one property at a time with the exact answer
+expected; both sides of every boundary; messages matched on text a path
+cannot supply. Redundant guards that no behaviour depended on were
+removed from the code rather than excused. The re-measurement is in
+`CURRENT_STATE.md`.
+
+**Family.** §55 again: passing is not evidence. Generalisation adopted
+for this task: a new security-relevant module is not reported as tested
+until its mutation result is, and the survivor count is reported beside
+the test count every time.
+
+### KF-130 — a mutant that made a test hang crashed the mutation tool and hid every mutant after it
+
+**What happened.** Mutating `ipc.py` removed the size guard in
+`write_message`. `test_the_writer_refuses_to_send_an_oversized_message`
+then really sent the oversized message into a socket pair nobody reads,
+with no timeout set, and blocked for ever. `tools/mutate.py` ran the
+selection with a 600-second limit and did not catch `TimeoutExpired`:
+the tool exited with a traceback after 5 of roughly 50 mutants, having
+restored the module but reported nothing about the other 45.
+
+Earlier the same day a different mutant (deleting the end-of-stream
+check in the reader) spun at 90% CPU; it was killed by hand so the run
+could continue, which was the same defect showing itself and should
+have been treated as one then.
+
+**Consequence.** A partial result that reads as a complete one if only
+the last lines are looked at. Not the false perfect score of KF-126,
+but the same shape: the tool's output did not mean what it appeared to.
+
+**Fix.** `TimeoutExpired` is caught; the mutant is recorded under
+`hung`, printed as `HUNG`, counted in `mutations_applied` and listed
+apart from kills, and the run continues. The per-mutant limit is 180
+seconds (`ANNULON_MUTANT_TIMEOUT`). A hang is reported apart because it
+is a weak detection: nothing was asserted. The two tests that could
+hang were given deadlines — the writer test a socket timeout, the
+end-of-stream test a thread with a join limit — so those mutants are
+now killed by an assertion.
+
+**Test.** `tests/tools/test_mutate_baseline.py::test_a_mutant_that_hangs_the_tests_is_recorded_and_the_run_goes_on`
+builds a module whose mutant turns a loop endless and requires the hang
+to be named, the mutants after it still to be judged, the module
+restored and the lock released.
+
+**Family.** KF-126. A tool that infers a result from how a subprocess
+ended must handle every way a subprocess can end.
+
+### KF-131 — stopping the broker from its signal handler could deadlock and leave kernel auditing on
+
+**Introduced and removed the same day; never committed.** Recorded
+because the reasoning is the kind that recurs.
+
+**What happened.** ADR-065 made `BrokerServer.stop()` restore the
+telemetry stream, which takes the broker's lock. The CLI called
+`stop()` from its SIGTERM handler. A Python signal handler runs on the
+main thread, between bytecodes of whatever that thread was doing — and
+the main thread is the one that serves requests and holds that lock
+while deciding one. A SIGTERM arriving mid-request would have had the
+handler wait for a lock held by the frame it had interrupted. The
+broker would never exit and auditing would stay enabled until a kill
+and a restart.
+
+**How it was found.** By rereading the change for what mutation testing
+cannot see, not by a test. Before ADR-065 the same handler was merely
+slow in that situation (a five-second join), which is why the pattern
+had looked safe.
+
+**Fix.** `BrokerServer.request_stop()` only sets the stop flag and is
+what the handler calls. The teardown runs in the CLI's `finally`, on
+the main thread, after the request in progress has returned.
+
+**Tests.** `TestLifecycle::test_a_stop_request_ends_serving_without_touching_the_lock`
+holds the broker's lock, requests a stop and requires serving to end
+without the stream being torn down. `test_the_real_broker_process_exits_cleanly_on_sigterm`
+runs the CLI as a separate process on Darwin as an unprivileged user,
+asks it for kernel telemetry it cannot have, and requires exit status 0
+on SIGTERM with nothing left behind.
+
+**Not tested.** A SIGTERM delivered at the exact moment a request holds
+the lock, in a real process. The fix removes the lock from the handler
+entirely, so there is nothing left to race; that argument is
+`SUPPORTED_BY_STATIC_ANALYSIS`.
+
+**Family.** Work done in a signal handler. Generalisation: a handler in
+this codebase sets a flag and returns.
+
+### External review, 2026-12-26 — seven findings, each checked against the code
+
+A review supplied by the owner listed seven findings. All seven were
+checked by reading the code they refer to and all seven are accurate.
+Two were already recorded (the 37-of-54 enrichment failures, V2-REL-01;
+the 25-of-4,000 overload result, SAFE-LOAD-01) and remain open. The
+other five are KF-132 to KF-136.
+
+### KF-132 — the Linux VM demonstration runs core and broker as root
+
+**What is true.** `development/infra/lab/refvm_chain_verify.sh` is run
+as root, starts `annulon.cli.broker` and `annulon.cli.agent` from the
+same root shell, and writes a broker configuration whose `caller_uids`
+is `{"0": "annulon-core"}`.
+
+**Consequence.** That run demonstrates the chain — detect, request,
+enforce, expire — on a real kernel. It demonstrates nothing about the
+boundary between an unprivileged core and a privileged broker, because
+there was no unprivileged core. The property AGENTS.md calls
+load-bearing is, for the Linux deployment, shown by unit and IPC tests
+and not by the deployment. `SAFE-FULLCHAIN-01` must not be cited as
+evidence of privilege separation.
+
+**Why it was built that way.** The Linux network tier reads tracefs,
+which needs root. An unprivileged agent cannot open it. This is the
+same structural problem ADR-062 decision 4 solved on macOS, and it was
+never solved on Linux.
+
+**Done now.** The script's evidence record states
+`privilege_separation_exercised: false` and its verdict says what it
+covers, so the artifact can no longer be read as more than it is.
+
+**Not done.** The fix: a Linux telemetry stream behind the
+`TelemetrySource` interface added by ADR-065, so the broker opens the
+trace pipe and hands the core a read-only descriptor, and the VM run
+starts the agent under its own uid. `NOT_IMPLEMENTED`.
+
+### KF-133 — the service unit named an executable the package does not install
+
+**What was true.** `infra/broker/annulon-core.service` ran
+`/opt/annulon/bin/annulon-core`. `pyproject.toml` declares
+`annulon-broker`, `annulon-agent` and `annulon-install`. There is no
+`annulon-core` executable; the unit could not have started.
+
+**Consequence.** The hardened unit — the artifact that carries
+`User=annulon-core`, `NoNewPrivileges` and the capability bounding set
+— had never been started as written. Every run used `python -m`.
+
+**Fix.** `ExecStart` now names `annulon-agent`. A test requires every
+`ExecStart` in `infra/broker/*.service` to name a declared entry point.
+
+**Not verified.** That the unit starts under systemd on a real host.
+`NOT_RUN`.
+
+**Also noted while reading the units, and corrected after review.**
+`annulon-broker.service` sets `LimitNOFILE=256`. I first wrote here
+that, with KF-127 unfixed, one request carrying 254 descriptors "would
+have filled the broker's table". That joined two observations from
+different platforms: the leak was measured on Darwin, the limit belongs
+to the Linux unit, and Linux documents that rights not received are
+closed. Single-request exhaustion is therefore a `HYPOTHESIS` on both:
+on Darwin the broker's effective descriptor limit was not measured, and
+on Linux the leak itself was not. What is `VERIFIED` is narrower —
+on Darwin 27.2 a plain `recv` leaves attached descriptors open in the
+receiver, and the fix closes them.
+
+### KF-134 — a probe that produced no output was recorded as BLOCKED
+
+**What was true.** In `refvm_chain_verify.sh` the prober's result was
+`echo "${out:-BLOCKED}"`. Any failure to run — `setpriv` or `python3`
+missing, the four-second `timeout` firing, a crash — yielded no output
+and was reported as `BLOCKED`, which is exactly the answer the
+containment step expects. The script also had no verdict and no
+meaningful exit status: it exited with the status of a trailing `tail`.
+
+**Consequence.** The enforcement experiment could report containment
+because its instrument broke. AGENTS.md: "an experiment that cannot fail
+has not measured anything." The baseline `OPEN` reading is a partial
+control — it shows the prober worked once — but not for the later
+readings.
+
+**Fix.** The prober now reports `OPEN`, `TIMEOUT`, `REFUSED`,
+`UNREACHABLE`, `ERROR_<errno>` or `PROBE_ERROR`. The backend installs a
+drop rule, so containment must show as `TIMEOUT`; `REFUSED` is a
+service outage and is no longer mistaken for it. The bystander's `OPEN`
+reading at the same moment is the control that the service was up. The evidence
+record carries a computed verdict — `VERIFIED` only for the exact
+expected pattern, `INCONCLUSIVE` if any probe did not answer, otherwise
+`REFUTED` — and the script's exit status is that verdict.
+
+**Verified in REF-VM the same day** (Ubuntu, kernel 6.8.0-147, arm64;
+`docs/evidence/v2-rel-01-refvm-agent-chain-rerun-2026-12-26.json`).
+The corrected script ran end to end: baseline `OPEN`/`OPEN`, contained
+workload `TIMEOUT`, bystander `OPEN` at the same moment, recovered
+`OPEN`, no probe errors, verdict `VERIFIED` — and the record states
+that the verdict covers the containment chain only. The prober's
+separate answers were then exercised as controls on the same kernel:
+
+| condition | prober reported |
+|---|---|
+| listening port | `OPEN` |
+| closed port | `REFUSED` |
+| unroutable address (TEST-NET-3) | `TIMEOUT` |
+| the prober's own command unavailable | `PROBE_ERROR` |
+
+The third row is why `TIMEOUT` alone is not evidence of containment:
+an unroutable destination looks the same. The bystander reading `OPEN`
+against the same address and port at the same moment is what rules
+that out, and the verdict requires it.
+
+**Still not run:** the `REFUTED` and `INCONCLUSIVE` branches of the
+verdict have not been produced by a real failing run; they are
+`SUPPORTED_BY_STATIC_ANALYSIS`.
+
+**Standing of the earlier evidence.**
+`docs/evidence/v2-rel-01-refvm-agent-chain.json` records `OPEN`/`OPEN`
+at baseline, `OPEN` for the bystander during containment and `OPEN`
+after recovery — four readings the defect cannot produce. The one
+reading it could have forged is the contained workload's `BLOCKED`. The
+same artifact records the broker applying four actions and the journal
+reaching `applied` and `released`, which is consistent with a real
+block but is the product's own account, not an independent one. The
+script also printed the rule listing to the console; that was not saved
+in the artifact. So that single reading is *probably* real and is not
+independently established by what was kept.
+
+### KF-136 — a restriction's expiry exists only in the broker
+
+**What is true.** The nftables backend writes the expiry time into the
+rule's comment (`x=<epoch>`). Nothing in the kernel acts on it. The
+broker's sweeper removes the rule. If the broker is stopped, crashes
+and is not restarted, or is held down, a "temporary" restriction stays.
+
+**What already limits it.** The unit has `Restart=on-failure`, and the
+broker reconciles on start from its journal, so a crash followed by a
+restart expires overdue rules. A broker that stays down does not.
+
+**Consequence.** The design's claim is "narrow, reversible,
+time-bounded". Time-bounded is conditional on the broker's liveness.
+An attacker who can keep the broker down — KF-127 was one way — can
+turn a restriction on a service into a lasting outage.
+
+**Not done.** Kernel-side expiry: an nftables set with per-element
+timeouts, matched by a single rule, so the kernel drops the element
+when the time passes whether or not the broker exists. This changes
+the enforcement backend and its verifier, needs an ADR, and needs a run
+on a real kernel. `NOT_IMPLEMENTED`.
+
+### KF-135 — the string `"false"` enabled containment proposals
+
+**What was true.** `cli/agent.py` read `propose_containment` with
+`bool(config.get(...))`. `bool("false")` is `True`. A configuration
+holding the *string* `"false"` — what a templating tool, an environment
+substitution or a hurried edit produces — started an agent that
+proposed containment. The same coercion read `liveness_enabled` and
+`process_table`, and `cli/broker.py` read `require_privilege` the same
+way. Numbers were coerced too: `int(True)` would have been accepted as
+a one-second containment, `"300"` as 300.
+
+**Verified by the external review** on the installed baseline (commit
+`c5b3dc9`), and reproduced here by reverting the fix: 16 of the new
+tests fail against the original line.
+
+**Consequence.** An operator who believed proposals were off could
+have had them on. Of the four flags it is the one that fails toward
+*action*; `require_privilege` failed toward the safe side by luck.
+
+**Fix.** `annulon/cli/_config.py`: `flag`, `integer`, `number`. A value
+of the wrong type — including `null` for a key that is present — is a
+refusal to start that names the key and does not echo the value. Every
+flag and every number in both entry points goes through them.
+
+**Tests.** `development/tests/cli/test_strict_configuration.py`: 15
+non-boolean values against each flag through the real `Agent`
+constructor and `build_server`, with real booleans as the control; and
+a guard over the syntax tree of every CLI module that fails if `bool`,
+`int` or `float` is ever wrapped around a configuration lookup again —
+the family, not the four instances.
+
+**Not covered.** String-valued settings (`host_id`, paths) are still
+passed through `str()`. A number where a path is expected becomes a
+strange path, not a security decision; noted, not changed.

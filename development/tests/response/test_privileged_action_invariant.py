@@ -25,6 +25,10 @@ PRIVILEGED_EXEMPT = {
     # Enforcer interface, which is a stronger separation than allowing the
     # broker to hold one -- see ADR-046 and the dedicated test below.
     "annulon/response/nftables.py": "the OS mechanism the broker drives",
+    "annulon/response/audit_darwin.py":
+        "the three Darwin audit system calls (auditon, auditctl, the pid "
+        "list) through libSystem, and no decisions; every decision is in "
+        "audit_provisioning.py, which is not exempt (ADR-065)",
     "annulon/agent/liveness.py": "execs a nonce marker of its own to prove the "
                                  "sensor still delivers; touches nothing else",
 }

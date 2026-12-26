@@ -71,3 +71,42 @@ def test_run_refuses_before_touching_the_module(tmp_path):
         mutate.run(module, [failing], quiet=True)
     assert module.read_bytes() == before
     assert not mutate._LOCK.exists()
+
+
+def test_a_mutant_that_hangs_the_tests_is_recorded_and_the_run_goes_on(
+        monkeypatch):
+    """KF-130. A mutant that turned a loop's exit condition false made
+    the test run never end; the tool raised ``TimeoutExpired`` and
+    abandoned every mutant after it. It must record the hang, apart
+    from the kills, restore the module, and carry on."""
+    import shutil
+    import tempfile
+    work = Path(tempfile.mkdtemp(prefix="_mutate_hang_", dir=REPO / "tests"
+                                 / "tools"))
+    try:
+        module = work / "target.py"
+        module.write_text(
+            "def done(n):\n    return n <= 0\n\n\n"
+            "def big(n):\n    if n > 10:\n        return True\n"
+            "    return False\n")
+        before = module.read_bytes()
+        test = work / "test_target.py"
+        test.write_text(
+            "import sys\nfrom pathlib import Path\n"
+            "sys.path.insert(0, str(Path(__file__).parent))\n"
+            "import target\n\n\n"
+            "def test_countdown_ends():\n    n = 3\n"
+            "    while not target.done(n):\n        n = max(n - 1, 0)\n"
+            "    assert n == 0\n\n\n"
+            "def test_big():\n    assert target.big(11) and not target.big(10)\n")
+        monkeypatch.setattr(mutate, "MUTANT_TIMEOUT_SECONDS", 4.0)
+        report = mutate.run(module, [str(test)], quiet=True)
+        assert [h["mutation"] for h in report["hung"]] == [
+            "L2 comparison: LtE -> Lt"]
+        assert report["killed"] >= 2, "the mutants after the hang were dropped"
+        assert report["survivors"] == []
+        assert report["mutations_applied"] == report["killed"] + 1
+        assert module.read_bytes() == before
+        assert not mutate._LOCK.exists()
+    finally:
+        shutil.rmtree(work, ignore_errors=True)

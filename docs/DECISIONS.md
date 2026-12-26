@@ -1627,3 +1627,171 @@ relaxed: the unconfirmed case keeps the old behaviour and is tested in
 **Evidence.** Offline: `records.py` 89 of 92 mutants killed, the three
 survivors being the equivalents already named; `auditpipe.py` 36 of 38,
 the two already named. On the device: none yet.
+
+## ADR-065 — the broker provisions kernel auditing and hands the core one read-only descriptor
+
+**Status**: accepted, V2-TEL-01. Implements ADR-062 decision 4.
+
+**Problem.** Run 6 measured attribution with the sensor running as root
+inside a lab probe. Everything that made records flow — the policy, the
+kernel mask, the event-to-class table, the per-process mask, the trail —
+lives in that probe and nowhere in the product. The product's sensor
+cannot open `/dev/auditpipe` at all as the core's uid. So the capability
+that was measured is one the product cannot yet exercise.
+
+**Current approach.** `BsmAuditSensor` accepts a descriptor. Nothing
+supplies one.
+
+**Proposal.**
+
+1. *Two modules, split like `broker.py` and `nftables.py`.*
+   `response/audit_darwin.py` holds the three system calls (`auditon`,
+   `auditctl`, the libproc pid list) and nothing else. It is the only new
+   module that imports `ctypes` and is added to `PRIVILEGED_EXEMPT` with
+   that reason. `response/audit_provisioning.py` holds every decision and
+   reaches the kernel only through the `AuditKernel` interface, so it
+   stays under the privileged-action guards.
+2. *Provisioning is explicit broker configuration*, never a consequence
+   of a core request and never of starting a sensor. With no
+   `telemetry.bsm_audit` section the broker changes nothing.
+3. *The measured sequence, each step read back.* Snapshot → policy
+   (`AUDIT_CNT|AUDIT_ARGV` added, nothing removed) → kernel mask → class
+   table for the consumed events only → process masks → `AUC_AUDITING` →
+   trail file created, then attached. A step whose read-back disagrees
+   is a failure, and a failure undoes every earlier step.
+4. *Three refusals before anything is changed.* Auditing already active
+   and not ours: refuse, because attaching our trail would take another
+   consumer's. `AUDIT_AHLT` set in the existing policy: refuse, because
+   enabling auditing under it lets an audit failure halt the machine.
+   Any snapshot value unreadable: refuse, because what cannot be read
+   cannot be restored.
+5. *A state file written and synced before the first change.* It holds
+   the snapshot. A broker killed without warning leaves auditing on; the
+   next start finds the file and restores from it before doing anything
+   else. An unreadable state file is a refusal, not a guess.
+6. *Process masks are swept, repeatedly.* The probe set its own mask and
+   audited its own children. The product's workloads are not the
+   broker's children. The broker sets the mask on every pid it can list
+   and re-sweeps on an interval; each sweep reports how many processes
+   it found unselected, which is the size of the gap since the last one.
+7. *The trail is rotated by size and never read.* The kernel requires a
+   regular file; nothing else wants its contents.
+8. *One descriptor per grant, over `SCM_RIGHTS`.* The broker opens the
+   device read-only, applies per-pipe preselection, sends the descriptor
+   with the response and closes its own copy. Who may ask is a separate
+   list (`telemetry_callers`) from who may request containment. Grants
+   are rate-limited per caller.
+9. *The broker never receives descriptors.* It reads with `recv`, so
+   rights a caller attaches are discarded by the kernel. The core
+   accepts exactly one, refuses and closes on any other count, and
+   refuses a descriptor that is not read-only.
+10. *Telemetry failing does not stop containment.* A broker that cannot
+    provision still serves action requests and answers descriptor
+    requests with the reason.
+
+**Benefits.** The core runs the in-kernel tier without root. The
+knowledge the probe held becomes tested product code. The verifier
+shrinks to "start the product, generate load, compare".
+
+**Costs.** One more `PRIVILEGED_EXEMPT` entry. A root-owned state file
+and trail directory. A periodic sweep of the process list.
+
+**Risks, stated.**
+
+- **Setting another process's mask is unmeasured.** Runs 5 and 6 set the
+  probe's own. `HYPOTHESIS` until the verifier shows a process that was
+  already running, and is no descendant of the broker, being attributed.
+- **A process started in a new audit session runs unselected until the
+  next sweep.** The gap is counted, not closed. What sets a session's
+  mask on a host without `auditd` is not known.
+- **A descriptor opened read-only may still accept the pipe's own
+  ioctls.** If so, a compromised core can narrow or flush *its own*
+  pipe. It could equally stop reading. It cannot change global auditing,
+  which is the property that matters; the verifier measures which it is.
+- **A killed broker leaves the trail growing** until the next start.
+- **Restore after a crash clears the selected class bits on every
+  process**, since per-process originals do not survive the crash. This
+  is correct only because provisioning refuses a host where auditing was
+  already active.
+- **Whether the trail is necessary has never been isolated.** KF-113
+  measured that `A_SETCOND` alone leaves the condition at `AUC_NOAUDIT`;
+  no run has had every other step right and no trail.
+
+**Migration.** `refmac_audit_probe.py` is deleted (ADR-063) and replaced
+by a verifier written from this ADR that drives the product's own broker
+and holds no provisioning logic. Its six artifacts stay in
+`docs/evidence`.
+
+**Evidence.** At the time of writing: none. Offline assurance classes
+and the device run are recorded in `CURRENT_STATE.md` as they are
+produced; until the device run, `NETWORK_TELEMETRY_INKERNEL` on darwin
+stays `NOT_RUN`.
+
+
+## ADR-066 — a restriction's deadline is enforced by the kernel, not only by the broker
+
+**Status**: accepted as a decision; **not implemented**. Recorded now
+because the external review of 2026-12-26 asked for the decision to be
+written down before the code (finding 07, KF-136).
+
+**Problem.** "Time-bounded" is one of the three words the response
+boundary is sold on. Today the deadline is a number in a rule comment
+and the only thing that acts on it is the broker's sweeper. While the
+broker is down past a deadline, the restriction stays. A broker can be
+down because it crashed and systemd gave up restarting it, because it
+was stopped, or because something held it down; KF-127 was a way to do
+the last of these on at least one platform.
+
+**Current approach.** `nftables.py` adds one rule per action carrying
+`x=<epoch>` in its comment. `Broker.expire_due` deletes it. `reconcile`
+on start removes overdue rules, so a crash *followed by a restart* is
+handled. An outage spanning the deadline is not.
+
+**Proposal.** The kernel holds the deadline.
+
+- Linux: one long-lived rule matches `meta skuid` (and the destination,
+  where the action has one) against a set whose elements carry a
+  per-element `timeout`. Applying an action adds an element with the
+  action's remaining lifetime. The kernel removes the element when the
+  time passes, whether or not any process is alive to ask it to.
+  Releasing early deletes the element.
+- The broker's sweeper remains, as bookkeeping: it journals the expiry
+  and confirms the element is gone. It stops being the mechanism.
+- Other platforms inherit the requirement, not the mechanism. A backend
+  that cannot give the operating system the deadline must say so in its
+  capability record, and the claim "time-bounded" is then conditional
+  for that platform. macOS `pf` and Windows WFP are to be evaluated
+  against this when their backends are designed.
+
+**Benefits.** Expiry survives the broker. The failure the design most
+fears — a temporary restriction made permanent by taking the broker
+down — loses its mechanism on Linux.
+
+**Costs.** The enforcement backend, its independent verifier and the
+reconciliation logic all change. Ownership of a restriction moves from
+"a rule with our comment" to "an element in our set", and the verifier
+must learn to read sets.
+
+**Risks.**
+
+- Set element timeouts count on the kernel's clock while the journal
+  uses wall time; a clock step could make the two disagree. The kernel's
+  view must win, and the journal must record the disagreement.
+- A set element carries less metadata than a rule comment. The action
+  id still has to be recoverable for reconciliation; if element comments
+  are unavailable on a supported kernel, that kernel cannot be claimed.
+- An early release that fails to delete the element is now the case to
+  fear, and needs its own test.
+
+**Migration.** Rules written by the current backend are still
+recognised and removed by `reconcile`; no restriction outlives an
+upgrade because of the change of representation.
+
+**Evidence required before this is called done.** On a real kernel: a
+restriction applied, the broker killed and kept down past the deadline,
+and an independent prober showing access return with no process of ours
+running. The same run with the *current* backend as the negative
+control, which must show access not returning. Both on every Linux
+profile for which time-bounded containment is claimed.
+
+**Evidence today.** None. `NOT_IMPLEMENTED`.

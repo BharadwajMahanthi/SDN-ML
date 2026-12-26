@@ -18,6 +18,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from annulon.agent.host_agent import AgentConfig, HostAgent
+from annulon.cli._config import flag, integer, number
 from annulon.collectors.proc_connector import ProcConnectorSensor
 from annulon.detect.attribution import WorkloadResolver
 from annulon.detect.egress_policy import (
@@ -45,7 +46,7 @@ class Agent:
         self.host_id = str(config.get("host_id") or os.uname().nodename)
         self.boot_id = str(config.get("boot_id") or "unknown-boot")
         self.sensor = TracefsNetworkSensor(
-            buffer_kb=int(config.get("buffer_kb", 4096)))
+            buffer_kb=integer(config, "buffer_kb", 4096, minimum=1))
         self.monitor = NetworkLivenessMonitor()
         self.normalizer = NetworkNormalizer()
         self.resolver = WorkloadResolver(host_id=self.host_id,
@@ -63,20 +64,22 @@ class Agent:
             _allowlist(config), host_id=self.host_id, boot_id=self.boot_id)
         self.policy = ContainmentPolicy(
             host_id=self.host_id, boot_id=self.boot_id,
-            duration=timedelta(seconds=int(config.get("containment_seconds", 300))))
+            duration=timedelta(seconds=integer(
+                config, "containment_seconds", 300, minimum=1)))
         self.client = BrokerClient(
             str(config.get("broker_socket") or "/run/annulon/broker.sock"))
-        self.propose = bool(config.get("propose_containment", False))
+        # Strict: the string "false" used to switch this ON (KF-135).
+        self.propose = flag(config, "propose_containment", False)
         # Liveness has to be PROVED, not assumed, and nothing in this
         # process was proving it. See `maybe_prove_liveness`.
-        self.liveness_interval = float(
-            config.get("liveness_interval_seconds", 300.0))
+        self.liveness_interval = number(
+            config, "liveness_interval_seconds", 300.0, minimum=0.0)
         # Disabling the probe is SAFE in the only direction that matters:
         # with no probe the monitor stays `NEVER_PROBED`, absence is not
         # trustworthy, and the detector refuses to conclude. It makes the
         # agent more conservative, never less, which is why it is allowed
         # to be a plain flag rather than a guarded one.
-        self.liveness_enabled = bool(config.get("liveness_enabled", True))
+        self.liveness_enabled = flag(config, "liveness_enabled", True)
         self._liveness_due = 0.0
 
     def _wire_process_tier(self, config: dict):
@@ -94,7 +97,7 @@ class Agent:
         `PID_ONLY` and `CORRELATED` are the difference between a finding
         that can name a workload and one that cannot.
         """
-        if not bool(config.get("process_table", True)):
+        if not flag(config, "process_table", True):
             return None, None, ("disabled: process_table is false in the "
                                 "configuration, so attribution cannot "
                                 "exceed PID_ONLY")
@@ -112,7 +115,7 @@ class Agent:
             enrich=True,
             # argv can carry secrets and nothing in attribution needs it.
             capture_argv=False,
-            queue_size=int(config.get("process_queue_size", 8192))))
+            queue_size=integer(config, "process_queue_size", 8192, minimum=1)))
         try:
             source.start()
         except Exception as exc:                  # noqa: BLE001

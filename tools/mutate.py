@@ -146,6 +146,11 @@ def _release_lock() -> None:
         pass
 
 
+#: How long one mutant's test run may take before it is recorded as hung.
+#: Overridable for the tool's own tests.
+MUTANT_TIMEOUT_SECONDS = float(os.environ.get("ANNULON_MUTANT_TIMEOUT", "180"))
+
+
 class BaselineFailed(SystemExit):
     """The nominated tests do not pass on unmutated source."""
 
@@ -204,6 +209,7 @@ def run(module: Path, tests: list[str], *, limit: int | None = None,
     survivors: list[dict] = []
     killed = 0
     errored = 0
+    hung: list[dict] = []
     indices = range(total if limit is None else min(total, limit))
 
     try:
@@ -220,14 +226,28 @@ def run(module: Path, tests: list[str], *, limit: int | None = None,
                 errored += 1
                 continue
             module.write_bytes(text.encode())
-            result = subprocess.run(
-                [sys.executable, "-m", "pytest", *tests, "-x", "-q",
-                 "-p", "no:cacheprovider", "--no-header"],
-                capture_output=True, text=True, cwd=REPO, timeout=600,
-                # These are the only pytest runs that are supposed to see
-                # mutated source; the repository conftest refuses every
-                # other one while the lock is held.
-                env={**os.environ, "ANNULON_MUTATION_RUN": "1"})
+            try:
+                result = subprocess.run(
+                    [sys.executable, "-m", "pytest", *tests, "-x", "-q",
+                     "-p", "no:cacheprovider", "--no-header"],
+                    capture_output=True, text=True, cwd=REPO,
+                    timeout=MUTANT_TIMEOUT_SECONDS,
+                    # These are the only pytest runs that are supposed to
+                    # see mutated source; the repository conftest refuses
+                    # every other one while the lock is held.
+                    env={**os.environ, "ANNULON_MUTATION_RUN": "1"})
+            except subprocess.TimeoutExpired:
+                # The mutant made a test hang. That is a detection, but a
+                # poor one -- nothing asserted, a run merely never ended
+                # -- so it is counted apart and named, and the run goes
+                # on. This used to escape as a traceback and abandon
+                # every mutant after it (KF-130).
+                hung.append({"index": index,
+                             "mutation": mutator.applied.label(),
+                             "line": mutator.applied.line})
+                if not quiet:
+                    print(f"  HUNG      {mutator.applied.label()}", flush=True)
+                continue
             if result.returncode == 0:
                 # Nothing noticed. This is the finding.
                 survivors.append({"index": index,
@@ -247,8 +267,9 @@ def run(module: Path, tests: list[str], *, limit: int | None = None,
         _release_lock()
 
     return {"module": str(module.relative_to(REPO)), "tests": tests,
-            "mutations_applied": killed + len(survivors), "killed": killed,
-            "survivors": survivors, "unparseable": errored}
+            "mutations_applied": killed + len(survivors) + len(hung),
+            "killed": killed, "survivors": survivors, "hung": hung,
+            "unparseable": errored}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -275,6 +296,12 @@ def main(argv: list[str] | None = None) -> int:
               f"of {report['mutations_applied']} applied")
         for survivor in report["survivors"]:
             print(f"  UNDETECTED: {survivor['mutation']}")
+        if report["hung"]:
+            print(f"  {len(report['hung'])} mutant(s) made the tests hang "
+                  f"rather than fail; a test without a deadline detected "
+                  f"them only by never finishing:")
+            for item in report["hung"]:
+                print(f"  HUNG: {item['mutation']}")
     return 0 if len(report["survivors"]) <= args.allow_survivors else 1
 
 
