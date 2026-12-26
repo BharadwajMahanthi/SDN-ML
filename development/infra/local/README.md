@@ -1,4 +1,10 @@
-# The Linux lab, on whatever machine you are sitting at
+# Local labs
+
+For native macOS, Windows and Linux network experiments, start with
+[Annulon Netlab](netlab/README.md). Its interactive hosts, switches and
+packet capture run in one ordinary process with no VM or elevated access.
+
+## Linux kernel experiments
 
 Annulon's kernel-coupled work — process events, packet-filter containment,
 peer-credential authentication — has to be proven against a real kernel. This

@@ -18,6 +18,21 @@ permissions:
   contents: read
 
 jobs:
+  netlab:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: development/infra/local/netlab
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
   verify:
     runs-on: ubuntu-latest
     steps:

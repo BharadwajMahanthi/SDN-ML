@@ -71,6 +71,7 @@ allowed_commands:
   - mypy
   - bandit
   - semgrep
+  - cargo  # Native network lab builds, checks and tests
   - docker
   - containerlab
   - clab

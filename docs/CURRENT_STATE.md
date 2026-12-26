@@ -2241,3 +2241,16 @@ preselection ioctl (unassessed).
 
 **Next.** KF-132 (unprivileged Linux core), KF-137 (wire the real SDN
 adapter's probe replies).
+
+### MININET-PORTABLE (2026-12-26) — native userspace network lab
+
+[Annulon Netlab](../development/infra/local/netlab/README.md) runs a
+separate smoltcp stack per host in one process. **VERIFIED** on macOS
+arm64 for scripted traffic, link interruption and recovery, and PCAP
+capture. Windows x64, Intel macOS and Linux x64 builds completed locally.
+Native execution on those targets is **NOT_RUN**. The CI matrix runs
+the Rust checks separately from the Python gate.
+
+This lab has no connection to host interfaces, OpenFlow or the broker.
+Its results establish no device telemetry or SDN enforcement capability.
+Next for this lab is the native Windows test suite and four-host demo.

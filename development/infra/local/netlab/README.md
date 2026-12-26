@@ -1,0 +1,154 @@
+# Annulon Netlab
+
+Run an isolated Ethernet network in one native process on macOS, Windows
+or Linux. Each host has its own [smoltcp](https://docs.rs/smoltcp/0.14.0/smoltcp/)
+IPv4 stack, Ethernet port, ARP cache and sockets. A learning switch learns
+source addresses, floods unknown destinations and forwards known unicast to
+the learned port. Links carry the actual bytes produced by the stacks.
+Only the lab can receive these frames.
+
+[Upstream Mininet](https://mininet.org/overview/) runs applications on the
+Linux kernel using namespaces. This independent Rust tool supports a subset
+of those workflows. It has no host shell, arbitrary program execution,
+external network adapter, OpenFlow/OVS integration, host takeover scenario
+or kernel enforcement. Its results describe userspace networking only.
+
+## Start a session
+
+Use a terminal in this directory. Building from source requires Rust 1.91+
+with Cargo and the platform linker. The release executable runs directly
+without Cargo, drivers, administrator rights, Docker, WSL or a VM.
+
+```text
+cargo run --release --locked -- --topo linear,4 --run demo --run stats --capture session.pcap
+```
+
+Alternatively, launch the built binary from its own folder. On macOS or
+Linux use `./annulon-netlab`. In PowerShell use `.\annulon-netlab.exe`.
+Both accept the same options after the executable name.
+
+```text
+h1 --- s1 ----- s2 ----- s3 ----- s4 --- h4
+                |        |
+                h2       h3
+```
+
+The demo verifies an ICMP reply, UDP delivery and a 65,536-byte TCP transfer
+between the first and last hosts. It lowers the destination link, requires
+a missing reply **and** a drop on that link, restores the link and requires
+a new reply. The demo reports failure if any of those conditions is absent.
+
+For an interactive session on the network above, use a fresh filename.
+
+```text
+cargo run --release --locked -- --topo linear,4 --capture middle.pcap --tap s2-s3
+```
+
+At the prompt try these commands. Enter `exit` to finish the capture.
+
+```text
+net
+pingall
+h1 ping h4
+delay s2 s3 5
+rate s2 s3 10
+h1 tcp h4 65536
+link s2 s3 down
+h1 ping h4
+h1 udp h2
+link s2 s3 up
+h1 ping h4
+stats
+exit
+```
+
+## Design an experiment
+
+| Option or command | Effect |
+| --- | --- |
+| `--topo single,4` | Default. Attach four hosts to one switch. |
+| `--topo linear,4` | Chain four switches, each with one host. |
+| `--topo tree,2,2` | Two levels with fanout two and four hosts. |
+| `--topo links,h1-s1,h2-s1,s1-s2,h3-s2` | Define a connected acyclic topology with one switch port per host. |
+| `--delay 2` | Set one-way propagation delay on every link in virtual ms. |
+| `nodes`, `net`, `links`, `stats` | Inspect addresses, topology and per-link counters. |
+| `pingall` | Send a separate echo request for every ordered pair of distinct hosts. |
+| `h1 tcp h2 1024` | Verify the received byte sequence and TCP shutdown. Default 64 KiB, maximum 1 MiB. |
+| `h1 udp h2` | Verify one datagram, source endpoint and payload. |
+| `link h1 s1 down` or `up` | Change reachability. Going down discards in-flight frames on the link and resets learned paths. |
+| `delay h1 s1 3` | Set one-way propagation delay from 1 to 10 virtual ms. |
+| `rate h1 s1 5` | Limit each direction to 1–1000 Mbps. Links start unlimited. |
+
+Names range from h1 to h32 and s1 to s32. At least two hosts are required.
+Names resolve within the topology only. A script can repeat `--run` or send
+commands through standard input. Each command completes before the next
+one starts. Time advances during traffic. Link serialization uses Ethernet
+frame length, excludes physical-layer overhead and rounds arrival up to a
+millisecond. The maximum simulated wait is 2 seconds for ICMP and UDP and
+30 seconds for TCP. Virtual time says nothing about physical throughput.
+
+Scripted traffic timeouts cause a nonzero exit after capture finalization.
+The expected interruption inside `demo` is handled by its own checks.
+Malformed scripts and stack or I/O errors stop the session. In a terminal
+a typo is recoverable and an intentional timeout is shown at the prompt.
+
+## Inspect the packets
+
+Open the completed file in Wireshark. Use the display filter
+`arp || icmp || udp || tcp`. With the default capture point, the demo
+shows three echo requests and two replies. On the destination link the
+dropped request never enters the link, so that tap sees two of each.
+
+* `--capture FILE.pcap` records each host transmission once, before any drop.
+* `--tap s1-s2` selects both directions of one link at admission, after the
+  link-up check and before serialization. A later disconnect can still
+  discard a queued frame. Multiple hops count separately in link statistics.
+* PCAP timestamps start at virtual time zero. Use relative time in Wireshark.
+* Use a new filename in an existing, private directory. Files are limited
+  to 64 MiB. The writer publishes a nonempty capture at normal completion
+  without replacing an existing path. Forced termination can leave a temporary
+  file. Keep capture bytes local and out of version control.
+
+## Verify a build
+
+```text
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+```
+
+The CI matrix exercises native macOS, Windows and Linux builds. Tests cover
+topology validation, host isolation, link failure and recovery, scripted
+input, byte delivery, packet decoding, capture limits and file collisions.
+A successful cross-build alone leaves native execution unverified.
+
+## Experiment record, 2026-12-26
+
+Scope is the standalone lab. The deployment agent, privileged broker and
+SDN controller do not load this crate. No Annulon detection or containment
+claim follows from this experiment.
+
+* **VERIFIED on macOS arm64.** With the initial minimal stack features,
+  `--topo tree,2,2 --run pingall` returned 0 of 12 replies and exited 1.
+  Four hosts have 4 × 3 directed pairs. TCP and UDP worked in the separate
+  linear demo. Both workflow regressions failed before enabling
+  [smoltcp echo replies](https://docs.rs/smoltcp/0.14.0/src/smoltcp/iface/interface/ipv4.rs.html).
+  After the change the tree returned 12 of 12 replies.
+* **VERIFIED on macOS arm64.** The release command above with
+  `--topo linear,4 --run demo --run stats` and a new capture exited 0.
+  The host capture had 63 frames and 69,982 bytes. The h4 link admitted
+  62 frames and dropped one. The virtual elapsed time was 21 ms for the
+  first ping + 6 ms for UDP + 50 ms for 65,536 TCP bytes + 2,000 ms for
+  the outage + 11 ms for recovery = 2,088 ms. Capture tests separately
+  read back the protocol counts on a three-switch chain.
+* **VERIFIED build only.** Cargo 1.100.1 built local arm64 macOS and
+  cross-compiled Intel macOS, x64 Windows GNU and x64 Linux GNU executables.
+  The installed toolchain initially lacked the Windows standard library
+  (E0463). A one-off build used the local Rust library sources with
+  `-Zbuild-std=std,panic_abort` and cargo-zigbuild for GNU targets.
+  The Windows MSVC target also passed `cargo check --all-targets` with
+  those library sources. Normal native builds use the stable commands above.
+* **NOT_RUN** on Windows, Intel macOS and Linux. Native runner results,
+  interactive GUI inspection in Wireshark, physical networking, live host
+  compromise, long-duration load and the repository-wide gate remain
+  outside the measured results.

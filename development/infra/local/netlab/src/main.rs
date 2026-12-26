@@ -1,0 +1,196 @@
+#![forbid(unsafe_code)]
+
+mod capture;
+mod fabric;
+mod host;
+mod topology;
+mod traffic;
+
+use anyhow::{Result, bail, ensure};
+use capture::Capture;
+use clap::Parser;
+use fabric::Lab;
+use std::io::{self, BufRead, IsTerminal, Read, Write};
+use std::path::PathBuf;
+use topology::{Topology, edge, parse_edge};
+use traffic::{DEFAULT_TRANSFER, Flow, FlowError};
+
+const HELP: &str = "nodes | net | links | stats | pingall | demo | exit
+h1 ping h2 | h1 udp h2 | h1 tcp h2 [bytes]
+link h1 s1 up|down | delay h1 s1 <1..10 ms> | rate h1 s1 <1..1000 Mbps>";
+
+#[derive(Parser)]
+#[command(version, about="Native, isolated Ethernet lab. Without --run, read commands from stdin.", after_help=HELP)]
+struct Options {
+    /// single,N | linear,N | tree,DEPTH,FANOUT | links,h1-s1,s1-h2,...
+    #[arg(long, default_value = "single,4")]
+    topo: String,
+    /// One-way delay per link in virtual milliseconds.
+    #[arg(long,default_value_t=1,value_parser=clap::value_parser!(i64).range(1..=10))]
+    delay: i64,
+    /// Write a new PCAP of host transmissions, or use --tap to observe one link.
+    #[arg(long)]
+    capture: Option<PathBuf>,
+    /// Observe only frames admitted onto this link in either direction, e.g. s1-s2.
+    #[arg(long, requires = "capture")]
+    tap: Option<String>,
+    /// Run a command. Repeat to script a session.
+    #[arg(long)]
+    run: Vec<String>,
+}
+
+fn main() -> Result<()> {
+    let args = Options::parse();
+    let mut lab = Lab::new(Topology::build(&args.topo)?, args.delay);
+    if let Some(path) = args.capture {
+        let pair = args.tap.as_deref().map(parse_edge).transpose()?;
+        if let Some(p) = pair {
+            lab.link(p)?;
+        }
+        lab.capture = Some(Capture::new(&path, pair)?);
+    }
+    let mut success = true;
+    if args.run.is_empty() {
+        let interactive = io::stdin().is_terminal();
+        if interactive {
+            println!("Annulon Netlab | native userspace | virtual clock\n{HELP}");
+        }
+        let mut input = io::stdin().lock();
+        loop {
+            if interactive {
+                print!("netlab> ");
+                io::stdout().flush()?;
+            }
+            let mut line = String::new();
+            if input.by_ref().take(1025).read_line(&mut line)? == 0 {
+                break;
+            }
+            ensure!(line.len() <= 1024, "command too long");
+            if matches!(line.trim(), "exit" | "quit") {
+                break;
+            }
+            match command(&mut lab, &line) {
+                Ok(delivered) => success &= interactive || delivered,
+                // Correct a typo at the prompt, but never continue after a stack or capture error.
+                Err(e) if interactive && !e.is::<FlowError>() => eprintln!("{e}"),
+                Err(e) => return Err(e),
+            }
+        }
+    } else {
+        for line in &args.run {
+            success &= command(&mut lab, line)?;
+        }
+    }
+    if let Some(capture) = lab.capture {
+        capture.finish()?;
+    }
+    ensure!(success, "one or more traffic checks timed out");
+    Ok(())
+}
+
+fn command(lab: &mut Lab, line: &str) -> Result<bool> {
+    let fields: Vec<_> = line.split_whitespace().collect();
+    match fields.as_slice() {
+        [] => (),
+        ["help"] => println!("{HELP}"),
+        ["nodes"] | ["net"] => {
+            for (name, host) in &lab.hosts {
+                println!(
+                    "{name} {} {} -> {}",
+                    host.ip,
+                    host.interface.hardware_addr(),
+                    lab.attachment(*name).1
+                );
+            }
+            links(lab);
+        }
+        ["links"] => links(lab),
+        ["stats"] => {
+            println!(
+                "{} virtual ms, {} frames emitted by hosts",
+                lab.now, lab.emitted
+            );
+            links(lab);
+        }
+        ["link", a, b, state] => {
+            ensure!(matches!(*state, "up" | "down"), "expected up or down");
+            lab.set_up(edge(a.parse()?, b.parse()?), *state == "up")?;
+            println!("{a}-{b} {state}");
+        }
+        ["delay", a, b, ms] => {
+            let delay = ms.parse::<i64>()?;
+            ensure!((1..=10).contains(&delay), "delay must be 1..10 ms");
+            lab.link(edge(a.parse()?, b.parse()?))?.delay = delay;
+            println!("{a}-{b} {delay} virtual ms");
+        }
+        ["rate", a, b, speed] => {
+            let mbps = speed.parse::<u16>()?;
+            ensure!((1..=1000).contains(&mbps), "rate must be 1..1000 Mbps");
+            lab.link(edge(a.parse()?, b.parse()?))?.mbps = Some(mbps);
+            println!("{a}-{b} {mbps} Mbps");
+        }
+        [a, "ping", b] => return lab.exchange(a.parse()?, b.parse()?, Flow::Ping),
+        [a, "udp", b] => return lab.exchange(a.parse()?, b.parse()?, Flow::Datagram),
+        [a, "tcp", b] => {
+            return lab.exchange(a.parse()?, b.parse()?, Flow::Stream(DEFAULT_TRANSFER));
+        }
+        [a, "tcp", b, size] => {
+            return lab.exchange(a.parse()?, b.parse()?, Flow::Stream(size.parse()?));
+        }
+        ["pingall"] => {
+            let hosts: Vec<_> = lab.hosts.keys().copied().collect();
+            let (mut sent, mut received) = (0, 0);
+            for &a in &hosts {
+                for &b in &hosts {
+                    if a != b {
+                        sent += 1;
+                        if lab.exchange(a, b, Flow::Ping)? {
+                            received += 1;
+                        }
+                    }
+                }
+            }
+            println!("pingall {received}/{sent} replies");
+            return Ok(sent == received);
+        }
+        ["demo"] => return demo(lab),
+        _ => bail!("unknown command. Use help for syntax"),
+    }
+    Ok(true)
+}
+
+fn links(lab: &Lab) {
+    for ((a, b), link) in &lab.links {
+        let state = if link.up { "up" } else { "down" };
+        let speed = link
+            .mbps
+            .map(|rate| format!("{rate} Mbps"))
+            .unwrap_or_else(|| "unlimited".into());
+        println!(
+            "{a}-{b} {state} {} ms, {speed}, {} frames admitted, {} dropped",
+            link.delay, link.sent, link.dropped
+        );
+    }
+}
+
+fn demo(lab: &mut Lab) -> Result<bool> {
+    let a = *lab.hosts.keys().next().unwrap();
+    let b = *lab.hosts.keys().next_back().unwrap();
+    let pair = lab.attachment(b);
+    ensure!(lab.link(pair)?.up, "demo requires the target link to be up");
+    let before = lab.exchange(a, b, Flow::Ping)?;
+    let udp = lab.exchange(a, b, Flow::Datagram)?;
+    let tcp = lab.exchange(a, b, Flow::Stream(DEFAULT_TRANSFER))?;
+    println!("Disconnecting {b}");
+    lab.set_up(pair, false)?;
+    let dropped = lab.link(pair)?.dropped;
+    let outage = lab.exchange(a, b, Flow::Ping);
+    lab.set_up(pair, true)?;
+    let isolated = !outage? && lab.link(pair)?.dropped > dropped;
+    println!("Reconnected {b}");
+    let restored = lab.exchange(a, b, Flow::Ping)?;
+    println!(
+        "baseline={before} udp={udp} tcp={tcp} outage_observed={isolated} recovered={restored}"
+    );
+    Ok(before && udp && tcp && isolated && restored)
+}

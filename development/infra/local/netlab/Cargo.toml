@@ -1,0 +1,19 @@
+[package]
+name = "annulon-netlab"
+version = "0.1.0"
+description = "Isolated userspace Ethernet lab for local packet and topology experiments"
+license = "MIT"
+edition = "2024"
+rust-version = "1.91"
+publish = false
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+pcap-file = "3"
+tempfile = "3"
+# Userspace only. No raw OS sockets or TUN/TAP features.
+smoltcp = { version = "0.14", default-features = false, features = [
+    "std", "medium-ethernet", "proto-ipv4", "auto-icmp-echo-reply",
+    "socket-icmp", "socket-tcp", "socket-udp",
+] }

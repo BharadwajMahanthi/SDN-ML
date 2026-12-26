@@ -604,3 +604,40 @@ non-loopback destination; behaviour when another audit consumer is
 already active (the broker refuses, tested offline only). The
 read-only descriptor's preselection ioctl (`OK` in both runs) is
 measured and unassessed.
+
+## 2026-12-26 — MININET-PORTABLE, local packet capture without a VM
+
+**Scope.** The user required a native process on macOS and Windows.
+Upstream Mininet depends on Linux network namespaces. The standalone
+[Rust lab](../development/infra/local/netlab/README.md) uses smoltcp
+for Ethernet and IPv4 traffic and pcap-file for serialization. No product
+entry point imports it. The gateway now accepts Cargo and CI has a
+separate native runner matrix.
+
+**VERIFIED on macOS arm64.** In `development/infra/local/netlab`, the
+initial `--topo tree,2,2 --run pingall` produced zero replies in 4 × 3
+directed pairs. The workflow tests failed with exit 101. Enabling the
+stack's `auto-icmp-echo-reply` feature restored all 12 replies. The
+following checks were repeated on top of `4f902e9`, each with exit 0.
+
+```text
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo run --release --locked -- --topo linear,4 --run demo --run stats
+```
+
+The suite covers 3 unit, 4 capture and 5 workflow cases. The demo sent
+63 host frames. The destination link admitted 62 and dropped one during
+the deliberate interruption. The first ping, UDP delivery, 65,536-byte TCP
+stream, timeout and recovery took 21 + 6 + 50 + 2,000 + 11 = 2,088 virtual
+ms. The earlier run with `--capture Annulon-netlab.pcap` wrote 69,982
+bytes locally. The capture tests decode counts on both sides of a cut.
+
+**VERIFIED build only.** After the missing Windows standard library
+stopped an initial check (E0463), building it from local Rust sources
+enabled the Windows MSVC type check and Windows GNU x64 cross-build.
+Intel macOS and GNU/Linux x64 builds also exited 0. The Linux linker
+warned of a missing target library search directory. The resulting ELF
+imports were inspected locally. **NOT_RUN** on those three platforms.
+No in-kernel telemetry, host takeover or controller claim follows.
