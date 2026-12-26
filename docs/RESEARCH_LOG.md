@@ -866,3 +866,17 @@ inside the Darwin module produced the same error. The check's real job
 is that a Linux broker never *loads* the Darwin modules, and nothing
 tested that. A test now runs the refusal in a fresh interpreter and
 asserts neither module was imported.
+
+## 2026-12-27 — the gate's first run on the KF-132 commit failed
+
+`merge_gate.py run --task KF-132` on `bb99424`: `full_suite` and
+`firewall_tests` failed, both on one test — the committed-secrets scan
+flagged `test_tracefs_provisioning.py` for `assigned_secret`. A test
+variable was named `secret` (a path in a temporary directory, not a
+credential). Both suites had passed minutes before the commit because
+the scan reads *tracked* files only, and the file was untracked until
+the commit: the pre-commit blind spot recorded on 2026-12-24, met again.
+Fixed by renaming the variable, not by loosening the rule; the scan
+reads `OK` on the staged tree before the fix was committed. Lesson
+carried forward: run `check_secrets` on the staged tree before every
+commit that adds files.

@@ -2275,6 +2275,9 @@ guarded by a test; `refvm_chain_verify.sh`, which ran both as root,
 deleted; example configurations and a deployment README added under
 `infra/broker/`.
 
+The gate's first run on that commit failed on the committed-secrets
+scan (a test variable named `secret`); fixed in the following commit.
+
 **Correction recorded today:** the ADR-066 expiry run does not
 establish grant-to-release timing (Codex's review); see the research log.
 

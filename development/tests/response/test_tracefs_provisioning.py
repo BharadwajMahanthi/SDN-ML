@@ -311,11 +311,11 @@ def test_no_descriptor_outside_a_running_stream(tree, when):
 def test_a_pipe_replaced_by_a_symlink_is_not_opened(tree, tmp_path):
     source = stream(tree)
     source.start()
-    secret = tmp_path / "secret"
-    secret.write_text("not telemetry")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.write_text("not telemetry")
     pipe = tree.instance() / "trace_pipe"
     pipe.unlink()
-    pipe.symlink_to(secret)
+    pipe.symlink_to(elsewhere)
     before = open_count()
     with pytest.raises(TelemetryUnavailable) as caught:
         source.open_descriptor()
@@ -536,6 +536,6 @@ def test_the_lenient_reader_keeps_its_old_behaviour(tree):
 def test_status_is_bounded_and_carries_nothing_from_the_stream(tree):
     source = stream(tree)
     source.start()
-    (tree.instance() / "trace_pipe").write_text("secret-looking event\n")
+    (tree.instance() / "trace_pipe").write_text("private-looking event\n")
     text = repr(source.status())
-    assert "secret-looking" not in text and len(text) < 600
+    assert "private-looking" not in text and len(text) < 600
