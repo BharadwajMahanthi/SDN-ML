@@ -3198,6 +3198,13 @@ parent, sets it for the probe's pid only, re-reads both, asks a child
 what it inherited, and reports whether the change reached beyond the one
 process. The mask is restored on exit.
 
+**Run 5 result.** As root the probe's mask read `0/0`; `A_SETPMASK` on
+its own pid set `0x180/0x180`; a child reported `0x180/0x180`; the
+parent stayed `0/0`. Inserts rose from 14 (run 4) to 141. So the mask
+is per-process, inherited, and does govern selection. Why the
+unprivileged call returns `0xffffffff` in the same session is still
+unexplained and nothing is built on it.
+
 **Family.** §52. The generalisation: a measurement licenses a claim only
 about the subject it was taken on, under the privilege it was taken
 with. "The same call" from another process is another measurement.
@@ -3295,3 +3302,73 @@ until that is read.
 **Family.** §52, and KF-107's exactly: a field whose encoding differs
 between Apple's userland writer and what was assumed, with a fixture
 that happens not to discriminate.
+
+### KF-125 — one unknown token discarded every record read with it
+
+**Round.** REF-MAC run 5,
+`docs/evidence/v2-tel-01-refmac-probe-run5-data-token.json`.
+
+**What happened.** The kernel inserted 141 records and one `read`
+returned them all. The third was an `AUE_EXECVE` carrying token `0x21`,
+`AUT_DATA`, which the parser did not implement. The reader's rule was to
+end the buffer at any refusal, so two records were reported and about
+138 were lost, every connect among them. 0 of 21 workload pids appeared.
+
+**What was right.** The sensor counted the refusal, withdrew its
+attestation and said why. The reason and header kept since KF-122 are
+what identified the token; without them this would have been a third
+round of guessing.
+
+**Two causes, fixed separately.**
+
+1. *The token.* `AUT_DATA` is now decoded from Apple's layout, with one
+   libbsm-generated fixture per unit type and an exec record carrying
+   one. Its payload is skipped, never kept.
+2. *The blast radius.* ADR-064: a refused record whose trailer confirms
+   its header is stepped over.
+
+**Not established.** That the device stream now decodes. Other tokens
+the parser does not know may be in those 138 records; run 6 reports each
+refusal's reason.
+
+**Family.** KF-102: an adapter that handles the records it was written
+against and loses the rest while looking alive. The generalisation: the
+cost of one unparseable unit must be bounded to that unit wherever its
+extent can be established independently of its content.
+
+### KF-126 — the mutation tool reported a perfect score for a selection that ran no tests
+
+**What happened.** `tools/mutate.py` was invoked with four test paths
+held in one unquoted shell variable. zsh does not split such a variable,
+so pytest received a single nonexistent path, collected nothing and
+exited non-zero. The tool treats a non-zero exit as "mutant killed". It
+reported `records.py` 93 of 93 and `auditpipe.py` 38 of 38 — including
+two mutants documented as unkillable, which is what gave it away.
+
+**This was the second time.** Earlier in V2-TEL-01 a failing test
+produced the same false perfect score and was caught by eye. It was
+recorded in a session note and not fixed in the tool.
+
+**Consequence if believed.** Every survivor in two security-critical
+modules would have been recorded as killed, on the strength of a run
+that executed nothing.
+
+**Fix.** `check_baseline` runs the selection on unmutated source and
+refuses with `BASELINE FAILED` unless it exits 0; "no tests ran" is a
+failure. `tests/tools/test_mutate_baseline.py` covers a failing
+selection, an empty one, several paths in one argument, a mixed
+selection, and that a refused run leaves the module and the lock
+untouched. The tool had no tests of its own before this.
+
+**What the honest re-run showed.** Five parser mutants were surviving
+that an earlier "74 of 77, all survivors named" figure did not include,
+because the code they sit in was added after that measurement: an
+unused property, now deleted, and the IPv4/IPv6 derivation for the
+extended socket token, which no test carried through to an observation.
+An IPv6 fixture for that token was generated with libbsm and both are
+now asserted.
+
+**Family.** §55, and the rule the tool exists to enforce turned on
+itself: a check that cannot fail has not measured anything. The
+generalisation: any tool that infers "detected" from a failure must
+first prove the thing it runs succeeds undisturbed.

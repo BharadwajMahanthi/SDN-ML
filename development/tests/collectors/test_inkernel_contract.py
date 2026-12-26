@@ -82,6 +82,7 @@ STREAM_KINDS = {
     "record_connect_ipv4": "observation",
     "record_connect_ipv6_refused": "observation",
     "record_execve": "event",
+    "record_execve_with_data": "event",
     "record_posix_spawn": "event",
     "record_setuid": "event",
     "record_exit": "event",
@@ -814,3 +815,245 @@ class TestRefusalDetailIsBounded(object):
             assert len(pipe.decode_failures) == pipe.MAX_DECODE_FAILURES
         finally:
             sensor.stop()
+
+
+# ---------------------------------------------------------------------
+# ADR-064: stepping over an unsupported record is not scanning.
+# ---------------------------------------------------------------------
+
+import struct  # noqa: E402  (kept with the only code that uses it)
+
+_SUBJECT = bytes.fromhex(next(
+    c["hex"] for c in json.loads(GOLDEN.read_text())["cases"]
+    if c["name"] == "subject32"))
+
+
+def _frame(event: int, body: bytes, *, declared: int | None = None,
+           magic: int = 0xB105, repeated: int | None = None,
+           trailer_id: int = 0x13) -> bytes:
+    """A record framed the way the kernel frames one, with each of the
+    three size statements separately falsifiable."""
+    size = 18 + len(body) + 7
+    declared = size if declared is None else declared
+    repeated = declared if repeated is None else repeated
+    header = struct.pack(">BIBHHII", 0x14, declared, 11, event, 0, 1, 0)
+    return header + body + struct.pack(">BHI", trailer_id, magic, repeated)
+
+
+_UNKNOWN = b"\x99"
+_CONNECT = _CASES["record_connect_ipv4"]
+_CONNECT_PID = _PIDS["record_connect_ipv4"]
+
+
+@on_darwin
+class TestSteppingOverIsNotScanning(object):
+    """The property under attack: after a record the parser refuses,
+    nothing may be returned that the kernel did not frame as a record,
+    and nothing from the refused record may be returned at all."""
+
+    def _drain(self, kernel, data: bytes):
+        sensor = kernel.attach()
+        try:
+            kernel.write_raw(data)
+            batch = sensor.drain_all()
+            return batch, sensor._pipe.decode_errors, sensor.health()
+        finally:
+            sensor.stop()
+
+    def test_a_confirmed_frame_is_stepped_over(self, kernel):
+        refused = _frame(23, _SUBJECT + _UNKNOWN + b"\x00" * 9)
+        batch, errors, health = self._drain(kernel, refused + _CONNECT)
+        assert [o.process.pid for o in batch.observations] == [_CONNECT_PID]
+        assert batch.events == [], "the refused record produced an event"
+        assert errors == 1
+        assert health.attests_completeness is False, (
+            "a record was refused and the sensor still attests")
+
+    def test_run_5_reproduced(self, kernel):
+        """Two good records, an exec record with a token the parser does
+        not know, then the records that mattered. Run 5 returned the
+        first two and lost the rest."""
+        refused = _frame(23, _SUBJECT + _UNKNOWN + b"\x00" * 40)
+        tail = [_CONNECT] * 12
+        batch, errors, _ = self._drain(
+            kernel, _CASES["record_posix_spawn"] + _CASES["record_exit"]
+            + refused + b"".join(tail))
+        assert len(batch.observations) == len(tail)
+        assert len(batch.events) == 2
+        assert errors == 1
+
+    @pytest.mark.parametrize("label,kwargs", [
+        ("wrong magic", {"magic": 0xB106}),
+        ("trailer repeats another size", {"repeated": 9999}),
+        # Magic and size both right, token id wrong: each of the three
+        # parts of the confirmation has to be able to refuse alone.
+        ("not a trailer token", {"trailer_id": 0x12}),
+    ])
+    def test_an_unconfirmed_frame_ends_the_buffer(self, kernel, label,
+                                                  kwargs):
+        refused = _frame(23, _SUBJECT + _UNKNOWN + b"\x00" * 9, **kwargs)
+        batch, errors, _ = self._drain(kernel, refused + _CONNECT)
+        assert batch.observations == [] and batch.events == [], label
+        assert errors == 1
+
+    @pytest.mark.parametrize("delta", [-9, -1, 1, 5])
+    def test_a_header_that_lies_about_its_size_is_not_followed(
+            self, kernel, delta):
+        """The declared end lands somewhere that is not this record's
+        trailer. Whatever is there, it is not a confirmation."""
+        honest = _frame(23, _SUBJECT + _UNKNOWN + b"\x00" * 9)
+        lying = _frame(23, _SUBJECT + _UNKNOWN + b"\x00" * 9,
+                       declared=len(honest) + delta,
+                       repeated=len(honest))
+        batch, _, health = self._drain(kernel, lying + _CONNECT)
+        assert batch.observations == []
+        assert health.attests_completeness is False
+
+    def test_a_record_hidden_inside_the_refused_one_is_never_read(
+            self, kernel):
+        """The steering attempt. A complete, valid connect record naming
+        pid 1 sits inside the refused record, after the unknown token --
+        where a parser that scanned forward for a header would find it.
+        """
+        decoy = bytearray(_CONNECT)
+        marker = struct.pack(">I", _CONNECT_PID)
+        at = bytes(decoy).index(marker)
+        decoy[at:at + 4] = struct.pack(">I", 1)
+        refused = _frame(23, _SUBJECT + _UNKNOWN + bytes(decoy))
+        batch, errors, _ = self._drain(kernel, refused + _CONNECT)
+        pids = [o.process.pid for o in batch.observations]
+        assert 1 not in pids, "bytes inside a refused record were read"
+        assert pids == [_CONNECT_PID]
+        assert errors == 1
+
+    def test_the_decoy_is_a_real_record_on_its_own(self, kernel):
+        """Negative control: the decoy above parses if presented as a
+        record, so the test above fails for the right reason if the
+        reader ever looks inside."""
+        decoy = bytearray(_CONNECT)
+        at = bytes(decoy).index(struct.pack(">I", _CONNECT_PID))
+        decoy[at:at + 4] = struct.pack(">I", 1)
+        batch, errors, _ = self._drain(kernel, bytes(decoy))
+        assert [o.process.pid for o in batch.observations] == [1]
+        assert errors == 0
+
+    def test_many_refusals_in_a_row_all_count(self, kernel):
+        refused = _frame(23, _SUBJECT + _UNKNOWN + b"\x00" * 4)
+        batch, errors, _ = self._drain(kernel, refused * 7 + _CONNECT)
+        assert errors == 7
+        assert len(batch.observations) == 1
+
+    def test_a_known_token_that_is_malformed_is_not_stepped_over(
+            self, kernel):
+        """Only an *unknown* token earns the step. A token the parser
+        knows and cannot decode means the bytes are wrong, not merely
+        unfamiliar, and the buffer ends."""
+        bad_data = bytes([0x21, 3, 9, 1])        # AUT_DATA, unit type 9
+        refused = _frame(23, _SUBJECT + bad_data + b"\x00" * 8)
+        batch, errors, _ = self._drain(kernel, refused + _CONNECT)
+        assert batch.observations == []
+        assert errors == 1
+
+
+@on_darwin
+class TestTheDataToken(object):
+    """AUT_DATA, the token run 5 tripped on. Fixtures are libbsm's."""
+
+    def test_an_exec_record_carrying_data_is_reported(self, kernel):
+        sensor = kernel.attach()
+        try:
+            kernel.submit(_CASES["record_execve_with_data"])
+            (event,) = sensor.drain_all().events
+            assert event.attributes["pid"] == _PIDS["record_execve_with_data"]
+            assert event.attributes["executable"] == "/usr/bin/true"
+            assert sensor._pipe.decode_errors == 0
+        finally:
+            sensor.stop()
+
+    @pytest.mark.parametrize("unit_type,unit_size", [(0, 1), (1, 2), (2, 4),
+                                                     (3, 8)])
+    @pytest.mark.parametrize("count", [0, 1, 255])
+    def test_length_is_units_times_count(self, kernel, unit_type, unit_size,
+                                         count):
+        from annulon.collectors.bsm.records import parse_record
+
+        token = bytes([0x21, 3, unit_type, count]) + bytes(unit_size * count)
+        record, end = parse_record(_frame(1, _SUBJECT + token))
+        assert end == 18 + len(_SUBJECT) + len(token) + 7
+        assert record.subject.pid == 4242
+
+    @pytest.mark.parametrize("unit_type", [4, 5, 127, 255])
+    def test_an_unknown_unit_type_is_refused(self, unit_type):
+        from annulon.collectors.bsm.records import (
+            BsmParseError, BsmUnsupportedRecord, parse_record,
+        )
+
+        token = bytes([0x21, 3, unit_type, 1]) + bytes(8)
+        with pytest.raises(BsmParseError) as caught:
+            parse_record(_frame(1, _SUBJECT + token))
+        assert not isinstance(caught.value, BsmUnsupportedRecord)
+
+    def test_a_count_that_overruns_the_record_is_refused(self):
+        from annulon.collectors.bsm.records import BsmParseError, parse_record
+
+        token = bytes([0x21, 3, 3, 255]) + bytes(16)   # claims 2040 bytes
+        with pytest.raises(BsmParseError):
+            parse_record(_frame(1, _SUBJECT + token))
+
+
+_TOKENS = {c["name"]: bytes.fromhex(c["hex"])
+           for c in json.loads(GOLDEN.read_text())["cases"]
+           if c["kind"] == "token"}
+_RETURN_OK = _TOKENS["return32_ok"]
+
+
+@on_darwin
+class TestTheExtendedSocketToken(object):
+    """The token that carries a socket type and both ends of the flow.
+
+    Mutation testing showed the address-version derivation for this
+    token was asserted by nothing: flipping IPv4 and IPv6 in it passed
+    every test, because only IPv4 fixtures existed and no test carried
+    the token through to an observation. Each case here is libbsm's
+    token framed as a connect record.
+    """
+
+    def _observe(self, kernel, token_name):
+        from annulon.network.contract import AddressFamily
+
+        sensor = kernel.attach()
+        try:
+            kernel.write_raw(_frame(
+                32, _SUBJECT + _TOKENS[token_name] + _RETURN_OK))
+            (observation,) = sensor.drain_all().observations
+            return observation, AddressFamily
+        finally:
+            sensor.stop()
+
+    def test_ipv4_stream(self, kernel):
+        observation, family = self._observe(kernel, "socket_ex_ipv4")
+        assert observation.remote.family is family.IPV4
+        assert (observation.remote.address, observation.remote.port) == (
+            "198.51.100.3", 9000)
+        assert observation.transport is Transport.TCP
+
+    def test_ipv6_stream(self, kernel):
+        observation, family = self._observe(kernel, "socket_ex_ipv6")
+        assert observation.remote.family is family.IPV6
+        assert (observation.remote.address, observation.remote.port) == (
+            "2001:db8::feed", 9001)
+        assert observation.transport is Transport.TCP
+
+    def test_datagram_is_not_called_tcp(self, kernel):
+        observation, _ = self._observe(kernel, "socket_ex_dgram")
+        assert observation.transport is Transport.UDP
+
+    @pytest.mark.parametrize("address_type", [0, 1, 8, 15, 17, 32])
+    def test_an_address_length_that_is_neither_is_refused(
+            self, address_type):
+        from annulon.collectors.bsm.records import BsmParseError, parse_record
+
+        token = bytearray(_TOKENS["socket_ex_ipv4"])
+        token[5:7] = struct.pack(">H", address_type)
+        with pytest.raises(BsmParseError):
+            parse_record(_frame(32, _SUBJECT + bytes(token) + _RETURN_OK))

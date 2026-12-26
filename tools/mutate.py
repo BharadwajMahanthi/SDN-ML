@@ -146,8 +146,40 @@ def _release_lock() -> None:
         pass
 
 
+class BaselineFailed(SystemExit):
+    """The nominated tests do not pass on unmutated source."""
+
+
+def check_baseline(tests: list[str]) -> None:
+    """Refuse to mutate unless the selection passes as it stands.
+
+    A mutant is "killed" when the selection fails. If the selection
+    already fails -- a test is broken, a path is wrong, nothing is
+    collected -- then every mutant is reported killed and the result is a
+    perfect score that measured nothing. That has happened twice: once
+    with a failing test, and once when a shell passed four paths as a
+    single argument, pytest collected nothing, and the tool reported 93
+    of 93 and 38 of 38 killed, including two mutants known to be
+    unkillable (KF-126). Exit status 0 is required; "no tests ran" is
+    status 5 and is a failure here.
+    """
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", *tests, "-x", "-q",
+         "-p", "no:cacheprovider", "--no-header"],
+        capture_output=True, text=True, cwd=REPO, timeout=600,
+        env={**os.environ, "ANNULON_MUTATION_RUN": "1"})
+    if result.returncode != 0:
+        tail = (result.stdout + result.stderr).strip().splitlines()[-3:]
+        raise BaselineFailed(
+            "BASELINE FAILED: the selected tests do not pass on unmutated "
+            f"source (pytest exit status {result.returncode}), so every "
+            "mutant would be reported killed. No mutation was attempted.\n"
+            + "\n".join(tail))
+
+
 def run(module: Path, tests: list[str], *, limit: int | None = None,
         quiet: bool = False) -> dict:
+    check_baseline(tests)
     source = module.read_text()
     total = _count(ast.parse(source))
     original_bytes = module.read_bytes()

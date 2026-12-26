@@ -1559,3 +1559,71 @@ losing one is a regression of the rule, not an application of it.
 not ahead of the Ubuntu release blockers.
 
 **Evidence.** None. This is a plan.
+
+## ADR-064 — a refused record whose trailer confirms its header is stepped over, not allowed to end the read
+
+**Status.** Accepted 2026-12-26. Implemented; offline evidence only.
+
+**Problem.** The audit pipe reader stopped at the first record it could
+not parse and discarded everything else from that read. On REF-MAC run 5
+one read returned 141 records; the third, an `AUE_EXECVE`, carried a
+token the parser did not know; two records were reported and about 138
+were discarded, including every connect. One unfamiliar token cost 98%
+of the stream.
+
+**Current approach, and why it existed.** No resynchronisation: after a
+refusal the next record's offset is unknown, and scanning forward for
+something header-shaped lets bytes an attacker influences — an audited
+path, an argument — be read as a record with a subject of their
+choosing. That reasoning stands and is not weakened here.
+
+**Proposal.** Distinguish two refusals.
+
+- *Unsupported*: the parser met a token id it does not know, **and** the
+  seven bytes ending at `offset + declared size` are a trailer token
+  carrying Apple's magic and the same size. Two kernel-written fields
+  agree on where the record ends. The reader counts the refusal, returns
+  nothing from the record, and continues at that offset.
+- *Malformed*: anything else — a known token that fails to decode, a
+  size disagreement, a trailer that does not confirm. The read ends, as
+  before.
+
+Nothing is searched for. No byte of a refused record is interpreted. The
+bytes at the confirmed offset must still parse as a record from a header
+token onward.
+
+**What this does not defend against, stated plainly.** A writer who
+controls the header's size field and can place a matching trailer where
+it points could steer the reader. Such a writer is producing audit
+records, and could simply write a valid one; the audit pipe is trusted
+as kernel-written and this ADR does not change that trust. A process
+that only influences strings *inside* a kernel-written record cannot
+move the header's size or the kernel's trailer.
+
+**Benefits.** An unfamiliar token costs one record.
+
+**Costs.** The parser has a second refusal type, and the reader a path
+that continues after an error.
+
+**Risks.** That the step-over is taken where the frame is not really
+confirmed. Each of the three confirmations — token id, magic, size —
+is tested to refuse alone; a header lying about its size in either
+direction is tested not to be followed; and a complete valid record
+naming pid 1, placed inside a refused record where a scanning parser
+would find it, is tested never to be returned, with a control proving
+the decoy parses on its own.
+
+**Accounting.** A stepped-over record is a decode error and withdraws
+`attests_completeness`. Whether refusals of events this adapter does not
+consume should be counted separately is deliberately not decided: how
+common unfamiliar tokens are on a real host has not been measured.
+
+**Migration.** `test_a_malformed_record_does_not_resynchronise_onto_later_bytes`
+encoded the old rule for a case this ADR changes. It is replaced, not
+relaxed: the unconfirmed case keeps the old behaviour and is tested in
+`test_auditpipe.py`; the confirmed case and the steering attempts are in
+`TestSteppingOverIsNotScanning`.
+
+**Evidence.** Offline: `records.py` 89 of 92 mutants killed, the three
+survivors being the equivalents already named; `auditpipe.py` 36 of 38,
+the two already named. On the device: none yet.

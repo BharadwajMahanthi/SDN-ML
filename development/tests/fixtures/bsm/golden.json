@@ -125,6 +125,20 @@
       "hex": "7f000200010004c7380a0000052328c6336403"
     },
     {
+      "name": "socket_ex_ipv6",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 127,
+        "address": "2001:db8::feed",
+        "port": 9001,
+        "socket_type": 2,
+        "address_version": 6
+      },
+      "note": "",
+      "hex": "7f001a00020010c73920010db8000000000000000000000005232920010db800000000000000000000feed"
+    },
+    {
       "name": "return32_ok",
       "kind": "token",
       "provenance": "libbsm",
@@ -307,6 +321,72 @@
       "hex": "ed00000001000f636f6d2e6170706c652e6375726c0000000b5445414d49443132333400000014000102030405060708090a0b0c0d0e0f10111213"
     },
     {
+      "name": "data_byte",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 33,
+        "unit_type": 0,
+        "unit_count": 20,
+        "data_length": 20
+      },
+      "note": "the length is unit size times count; neither is a byte length on its own",
+      "hex": "210300140102030405060708090a0b0c0d0e0f1011121314"
+    },
+    {
+      "name": "data_short",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 33,
+        "unit_type": 1,
+        "unit_count": 3,
+        "data_length": 6
+      },
+      "note": "the length is unit size times count; neither is a byte length on its own",
+      "hex": "21030103010203040506"
+    },
+    {
+      "name": "data_int32",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 33,
+        "unit_type": 2,
+        "unit_count": 2,
+        "data_length": 8
+      },
+      "note": "the length is unit size times count; neither is a byte length on its own",
+      "hex": "210302020102030405060708"
+    },
+    {
+      "name": "data_int64",
+      "kind": "token",
+      "provenance": "libbsm",
+      "expect": {
+        "token": 33,
+        "unit_type": 3,
+        "unit_count": 1,
+        "data_length": 8
+      },
+      "note": "the length is unit size times count; neither is a byte length on its own",
+      "hex": "210303010102030405060708"
+    },
+    {
+      "name": "record_execve_with_data",
+      "kind": "record",
+      "provenance": "libbsm",
+      "event": 23,
+      "expect": {
+        "event": 23,
+        "event_name": "EXECVE",
+        "pid": 5154,
+        "path": "/usr/bin/true"
+      },
+      "note": "the shape that broke run 5: an exec record carrying AUT_DATA",
+      "hex": "140000006d0b001700006b2f88b6000000a224000001f5000001f500000014000001f50000001400001422000186a1000000000000000023000e2f7573722f62696e2f7472756500210300140102030405060708090a0b0c0d0e0f101112131427000000000013b1050000006d"
+    },
+    {
       "name": "record_connect_ipv4",
       "kind": "record",
       "provenance": "libbsm",
@@ -322,7 +402,7 @@
         "succeeded": true
       },
       "note": "the record this whole tier exists to produce: identity bound to a destination, by the kernel, at the connect",
-      "hex": "140000004d0b002000006b1469780000024424000001f5000001f500000014000001f50000001400001092000186a100000000000000008000021f90c000024d27000000000013b1050000004d"
+      "hex": "140000004d0b002000006b2f88b6000000a224000001f5000001f500000014000001f50000001400001092000186a100000000000000008000021f90c000024d27000000000013b1050000004d"
     },
     {
       "name": "record_connect_ipv6_refused",
@@ -337,7 +417,7 @@
         "succeeded": false
       },
       "note": "port omitted deliberately: see the sockinet128 token case and KF-107",
-      "hex": "14000000590b002000006b1469780000024424000001f5000001f500000014000001f50000001400001093000186a1000000000000000081001ebb0120010db80000000000000000deadbeef270d0000000d13b10500000059"
+      "hex": "14000000590b002000006b2f88b6000000a224000001f5000001f500000014000001f50000001400001093000186a1000000000000000081001ebb0120010db80000000000000000deadbeef270d0000000d13b10500000059"
     },
     {
       "name": "record_execve",
@@ -355,7 +435,7 @@
         ]
       },
       "note": "",
-      "hex": "14000000730b001700006b1469780000024424000001f5000001f500000014000001f5000000140000141e000186a1000000000000000023000e2f7573722f62696e2f6375726c003c000000026375726c00687474703a2f2f6578616d706c652e746573740027000000000013b10500000073"
+      "hex": "14000000730b001700006b2f88b6000000a224000001f5000001f500000014000001f5000000140000141e000186a1000000000000000023000e2f7573722f62696e2f6375726c003c000000026375726c00687474703a2f2f6578616d706c652e746573740027000000000013b10500000073"
     },
     {
       "name": "record_posix_spawn",
@@ -369,7 +449,7 @@
         "path": "/bin/sh"
       },
       "note": "the dominant process-creation path on macOS; an adapter that handles only fork and exec misses most creation while reporting healthy (ADR-062)",
-      "hex": "140000004f0ba8b600006b1469780000024424000001f5000001f500000014000001f5000000140000141f000186a100000000000000002300082f62696e2f73680027000000000013b1050000004f"
+      "hex": "140000004f0ba8b600006b2f88b6000000a224000001f5000001f500000014000001f5000000140000141f000186a100000000000000002300082f62696e2f73680027000000000013b1050000004f"
     },
     {
       "name": "record_setuid",
@@ -384,7 +464,7 @@
         "effective_uid": 0
       },
       "note": "audit_uid survives the transition and effective_uid does not; collapsing them would erase the escalation",
-      "hex": "14000000500b00c800006b1469780000024424000001f50000000000000014000000000000001400001420000186a100000000000000002d010000000000047569640027000000000013b10500000050"
+      "hex": "14000000500b00c800006b2f88b6000000a224000001f50000000000000014000000000000001400001420000186a100000000000000002d010000000000047569640027000000000013b10500000050"
     },
     {
       "name": "record_exit",
@@ -397,7 +477,7 @@
         "pid": 5153
       },
       "note": "",
-      "hex": "140000004d0b000100006b1469780000024424000001f5000001f500000014000001f50000001400001421000186a1000000000000000052000000000000000027000000000013b1050000004d"
+      "hex": "140000004d0b000100006b2f88b6000000a224000001f5000001f500000014000001f50000001400001421000186a1000000000000000052000000000000000027000000000013b1050000004d"
     },
     {
       "name": "record_minimal_no_tokens",
@@ -410,7 +490,7 @@
         "size": 25
       },
       "note": "the smallest well-formed record; 18-byte header + 7-byte trailer, which is exactly the parser's minimum",
-      "hex": "14000000190b002000006b1469780000024413b10500000019"
+      "hex": "14000000190b002000006b2f88b6000000a213b10500000019"
     },
     {
       "name": "record_no_subject",
@@ -422,7 +502,7 @@
         "attributable": false
       },
       "note": "a record with no subject token yields no attribution and says so, rather than guessing",
-      "hex": "14000000280b002000006b146978000002448000021f90c000024d27000000000013b10500000028"
+      "hex": "14000000280b002000006b2f88b6000000a28000021f90c000024d27000000000013b10500000028"
     }
   ]
 }

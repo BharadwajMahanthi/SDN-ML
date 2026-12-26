@@ -34,21 +34,22 @@
     "short_lived_attributed": "0 of 20",
     "long_lived_attributed": false,
     "note": "short-lived workloads connect and _exit immediately. On the Linux tracefs tier these carry no uid because the process is gone before /proc can be read: V2-REL-01 measured 37 of 54 starts unenrichable. Reported separately from the long-lived case so 'the easy one worked' cannot read as success.",
-    "kf_107_ipv6_port": "NOT_RUN: no IPv6 connect record was captured"
+    "kf_107_ipv6_port": "NOT_RUN: no IPv6 connect record was captured",
+    "kf_124_refused_connect_status": "NOT_RUN: no connect record for the refused workload"
   },
   "measurements": {
-    "records_read": 1,
+    "records_read": 2,
     "process_events": 1,
     "connect_observations": 0,
-    "decode_errors": 3,
+    "decode_errors": 1,
     "partial_tails": 0,
     "backpressure_events": 0,
-    "attests_completeness": true,
+    "attests_completeness": false,
     "trustworthy_absence": false,
-    "blind_spot": "",
+    "blind_spot": "1 audit record(s) were received and could not be decoded, so events reached this sensor that it did not report",
     "kernel_stats_at_end": {
-      "inserts": 14,
-      "reads": 4,
+      "inserts": 141,
+      "reads": 1,
       "drops": 0,
       "truncates": 0,
       "queue_length": 0,
@@ -57,7 +58,7 @@
       "stream_is_live": true
     },
     "stream_is_live": true,
-    "trail_bytes": 3986,
+    "trail_bytes": 45160,
     "short_lived_workloads": 20,
     "short_lived_attributed": 0
   },
@@ -181,12 +182,58 @@
     ],
     "note": "an event the kernel maps to class 0 matches no preselection mask, so it is never audited whatever the masks say. auditd normally loads this table."
   },
+  "process_mask": {
+    "self_before": {
+      "errno": "OK",
+      "pid": 33498,
+      "auid": 501,
+      "success": 0,
+      "failure": 0,
+      "asid": 100014
+    },
+    "parent_before": {
+      "errno": "OK",
+      "pid": 33497,
+      "auid": 501,
+      "success": 0,
+      "failure": 0,
+      "asid": 100014
+    },
+    "child_before": {
+      "rc": 0,
+      "success": "0x00000000",
+      "failure": "0x00000000"
+    },
+    "set": "OK",
+    "self_after": {
+      "errno": "OK",
+      "pid": 33498,
+      "auid": 501,
+      "success": 384,
+      "failure": 384,
+      "asid": 100014
+    },
+    "parent_after": {
+      "errno": "OK",
+      "pid": 33497,
+      "auid": 501,
+      "success": 0,
+      "failure": 0,
+      "asid": 100014
+    },
+    "child_after": {
+      "rc": 0,
+      "success": "0x00000180",
+      "failure": "0x00000180"
+    },
+    "changed_beyond_this_process": false
+  },
   "setcond": {
     "errno": "OK"
   },
   "auditctl": {
     "errno": "OK",
-    "trail": "/var/audit/annulon-probe/20261226134327.not_terminated",
+    "trail": "/var/audit/annulon-probe/20261226144508.not_terminated",
     "trail_file_created": true,
     "note": "attaching a trail vnode is what sets the kernel's audit_enabled flag; A_SETCOND alone does not (KF-113). The kernel opens the path without O_CREAT, so the file is created here first (KF-115). The trail is written here, never to the system default location, and is truncated and deleted on exit."
   },
@@ -536,9 +583,26 @@
     }
   },
   "positive_control": {
-    "destination": "127.0.0.1:57860",
+    "destination": "127.0.0.1:59607",
     "reachable": true,
     "note": "a real listener. A connect to an unroutable address cannot fail and therefore measures nothing; V2-REL-01 made that mistake with TEST-NET-3."
   },
+  "records_by_event": {
+    "2": 1,
+    "183": 1
+  },
+  "subjects": {
+    "distinct_pids_seen": 1,
+    "workload_pids": 21,
+    "workload_pids_seen_in_any_record": 0
+  },
+  "decode_failures": [
+    {
+      "reason": "unknown token id 0x21 (at offset 737)",
+      "bytes_available": 44797,
+      "header_hex": "14000002120b001700006b2f859c000001d4"
+    }
+  ],
+  "connect_status_tally": {},
   "sample_observations": []
 }

@@ -1981,3 +1981,36 @@ suite at a time under the procedure; no schedule is claimed here.
 
 **Run 5** additionally connects to a closed port and records the raw
 return status, to settle KF-124.
+
+### REF-MAC run 5: the stream is selected; one unknown token cost the rest
+
+Artifact: `docs/evidence/v2-tel-01-refmac-probe-run5-data-token.json`.
+`NETWORK_TELEMETRY_INKERNEL` stays `NOT_RUN`.
+
+**VERIFIED on REF-MAC.** `A_SETPMASK` on the probe's own pid is inherited
+by children and leaves the parent unchanged; with it the kernel inserted
+141 records. All state was restored.
+
+**Not established.** No connect record was decoded and 0 of 21 workload
+pids were seen. KF-107 and KF-124 remain `NOT_RUN`.
+
+**Cause (KF-125).** The third record carried `AUT_DATA` (0x21), unknown
+to the parser, and the reader discarded the ~138 records behind it.
+Fixed in two parts: the token is decoded against libbsm fixtures, and
+under ADR-064 a refused record whose trailer confirms its header is
+stepped over. Neither has been shown on the device.
+
+**Tooling defect (KF-126).** `tools/mutate.py` reported a perfect score
+for a selection that ran no tests. It now refuses unless the selection
+passes on unmutated source, and has tests of its own.
+
+**Corrected figure.** `records.py` was last recorded as 74 of 77 with
+every survivor named. Re-measured honestly it had five further
+survivors in code added since. Current: 89 of 92, three named
+equivalents; `auditpipe.py` 36 of 38, two named; `sensor.py` 66 of 66.
+
+**Probe rotation deferred, with the reason.** ADR-063 rotates probes
+too. The probe changes kernel audit state as root and restores it, and a
+rewrite cannot be shown to restore state correctly without the owner
+running it. It is kept until its measurements are complete and rotated
+then.

@@ -43,7 +43,8 @@ import struct
 from dataclasses import dataclass
 
 from annulon.collectors.bsm.records import (
-    MAX_RECORD_SIZE, AuditRecord, BsmParseError, BsmTruncated, parse_record,
+    MAX_RECORD_SIZE, AuditRecord, BsmParseError, BsmTruncated,
+    BsmUnsupportedRecord, parse_record,
 )
 
 __all__ = ["AuditPipeStats", "AuditPipe", "AUDITPIPE_DEVICE",
@@ -512,10 +513,14 @@ class AuditPipe(object):
         ``truncated``  the tail is a prefix of one incomplete record.
         ``limit``      the tail is whole records the caller did not ask
                        for yet. Valid data; must be preserved.
-        ``error``      a malformed record. The next record's offset is
-                       unknowable without the resynchronisation the
-                       parser refuses, so the rest of the buffer is a
-                       real loss and is counted as one.
+        ``error``      a malformed record whose extent cannot be
+                       confirmed. The next record's offset is unknowable
+                       without the resynchronisation the parser refuses,
+                       so the rest of the buffer is a real loss and is
+                       counted as one. A record that is merely
+                       *unsupported* -- unknown token, trailer confirming
+                       the header's size -- is counted and stepped over,
+                       and does not end the buffer.
         """
         out: list[AuditRecord] = []
         offset = 0
@@ -534,6 +539,14 @@ class AuditPipe(object):
                         "bytes_available": len(buf) - offset,
                         "header_hex": buf[offset:offset + 18].hex(),
                     })
+                if isinstance(exc, BsmUnsupportedRecord):
+                    # Counted above like any refusal -- an event arrived
+                    # and was not reported, so the attestation goes --
+                    # but its extent is confirmed by its own trailer, so
+                    # the records behind it are not thrown away with it
+                    # (ADR-064).
+                    offset = exc.next_offset
+                    continue
                 return out, b"", "error"
             out.append(record)
         return out, b"", "complete"

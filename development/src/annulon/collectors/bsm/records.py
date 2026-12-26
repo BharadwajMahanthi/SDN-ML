@@ -40,6 +40,7 @@ from dataclasses import dataclass, field
 
 __all__ = [
     "Token", "AuditEvent", "BsmParseError", "BsmTruncated",
+    "BsmUnsupportedRecord",
     "Subject", "SocketEndpoint", "AuditRecord",
     "MAX_RECORD_SIZE", "TRAILER_MAGIC", "BSM_SOCK_DGRAM", "BSM_SOCK_STREAM",
     "parse_record", "iter_records",
@@ -58,6 +59,10 @@ TRAILER_MAGIC = 0xB105
 #: well-formed record still owes this many bytes until it reaches one, so
 #: it is the reserve that NUL-scanning decoders must not spend.
 _TRAILER_SIZE = 7
+
+#: Bytes per unit for AUT_DATA, by Apple's AUR_* unit type
+#: (bsm/audit_record.h): BYTE 0, SHORT 1, INT32 2, INT64 3.
+_DATA_UNIT_SIZES = {0: 1, 1: 2, 2: 4, 3: 8}
 
 #: BSM socket types, which are *not* the platform's ``SOCK_*`` values --
 #: libbsm maps them on the way in. Confirmed empirically against
@@ -88,6 +93,7 @@ class Token(enum.IntEnum):
     RETURN32 = 0x27
     TEXT = 0x28
     OPAQUE = 0x29
+    DATA = 0x21
     IN_ADDR = 0x2A
     IPORT = 0x2C
     ARG32 = 0x2D
@@ -150,6 +156,37 @@ class BsmParseError(ValueError):
         super().__init__(f"{reason} (at offset {offset})")
         self.reason = reason
         self.offset = offset
+
+
+class _UnknownToken(BsmParseError):
+    """Internal: a token id whose length this parser does not know."""
+
+
+class BsmUnsupportedRecord(BsmParseError):
+    """A well-framed record containing a token this parser does not know.
+
+    Still a refusal: nothing from the record is returned, so it can never
+    yield an attribution. But it carries ``next_offset``, because the
+    record's extent is known from two independent kernel-written fields
+    -- the header's size, and a trailer with Apple's magic repeating that
+    size at exactly that position. A caller may step over this one record
+    instead of discarding everything read with it (ADR-064).
+
+    This is not resynchronisation. Nothing is searched for and no byte of
+    the refused record is interpreted. Where the trailer does not confirm
+    the header, this is not raised and the plain :class:`BsmParseError`
+    stands, which ends the buffer as before.
+
+    Measured need: on REF-MAC run 5 one unknown token in the third record
+    of a read discarded the 138 records behind it, every connect among
+    them (KF-125).
+    """
+
+    def __init__(self, reason: str, offset: int, next_offset: int,
+                 event: int) -> None:
+        super().__init__(reason, offset)
+        self.next_offset = next_offset
+        self.event = event
 
 
 class BsmTruncated(BsmParseError):
@@ -233,10 +270,6 @@ class SocketEndpoint(object):
     @property
     def is_unix_domain(self) -> bool:
         return bool(self.path)
-
-    @property
-    def transport_is_known(self) -> bool:
-        return self.socket_type is not None
 
 
 @dataclass
@@ -636,6 +669,24 @@ def _consume_token(reader: _Reader, token: int, record: AuditRecord) -> bool:
         reader.raw(reader.u16())
         return False
 
+    if token == Token.DATA:
+        # AUT_DATA: how-to-print, unit type, unit count, then
+        # count * unit-size bytes. The kernel puts this in exec records,
+        # and not knowing it cost REF-MAC run 5 every record that shared
+        # a read with one (KF-125). The length is derived from the unit
+        # type, so an unknown unit type has an unknowable length and is
+        # refused like an unknown token. The payload is skipped and never
+        # kept: nothing in this adapter needs it.
+        reader.u8()
+        unit_type = reader.u8()
+        unit_size = _DATA_UNIT_SIZES.get(unit_type)
+        if unit_size is None:
+            raise BsmParseError(
+                f"data token with unknown unit type {unit_type}",
+                reader.pos - 1)
+        reader.raw(reader.u8() * unit_size)
+        return False
+
     if token in (Token.ARG32, Token.ARG64):
         number = reader.u8()
         value = reader.u64() if token == Token.ARG64 else reader.u32()
@@ -666,7 +717,18 @@ def _consume_token(reader: _Reader, token: int, record: AuditRecord) -> bool:
             record.exit_status = struct.unpack(">i", raw[0:4])[0]
         return False
 
-    raise BsmParseError(f"unknown token id {token:#04x}", reader.pos - 1)
+    raise _UnknownToken(f"unknown token id {token:#04x}", reader.pos - 1)
+
+
+def _frame_is_confirmed(buf: bytes, offset: int, size: int) -> bool:
+    """Whether a trailer sits exactly where the header says the record
+    ends, carrying Apple's magic and the same size. The caller has
+    already established that ``offset + size`` lies within ``buf``."""
+    tail = buf[offset + size - _TRAILER_SIZE:offset + size]
+    if len(tail) != _TRAILER_SIZE or tail[0] != Token.TRAILER:
+        return False
+    magic, repeated = struct.unpack(">HI", tail[1:])
+    return magic == TRAILER_MAGIC and repeated == size
 
 
 def parse_record(buf: bytes, offset: int = 0) -> tuple[AuditRecord, int]:
@@ -740,7 +802,17 @@ def parse_record(buf: bytes, offset: int = 0) -> tuple[AuditRecord, int]:
         # failing -- and a loop-safety check that cannot trigger is worse
         # than none, because it claims the invariant is enforced here
         # when it is actually structural (KF-108, the KF-56 family).
-        if _consume_token(reader, next_token, record):
+        try:
+            done = _consume_token(reader, next_token, record)
+        except _UnknownToken as exc:
+            if _frame_is_confirmed(buf, offset, size):
+                raise BsmUnsupportedRecord(
+                    f"unknown token id {next_token:#04x}", reader.pos - 1,
+                    offset + size, fields["event"]) from None
+            raise BsmParseError(
+                f"unknown token id {next_token:#04x}",
+                reader.pos - 1) from None
+        if done:
             break
 
     if reader.pos != offset + size:

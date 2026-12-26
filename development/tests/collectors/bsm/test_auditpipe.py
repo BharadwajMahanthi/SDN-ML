@@ -334,20 +334,20 @@ class TestFailureHandling(object):
         assert reader.drain() == []
         assert reader.decode_errors == 1
 
-    def test_a_malformed_record_does_not_resynchronise_onto_later_bytes(
-            self, pipe):
-        """Resynchronisation is the attack. If the reader scanned forward
-        for a header after a bad record, bytes an attacker influenced --
-        an audited filename, say -- could be read as a record with a
-        subject of their choosing."""
+    def test_an_unconfirmed_frame_ends_the_buffer(self, pipe):
+        """Replaces the test that forbade continuing after any refusal.
+        ADR-064 permits stepping over a record only when its own trailer
+        confirms its header; this is the case where it does not, and the
+        old behaviour must hold exactly. The confirmed case and the
+        steering attempts live in test_inkernel_contract.py."""
         reader, write_fd = pipe
         corrupt = bytearray(CONNECT)
         corrupt[18] = 0x99
+        corrupt[-6] ^= 0xFF          # break the trailer's magic
         os.write(write_fd, bytes(corrupt) + CONNECT)
-        records = reader.drain()
-        assert records == [], (
-            "the reader recovered by scanning forward; framing is "
-            "attacker-influenceable")
+        assert reader.drain() == [], (
+            "the reader continued past a record whose extent nothing "
+            "confirmed")
         assert reader.decode_errors == 1
 
     def test_a_truncated_tail_is_structurally_smaller_than_one_record(

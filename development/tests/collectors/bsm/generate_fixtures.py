@@ -125,6 +125,9 @@ def _load():
     lib.au_to_socket_ex.restype = void
     lib.au_to_socket_ex.argtypes = [
         ctypes.c_ushort, ctypes.c_ushort, void, void]
+    lib.au_to_data.restype = void
+    lib.au_to_data.argtypes = [ctypes.c_char, ctypes.c_char, ctypes.c_char,
+                               ctypes.c_char_p]
     lib.au_to_return32.restype = void
     lib.au_to_return32.argtypes = [ctypes.c_char, ctypes.c_uint32]
     lib.au_to_return64.restype = void
@@ -298,6 +301,27 @@ def build(lib) -> list[dict]:
           "BSM socket types are not the platform's SOCK_* values; libbsm "
           "maps SOCK_DGRAM (2 on Darwin) to BSM 1")
 
+    # IPv6 over the same token. Added when mutation testing showed the
+    # address-version derivation for this token was asserted by nothing:
+    # only IPv4 fixtures existed, so a decoder that called every
+    # extended socket IPv4 would have passed.
+    local6 = sockaddr_in6(28, socket.AF_INET6, socket.htons(51001), 0,
+                          (ctypes.c_ubyte * 16)(*socket.inet_pton(
+                              socket.AF_INET6, "2001:db8::5")), 0)
+    remote6 = sockaddr_in6(28, socket.AF_INET6, socket.htons(9001), 0,
+                           (ctypes.c_ubyte * 16)(*socket.inet_pton(
+                               socket.AF_INET6, "2001:db8::feed")), 0)
+    tok6 = lib.au_to_socket_ex(
+        socket.AF_INET6, socket.SOCK_STREAM,
+        ctypes.cast(ctypes.byref(local6), ctypes.c_void_p),
+        ctypes.cast(ctypes.byref(remote6), ctypes.c_void_p))
+    if not tok6:
+        raise SystemExit("libbsm returned no token for an IPv6 "
+                         "au_to_socket_ex; the fixture cannot be made")
+    token("socket_ex_ipv6", tok6,
+          {"token": 0x7F, "address": "2001:db8::feed", "port": 9001,
+           "socket_type": 2, "address_version": 6})
+
     # --- outcomes ----------------------------------------------------
     token("return32_ok", lib.au_to_return32(b"\x00", 0),
           {"token": 0x27, "return_status": 0, "succeeded": True})
@@ -345,7 +369,35 @@ def build(lib) -> list[dict]:
           "a signing id is a claim the record carries, never a "
           "verification this parser performed")
 
+    # --- arbitrary data (AUT_DATA, 0x21) ----------------------------
+    # REF-MAC run 5: the kernel puts this token in exec records, the
+    # parser did not know it, and one refusal discarded the 138 records
+    # read with it. One fixture per unit type, because the unit type is
+    # what determines the token's length. (print, type, count) are
+    # AUP_HEX=3 and AUR_BYTE=0 / SHORT=1 / INT32=2 / INT64=3.
+    for unit_name, unit_type, unit_size, count in (
+            ("byte", 0, 1, 20), ("short", 1, 2, 3),
+            ("int32", 2, 4, 2), ("int64", 3, 8, 1)):
+        payload = bytes(range(1, unit_size * count + 1))
+        token(f"data_{unit_name}",
+              lib.au_to_data(bytes([3]), bytes([unit_type]), bytes([count]),
+                             payload),
+              {"token": 0x21, "unit_type": unit_type, "unit_count": count,
+               "data_length": unit_size * count},
+              "the length is unit size times count; neither is a byte "
+              "length on its own")
+
     # --- whole records, as the kernel frames them --------------------
+    record("record_execve_with_data", AUE_EXECVE,
+           [_subject(lib, pid=5154),
+            lib.au_to_path(b"/usr/bin/true"),
+            lib.au_to_data(bytes([3]), bytes([0]), bytes([20]),
+                           bytes(range(1, 21))),
+            lib.au_to_return32(b"\x00", 0)],
+           {"event": 23, "event_name": "EXECVE", "pid": 5154,
+            "path": "/usr/bin/true"},
+           "the shape that broke run 5: an exec record carrying AUT_DATA")
+
     record("record_connect_ipv4", AUE_CONNECT,
            [_subject(lib, pid=4242),
             lib.au_to_sock_inet32(ctypes.byref(sa)),
