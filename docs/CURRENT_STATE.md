@@ -2014,3 +2014,13 @@ too. The probe changes kernel audit state as root and restores it, and a
 rewrite cannot be shown to restore state correctly without the owner
 running it. It is kept until its measurements are complete and rotated
 then.
+
+**Gate failure on `2f16360`, repaired in the next commit.** The merge
+gate failed after that commit: the preserved run 5 artifact's note used
+BSM's word for a record element next to a hex value, and the committed
+secrets rule read it as an assignment (KF-111's shape, third
+occurrence). `verify_all` had passed beforehand because that check scans
+tracked files only, so a new file is first scanned after it is
+committed. The note was reworded; the rule was not widened. The
+pre-commit blind spot is unfixed and recorded here: new files should be
+staged and scanned before the commit, not after.
