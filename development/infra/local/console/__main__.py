@@ -1,0 +1,115 @@
+"""Entry point for the local Annulon console. Run this directory with Python."""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from evidence import RUNS, snapshot
+from local_server import TOPOLOGIES, demo, serve
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="annulon-console")
+    parser.add_argument(
+        "--json", action="store_true", help="print projected data as JSON"
+    )
+    commands = parser.add_subparsers(required=True, dest="command")
+    commands.add_parser("status", help="list recorded verifier runs")
+    commands.add_parser(
+        "capabilities", help="list declared capabilities by reference profile"
+    )
+    commands.add_parser("show", help="inspect a verifier artifact").add_argument(
+        "key", choices=RUNS
+    )
+    commands.add_parser(
+        "agent", help="read the most recent complete JSONL turns"
+    ).add_argument("report", type=Path)
+    commands.add_parser("lab", help="run the native Netlab demo").add_argument(
+        "--topology", choices=TOPOLOGIES, default="linear,4"
+    )
+    web = commands.add_parser("serve", help="serve the console on IPv4 loopback")
+    web.add_argument(
+        "--port", type=int, default=0, help="default asks the OS for a free port"
+    )
+    web.add_argument(
+        "--report", type=Path, help="operator-selected agent stdout JSONL file"
+    )
+    web.add_argument(
+        "--enable-lab", action="store_true", help="allow the built-in userspace demos"
+    )
+    args = parser.parse_args()
+    root = next(
+        (
+            p
+            for p in Path(__file__).resolve().parents
+            if (p / "docs/capabilities.json").is_file()
+        ),
+        None,
+    )
+    if args.command == "lab":
+        result = demo(args.topology)
+        print(json.dumps(result) if args.json else result["output"])
+        return 0 if result["ok"] else 1
+    if root is None:
+        parser.error("Run inside an Annulon checkout with docs/capabilities.json")
+    if args.command == "serve":
+        if not 0 <= args.port <= 65535:
+            parser.error("Expected a port from 0 to 65535")
+        return serve(root, args.report, args.port, args.enable_lab)
+
+    data = snapshot(root, getattr(args, "report", None))
+    if args.command == "show":
+        run = next((r for r in data["runs"] if r["key"] == args.key), None)
+        if not run:
+            parser.error("Missing or invalid artifact")
+        if args.json:
+            print(json.dumps(run))
+        else:
+            print(run["title"], run["verdict"], run["profile"], run["started"])
+            print(run["file"], run["sha256"])
+            if run["note"]:
+                print(run["note"])
+            for field in ("answers", "metrics", "traffic"):
+                for label, value in run[field].items():
+                    print(f"{value!s:16} {label}")
+        return 0
+    if args.command == "agent":
+        rows = data["turns"]
+        if not rows:
+            parser.error("No complete valid agent report available")
+        print(
+            json.dumps(rows)
+            if args.json
+            else "\n".join(
+                f"{r['liveness']:14} observations={r['observations']} findings={r['findings']} "
+                f"dropped={r['dropped']} trustworthy_absence={r['trustworthy_absence']} actions={r['actions']}"
+                for r in rows
+            )
+        )
+    elif args.command == "capabilities":
+        rows = data["capabilities"]
+        if not rows:
+            parser.error("Invalid capability registry")
+        print(
+            json.dumps(rows)
+            if args.json
+            else "\n".join(
+                f"{r['status']:18} {r['id']:42} {', '.join(r['profiles']) or '-'}"
+                for r in rows
+            )
+        )
+    elif args.json:
+        print(json.dumps(data))
+    else:
+        for r in data["runs"]:
+            print(
+                f"{r['verdict']:14} {r['verified']:2}/{len(r['answers']):<2} {r['profile']:12} {r['key']}"
+            )
+        for issue in data["issues"]:
+            print(issue, file=sys.stderr)
+    return int(args.command == "status" and bool(data["issues"]))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

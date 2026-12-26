@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Annulon • Local console</title>
+    <link rel="stylesheet" href="/console.css" />
+    <script defer src="/console.js"></script>
+  </head>
+  <body>
+    <aside>
+      <a class="brand" href="#overview">
+        <svg
+          width="37"
+          height="40"
+          viewBox="0 0 38 40"
+          fill="none"
+          aria-hidden="true"
+          stroke-width="3.3"
+          stroke-linejoin="round"
+          stroke-linecap="round"
+        >
+          <path stroke="#41d6bd" d="M4 28 18 4 34 32 21 32 15 22" />
+          <path stroke="#fff" d="M9 33 19 16 24 25" /></svg
+        >Annulon</a
+      >
+      <div class="eyebrow">Workspace</div>
+      <nav aria-label="Workspace"></nav>
+      <footer>
+        <div id="connection">Connecting…</div>
+        <small>Loopback only</small>
+      </footer>
+    </aside>
+    <div class="workspace">
+      <header>
+        <div class="crumb">
+          Console <span>/</span> <strong id="section">Overview</strong>
+        </div>
+        <div class="row">
+          <span id="updated"></span><button data-refresh>Refresh</button>
+        </div>
+      </header>
+      <main>
+        <div id="alerts" role="alert"></div>
+        <div id="view" aria-live="polite">Reading local evidence…</div>
+      </main>
+    </div>
+  </body>
+</html>
