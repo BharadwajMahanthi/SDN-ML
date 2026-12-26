@@ -63,6 +63,8 @@ A_GETKMASK = 4
 A_SETKMASK = 5
 A_GETCLASS = 22
 A_SETCLASS = 23
+A_GETPINFO = 24
+A_SETPMASK = 25
 A_GETPOLICY = 33
 A_SETPOLICY = 34
 A_GETCOND = 37
@@ -164,6 +166,49 @@ def _own_audit_session() -> dict:
         "selects_process_class": bool(u32(4) & CLASS_PROCESS),
         "selects_network_class": bool(u32(4) & CLASS_NETWORK),
     }
+
+
+#: sizeof(auditpinfo_t) from compiling bsm/audit.h on this SDK:
+#: pid@0, auid@4, mask@8 (two u32), termid@16, asid@24.
+_AUDITPINFO_SIZE = 28
+
+
+def _process_mask(pid: int) -> dict:
+    """The preselection mask the kernel holds for ``pid`` (A_GETPINFO)."""
+    payload = int(pid).to_bytes(4, sys.byteorder, signed=True) + bytes(24)
+    err, raw = auditon(A_GETPINFO, payload, _AUDITPINFO_SIZE)
+    if err:
+        return {"errno": _errname(err)}
+    u32 = lambda off: int.from_bytes(raw[off:off + 4], sys.byteorder)
+    return {"errno": "OK", "pid": pid, "auid": u32(4),
+            "success": u32(8), "failure": u32(12), "asid": u32(24)}
+
+
+def _set_process_mask(pid: int, success: int, failure: int) -> int:
+    payload = (int(pid).to_bytes(4, sys.byteorder, signed=True) + bytes(4)
+               + _u32(success) + _u32(failure) + bytes(12))
+    err, _ = auditon(A_SETPMASK, payload, _AUDITPINFO_SIZE)
+    return err
+
+
+def _child_reported_mask() -> dict:
+    """What a freshly spawned child says its own mask is. The workloads
+    are children, so this -- not the parent's view -- is the mask the
+    measurement actually runs under."""
+    code = ("import ctypes,ctypes.util,sys\n"
+            "l=ctypes.CDLL(ctypes.util.find_library('System'),use_errno=True)\n"
+            "b=ctypes.create_string_buffer(48)\n"
+            "rc=l.getaudit_addr(b,48)\n"
+            "r=b.raw\n"
+            "f=lambda o:int.from_bytes(r[o:o+4],sys.byteorder)\n"
+            "print(rc,f(4),f(8))\n")
+    proc = subprocess.run([sys.executable, "-c", code],
+                          capture_output=True, text=True)
+    try:
+        rc, ok, fail = (int(x) for x in proc.stdout.split())
+    except ValueError:
+        return {"error": (proc.stderr or proc.stdout).strip()[:120]}
+    return {"rc": rc, "success": f"{ok:#010x}", "failure": f"{fail:#010x}"}
 
 
 def _system_event_classes() -> tuple[dict[int, int], str]:
@@ -361,6 +406,8 @@ def main() -> int:
     #: event -> the class the kernel held before this probe changed it.
     classes_changed: dict[int, int] = {}
     trail = None
+    #: this process's mask before the probe changed it, if it did.
+    own_mask_before: tuple[int, int] | None = None
 
     try:
         # ---- policy: count drops, never halt the machine -----------
@@ -436,6 +483,36 @@ def main() -> int:
                 f"adapter that does not load it itself reads nothing on "
                 f"a host where auditd cannot run, while every health "
                 f"check passes.")
+
+        # ---- this process's own preselection mask ------------------
+        # Run 4 measured, as root, that this process carries mask 0/0.
+        # The same call made unprivileged in the same audit session
+        # returns 0xffffffff, and run 3's "preselection is ruled out"
+        # rested on that unprivileged reading (KF-121). Which of the two
+        # the kernel acts on is not assumed here: the mask is read three
+        # ways, set for this pid only, re-read, and a child is asked
+        # what it inherited. The parent's mask is read before and after
+        # so that a change wider than this one process is visible.
+        me, parent = os.getpid(), os.getppid()
+        before_me = _process_mask(me)
+        before_parent = _process_mask(parent)
+        mask_report: dict = {"self_before": before_me,
+                             "parent_before": before_parent,
+                             "child_before": _child_reported_mask()}
+        if before_me.get("errno") == "OK":
+            want = CLASS_PROCESS | CLASS_NETWORK
+            err_pm = _set_process_mask(
+                me, before_me["success"] | want, before_me["failure"] | want)
+            mask_report["set"] = _errname(err_pm)
+            if err_pm == 0:
+                own_mask_before = (before_me["success"],
+                                   before_me["failure"])
+            mask_report["self_after"] = _process_mask(me)
+            mask_report["parent_after"] = _process_mask(parent)
+            mask_report["child_after"] = _child_reported_mask()
+            mask_report["changed_beyond_this_process"] = (
+                mask_report["parent_after"] != before_parent)
+        report["process_mask"] = mask_report
 
         # ---- enable auditing ---------------------------------------
         # Two steps, and the first run showed why both are needed.
@@ -535,6 +612,22 @@ def main() -> int:
             return _finish(report, out, 1)
 
         sensor.start()
+        # Tally every record the pipe hands over, by event and by
+        # whether its subject is one of ours. Run 4 read one record and
+        # could not say what it was.
+        event_tally: dict[int, int] = {}
+        subject_pids: set[int] = set()
+        _real_drain = sensor._pipe.drain
+
+        def _tallying_drain(*args, **kwargs):
+            got = _real_drain(*args, **kwargs)
+            for rec in got:
+                event_tally[rec.event] = event_tally.get(rec.event, 0) + 1
+                if rec.subject is not None:
+                    subject_pids.add(rec.subject.pid)
+            return got
+
+        sensor._pipe.drain = _tallying_drain
         report["configuration"] = sensor.configuration()
         report["ioctl_support"] = dict(sensor._pipe.ioctl_support)
         stats0 = sensor.kernel_stats()
@@ -666,6 +759,16 @@ def main() -> int:
         report["questions"]["kf_107_ipv6_port"] = _kf107(connects, v6_port,
                                                         v6_ran)
 
+        ours = set(quick) | {held}
+        report["records_by_event"] = {
+            str(k): v for k, v in sorted(event_tally.items())}
+        report["subjects"] = {
+            "distinct_pids_seen": len(subject_pids),
+            "workload_pids": len(ours),
+            "workload_pids_seen_in_any_record": len(ours & subject_pids),
+        }
+        report["decode_failures"] = list(sensor._pipe.decode_failures)
+
         report["sample_observations"] = [
             {"pid": o.process.pid,
              "confidence": o.process.confidence.value,
@@ -726,6 +829,9 @@ def main() -> int:
                 notes.append(f"{TRAIL_DIR} truncated and removed")
             except OSError as exc:
                 notes.append(f"{TRAIL_DIR} NOT removed: {exc}")
+        if own_mask_before is not None:
+            e = _set_process_mask(os.getpid(), *own_mask_before)
+            notes.append(f"own audit mask restored: {_errname(e)}")
         if classes_changed:
             failed = [ev for ev, cls in classes_changed.items()
                       if _set_event_class(ev, cls) != 0]

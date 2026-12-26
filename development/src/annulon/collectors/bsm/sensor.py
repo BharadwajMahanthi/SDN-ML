@@ -313,6 +313,18 @@ class BsmAuditSensor(object):
 
         if self._pipe is not None:
             self._stats.decode_errors = self._pipe.decode_errors
+            # A record the parser refused is an event this sensor
+            # received and could not report. Run 4 decoded one record in
+            # four and still attested completeness with an empty blind
+            # spot, because only the kernel's counters were consulted
+            # and the kernel had, truthfully, dropped nothing (KF-122).
+            if running and self._pipe.decode_errors:
+                attests = False
+                if not blind_spot:
+                    blind_spot = (
+                        f"{self._pipe.decode_errors} audit record(s) were "
+                        f"received and could not be decoded, so events "
+                        f"reached this sensor that it did not report")
 
         return SensorHealth(
             running=running,

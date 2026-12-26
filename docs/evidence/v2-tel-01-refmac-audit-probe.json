@@ -10,6 +10,7 @@
   ],
   "questions": {
     "auditon_readable_as_root": true,
+    "class_table_was_populated": false,
     "auditon_setcond_permitted": true,
     "auditctl_permitted": true,
     "auditing_actually_enabled": true,
@@ -28,7 +29,7 @@
     "auditpipe_ioctls_refused": [],
     "auditpipe_ioctl_numbers_correct": true,
     "drop_counter_readable": true,
-    "records_arrive": false,
+    "records_arrive": true,
     "connect_records_arrive": false,
     "short_lived_attributed": "0 of 20",
     "long_lived_attributed": false,
@@ -36,29 +37,32 @@
     "kf_107_ipv6_port": "NOT_RUN: no IPv6 connect record was captured"
   },
   "measurements": {
-    "records_read": 0,
-    "process_events": 0,
+    "records_read": 1,
+    "process_events": 1,
     "connect_observations": 0,
-    "decode_errors": 0,
+    "decode_errors": 3,
     "partial_tails": 0,
     "backpressure_events": 0,
     "attests_completeness": true,
-    "trustworthy_absence": true,
+    "trustworthy_absence": false,
     "blind_spot": "",
     "kernel_stats_at_end": {
-      "inserts": 0,
-      "reads": 0,
+      "inserts": 14,
+      "reads": 4,
       "drops": 0,
       "truncates": 0,
       "queue_length": 0,
       "queue_limit": 1024,
-      "loss_is_measurable": true
+      "loss_is_measurable": true,
+      "stream_is_live": true
     },
+    "stream_is_live": true,
+    "trail_bytes": 3986,
     "short_lived_workloads": 20,
     "short_lived_attributed": 0
   },
   "limitations": [
-    "no audit records were read at all. The subsystem may be present but inert on this release, which would make the mechanism unavailable regardless of the adapter's correctness."
+    "11 of 11 events this adapter consumes were mapped to class 0 in the kernel at start -- the table auditd would have loaded was empty. An adapter that does not load it itself reads nothing on a host where auditd cannot run, while every health check passes."
   ],
   "audit_condition_at_start": {
     "errno": "OK",
@@ -74,6 +78,15 @@
     "success": 0,
     "failure": 0
   },
+  "own_audit_session": {
+    "errno": "OK",
+    "auid": 501,
+    "mask_success": "0x00000000",
+    "mask_failure": "0x00000000",
+    "asid": 100014,
+    "selects_process_class": false,
+    "selects_network_class": false
+  },
   "policy_set": {
     "errno": "OK",
     "value": 5,
@@ -83,12 +96,97 @@
     "errno": "OK",
     "classes": 384
   },
+  "event_class_table": {
+    "source": "/etc/security/audit_event + /etc/security/audit_class",
+    "events": {
+      "1": {
+        "kernel_class_before": "0x00000000",
+        "system_file_class": "0x00000080",
+        "set": "OK",
+        "kernel_class_after": "0x00000080"
+      },
+      "2": {
+        "kernel_class_before": "0x00000000",
+        "system_file_class": "0x00000080",
+        "set": "OK",
+        "kernel_class_after": "0x00000080"
+      },
+      "7": {
+        "kernel_class_before": "0x00000000",
+        "system_file_class": "0x40000080",
+        "set": "OK",
+        "kernel_class_after": "0x40000080"
+      },
+      "23": {
+        "kernel_class_before": "0x00000000",
+        "system_file_class": "0x40000080",
+        "set": "OK",
+        "kernel_class_after": "0x40000080"
+      },
+      "25": {
+        "kernel_class_before": "0x00000000",
+        "system_file_class": "0x00000080",
+        "set": "OK",
+        "kernel_class_after": "0x00000080"
+      },
+      "32": {
+        "kernel_class_before": "0x00000000",
+        "system_file_class": "0x00000100",
+        "set": "OK",
+        "kernel_class_after": "0x00000100"
+      },
+      "40": {
+        "kernel_class_before": "0x00000000",
+        "system_file_class": "0x00000080",
+        "set": "OK",
+        "kernel_class_after": "0x00000080"
+      },
+      "183": {
+        "kernel_class_before": "0x00000000",
+        "system_file_class": "0x00000100",
+        "set": "OK",
+        "kernel_class_after": "0x00000100"
+      },
+      "200": {
+        "kernel_class_before": "0x00000000",
+        "system_file_class": "0x00000080",
+        "set": "OK",
+        "kernel_class_after": "0x00000080"
+      },
+      "215": {
+        "kernel_class_before": "0x00000000",
+        "system_file_class": "0x00000080",
+        "set": "OK",
+        "kernel_class_after": "0x00000080"
+      },
+      "43190": {
+        "kernel_class_before": "0x00000000",
+        "system_file_class": "0x00000080",
+        "set": "OK",
+        "kernel_class_after": "0x00000080"
+      }
+    },
+    "unmapped_at_start": [
+      "1",
+      "2",
+      "7",
+      "23",
+      "25",
+      "32",
+      "40",
+      "183",
+      "200",
+      "215",
+      "43190"
+    ],
+    "note": "an event the kernel maps to class 0 matches no preselection mask, so it is never audited whatever the masks say. auditd normally loads this table."
+  },
   "setcond": {
     "errno": "OK"
   },
   "auditctl": {
     "errno": "OK",
-    "trail": "/var/audit/annulon-probe/20261226132923.not_terminated",
+    "trail": "/var/audit/annulon-probe/20261226134327.not_terminated",
     "trail_file_created": true,
     "note": "attaching a trail vnode is what sets the kernel's audit_enabled flag; A_SETCOND alone does not (KF-113). The kernel opens the path without O_CREAT, so the file is created here first (KF-115). The trail is written here, never to the system default location, and is truncated and deleted on exit."
   },
@@ -126,7 +224,8 @@
     "truncates": 0,
     "queue_length": 0,
     "queue_limit": 1024,
-    "loss_is_measurable": true
+    "loss_is_measurable": true,
+    "stream_is_live": false
   },
   "ioctl_errors": {},
   "ioctl_table_sweep": {
@@ -437,7 +536,7 @@
     }
   },
   "positive_control": {
-    "destination": "127.0.0.1:56948",
+    "destination": "127.0.0.1:57860",
     "reachable": true,
     "note": "a real listener. A connect to an unroutable address cannot fail and therefore measures nothing; V2-REL-01 made that mistake with TEST-NET-3."
   },

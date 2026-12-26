@@ -3151,9 +3151,9 @@ needs a positive control as well as an absence of measured loss, and a
 test double must be able to reach every state the real component can
 report, starting with all-zeros.
 
-### KF-120 — HYPOTHESIS: the kernel's event-to-class table is empty without auditd
+### KF-120 — the kernel's event-to-class table is empty without auditd
 
-**Round.** REF-MAC run 3. **Status: HYPOTHESIS**, tested by run 4.
+**Round.** REF-MAC run 3. **Status: CONFIRMED by run 4** (`docs/evidence/v2-tel-01-refmac-probe-run4-class-table.json`): all 11 events read class 0 before, `A_SETCLASS` succeeded and read back, and the pipe's insert count went from 0 to 14. Written as a hypothesis below; the text is kept as it was.
 
 **Observation.** Condition `AUC_AUDITING`, trail attached, pipe
 preselection accepted for `pc,nt`, and the probe's own audit session
@@ -3176,3 +3176,64 @@ a remaining fault is on.
 **If confirmed,** loading the table is part of the adapter's job on
 macOS, belongs with the broker's privileged setup under ADR-062, and an
 adapter that omits it reads nothing while passing every other check.
+
+### KF-121 — "ruled out by measurement", measured from the wrong vantage
+
+**Round.** REF-MAC runs 3 and 4.
+
+**What happened.** After run 3, `getaudit_addr` was called from an
+unprivileged shell and returned mask `0xffffffff/0xffffffff`. On that
+reading KF-120 and `CURRENT_STATE.md` stated that per-process
+preselection was *ruled out by measurement*. Run 4 made the same call as
+root, in the same audit session (asid 100014), and got `0/0`.
+
+**What is and is not known.** The two readings differ by caller
+privilege. Which one the kernel preselects with has not been measured.
+The statement that preselection was ruled out is withdrawn. It did not
+change the outcome of run 4 only because the class-table hypothesis
+happened to be right as well.
+
+**Fix.** Run 5 reads the mask with `A_GETPINFO` for the probe and its
+parent, sets it for the probe's pid only, re-reads both, asks a child
+what it inherited, and reports whether the change reached beyond the one
+process. The mask is restored on exit.
+
+**Family.** §52. The generalisation: a measurement licenses a claim only
+about the subject it was taken on, under the privilege it was taken
+with. "The same call" from another process is another measurement.
+
+### KF-122 — records the parser refused did not withdraw the attestation
+
+**Round.** REF-MAC run 4.
+
+**What happened.** Four records reached the reader. One decoded; three
+were refused. The sensor reported `attests_completeness: true` with an
+empty blind spot. `trustworthy_absence` was false only because the base
+class folds decode errors into `lossy`, so the two fields disagreed and
+nothing explained why.
+
+**Why.** `health()` consulted the kernel's counters, and the kernel had
+truthfully dropped nothing. What the parser dropped was not consulted.
+This is KF-119's shape one layer up, found one run later.
+
+**Second defect, same place.** The count was all the run recorded. Not
+the reason, not the event, nothing — so three refusals out of four could
+not be diagnosed, and a fix was started for an assumed cause (unknown
+token ids) before being reverted as unmeasured.
+
+**Fix.** Decode errors withdraw the attestation and name themselves in
+the blind spot. The reader keeps up to 16 failures with the reason, the
+size available and the 18-byte header only; the record body is
+deliberately excluded, because an undecodable record may be anyone's
+exec arguments. Tests cover the withdrawal, its negative control, the
+exclusion of the body, and the bound.
+
+**Open, deliberately.** A malformed record still ends its whole read
+buffer, so one refusal can hide valid records behind it and is counted
+once. Changing that touches the no-resynchronisation rule at the trust
+boundary and is not decided until run 5 shows what the refused records
+actually are.
+
+**Family.** KF-56 / KF-119. The generalisation: every stage between the
+kernel and the finding that can discard an event must be able to
+withdraw the attestation, not only the stage that owns a counter.

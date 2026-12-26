@@ -1456,3 +1456,93 @@ under decision 4; the core still receives only a read-only descriptor.
 
 **Status.** `NETWORK_TELEMETRY_INKERNEL` remains `NOT_RUN`: no audit
 record has been read on REF-MAC.
+
+## ADR-063 — three protection packs are added to the roadmap: deception, ransomware, inbound flood
+
+**Status.** Accepted as roadmap, 2026-12-26, on the owner's instruction.
+**Nothing in this ADR is implemented.** All three capabilities are
+registered `NOT_IMPLEMENTED` and stay there until code and evidence
+exist.
+
+**Problem.** The owner's stated goal for Annulon is to protect server
+deployments against host hijacking, DDoS, malware, ransomware and
+AI-assisted attacks, and to deceive the attacker. The capability register
+covers process and egress telemetry, egress containment and SDN topology
+integrity. It has no deception capability, no file-activity sensor (so no
+ransomware detection), and nothing that looks at inbound load. The gap
+between the goal and the register was not written down anywhere.
+
+**Current approach.** Observe process and outbound-connection activity,
+derive findings, contain egress through the privileged broker. This
+answers "a compromised process is talking out". It does not answer "an
+attacker is exploring", "files are being destroyed" or "the host is being
+flooded".
+
+**Proposal.** Three packs, each optional, each plugging into the existing
+evidence and response boundary, built in this order.
+
+1. **`DECEPTION_DECOYS`.** Decoy credentials, files and listening ports
+   that no legitimate workload touches. Any touch is a finding. Built
+   first because it needs no new kernel sensor on Linux (the connection
+   and process tiers already attribute the toucher) and because its false
+   positive rate is structurally low. Decoys are inert: a decoy listener
+   accepts and records, and never executes, proxies or returns real data.
+   A decoy credential must be one that grants nothing anywhere.
+2. **`FILE_ACTIVITY_TELEMETRY`, then `RANSOMWARE_CONTAINMENT`.** A
+   file-activity sensor is the prerequisite and is its own capability,
+   with its own loss accounting. Detection is behavioural (mass rewrite,
+   rename and entropy change attributed to one process). Containment
+   suspends the attributed process through the broker; it does not delete
+   or "repair" anything.
+3. **`INBOUND_FLOOD_DETECTION`.** Host-level only: detect and attribute
+   connection and resource exhaustion, and rate-limit locally through the
+   broker. **This is not DDoS protection in the volumetric sense.** A
+   flood that saturates the link upstream of the host cannot be stopped
+   by an agent on the host, and no wording in this project may suggest
+   otherwise. That defence belongs to the network provider.
+
+"AI-assisted attacks" is not a pack. It is a speed and volume assumption
+about the attacker, and it is answered by properties the design already
+requires: unattended containment in seconds, and no reliance on an
+operator being present. It adds one requirement to every pack above:
+detection must not depend on the attacker being slow or repetitive.
+
+**Benefits.** The register finally describes the goal. Deception gives
+high-confidence findings cheaply. File activity is reusable by other
+detections.
+
+**Costs.** Three new attack surfaces inside a security agent. A file
+sensor is high volume and will need the same honest-degradation rules as
+the audit pipe. Each pack needs a real counterpart per platform.
+
+**Risks, and the rule each one imposes.**
+
+- *A decoy becomes a foothold.* Decoy listeners run unprivileged, parse
+  nothing beyond what is needed to record the touch, and are fuzzed.
+- *Containment becomes the outage.* A ransomware false positive suspends
+  a legitimate backup or database. Suspension is reversible and
+  time-bounded like every broker action, and protected-process policy
+  applies.
+- *The flood pack is used against the host.* An attacker who can trigger
+  rate limits can deny service themselves. Limits are narrow, expire, and
+  never apply to the management path.
+- *Overclaiming.* Each capability is per-platform and per-profile; none
+  inherits another's status.
+
+**Verification rule added by the owner (2026-12-26).** Verification
+scripts are not trusted because they passed before. For every live or
+adversarial verification round, the checks are written fresh for that
+round and independently of the previous round's, and a check that a newer
+one fully supersedes is deleted rather than kept alongside it. This is
+applied to *probes and verification scripts*. It is deliberately **not**
+applied to the regression suite and the known-failure family tests:
+deleting those would remove the only guard against every defect in
+`docs/KNOWN_FAILURES.md` returning, which is the opposite of the intent.
+Their independence is tested by mutation, not by rewriting. The owner can
+overrule this reading.
+
+**Migration.** None; additive. Sequenced after the macOS tier of
+`NETWORK_TELEMETRY_INKERNEL`, which the owner asked to finish first, and
+not ahead of the Ubuntu release blockers.
+
+**Evidence.** None. This is a plan.

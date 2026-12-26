@@ -1906,3 +1906,37 @@ side of the pipe or the other.
 
 ADR-062 carries an addendum correcting its claim that `audit_ioctl.h` is
 absent from the SDK and recording `auditd`'s two load-bearing duties.
+
+### REF-MAC run 4: records flow; nothing attributed yet
+
+Artifact: `docs/evidence/v2-tel-01-refmac-probe-run4-class-table.json`.
+`NETWORK_TELEMETRY_INKERNEL` stays `NOT_RUN`.
+
+**VERIFIED on REF-MAC.** The kernel's event-to-class table was empty for
+all 11 events the adapter consumes; `A_SETCLASS` is permitted to root,
+reads back, and was restored; after loading it the pipe's insert count
+went from 0 to 14 and the trail grew to 3986 bytes (KF-120 confirmed).
+Loading the table is therefore part of provisioning this adapter on a
+host where `auditd` cannot run.
+
+**Not established.** One record decoded and three were refused, for
+reasons the run did not record. No connect record was seen and 0 of 20
+workloads were attributed. As root the probe's audit mask reads `0/0`,
+so the workloads may simply never have been selected; that is untested.
+
+**Corrections.** The claim that per-process preselection was ruled out is
+withdrawn (KF-121). A sensor that refused three records of four attested
+completeness (KF-122, fixed; `sensor.py` mutation 66 of 66 killed).
+
+**Run 5** sets the probe's own mask for `pc,nt` on its pid only, reports
+the mask as seen by itself, its parent and a child, tallies every record
+by event, counts how many workload pids appear in any record, and records
+the reason and header for each refused record.
+
+### Roadmap: ADR-063
+
+Deception, file activity with ransomware containment, and host-level
+inbound flood detection are registered `NOT_IMPLEMENTED`. No code exists
+for any of them. ADR-063 also records the owner's verification rule:
+probes and verification scripts are written fresh each round; the
+regression and known-failure suites are kept and tested by mutation.

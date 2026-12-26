@@ -614,6 +614,70 @@ class TestHonestyAboutLoss(object):
         finally:
             sensor.stop()
 
+    def test_an_undecodable_record_withdraws_the_attestation(self, harness):
+        """REF-MAC run 4: one record decoded, three refused, kernel
+        counters clean -- and the sensor attested completeness with an
+        empty blind spot. The kernel dropping nothing says nothing about
+        what the parser dropped (KF-122)."""
+        corrupt = bytearray(harness.CONNECT_OK)
+        corrupt[18] = 0x99
+        sensor = harness.make_sensor([harness.CONNECT_OK, bytes(corrupt)],
+                                     measurable_loss=True, drops=0)
+        try:
+            sensor.drain_all()
+            sensor.drain_all()
+            health = sensor.health()
+            assert health.stats.decode_errors == 1
+            assert health.attests_completeness is False, (
+                "a sensor that refused a record it received attested "
+                "that it had reported everything")
+            assert health.trustworthy_absence is False
+            assert "could not be decoded" in health.blind_spot
+        finally:
+            sensor.stop()
+
+    def test_a_clean_stream_still_attests(self, harness):
+        """The negative control for the test above."""
+        sensor = harness.make_sensor([harness.CONNECT_OK],
+                                     measurable_loss=True, drops=0)
+        try:
+            sensor.drain_all()
+            assert sensor.health().attests_completeness is True
+        finally:
+            sensor.stop()
+
+    def test_decode_failure_detail_excludes_the_record_body(self, harness):
+        """The diagnostic keeps the header and the reason, never the
+        payload: an undecodable record may be anyone's exec arguments."""
+        corrupt = bytearray(harness.CONNECT_OK)
+        corrupt[18] = 0x99
+        sensor = harness.make_sensor([bytes(corrupt)])
+        try:
+            sensor.drain_all()
+            failures = sensor._pipe.decode_failures
+            assert len(failures) == 1
+            assert "0x99" in failures[0]["reason"]
+            assert len(bytes.fromhex(failures[0]["header_hex"])) == 18
+            assert set(failures[0]) == {"reason", "bytes_available",
+                                        "header_hex"}
+        finally:
+            sensor.stop()
+
+    def test_decode_failure_detail_is_bounded(self, harness):
+        corrupt = bytearray(harness.CONNECT_OK)
+        corrupt[18] = 0x99
+        sensor = harness.make_sensor([])
+        try:
+            pipe = sensor._pipe
+            # One buffer per call: a malformed record ends its buffer, so
+            # forty failures need forty buffers.
+            for _ in range(40):
+                pipe._parse(bytes(corrupt), 100)
+            assert pipe.decode_errors == 40, "the count must not be capped"
+            assert len(pipe.decode_failures) == pipe.MAX_DECODE_FAILURES
+        finally:
+            sensor.stop()
+
     def test_a_malformed_record_is_counted_as_a_decode_error(self, harness):
         corrupt = bytearray(harness.CONNECT_OK)
         corrupt[18] = 0x99

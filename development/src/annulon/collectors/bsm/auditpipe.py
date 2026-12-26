@@ -224,6 +224,10 @@ class AuditPipe(object):
     #: see ``drain`` for why discarding would have been a defect.
     MAX_CARRY = MAX_RECORD_SIZE * 2
 
+    #: How many decode failures are kept for diagnosis. The count in
+    #: ``decode_errors`` is unbounded; only the detail is capped.
+    MAX_DECODE_FAILURES = 16
+
     def __init__(self, fd: int, *, owns_fd: bool = False) -> None:
         if isinstance(fd, bool) or not isinstance(fd, int):
             raise TypeError(f"fd must be an int, got {type(fd).__name__}")
@@ -247,6 +251,13 @@ class AuditPipe(object):
         #: away the one bit that distinguishes a bad constant from
         #: a closed door (KF-117).
         self.ioctl_errors: dict[str, str] = {}
+        #: Why recent records failed to decode: reason, record size and
+        #: the 18-byte header only. Bounded, and deliberately excludes
+        #: the body -- an undecodable record may be anybody's exec
+        #: arguments, and a diagnostic must not become a second copy of
+        #: the audit trail. Run 4 counted three failures out of four
+        #: records and could say nothing about any of them.
+        self.decode_failures: list[dict] = []
 
     # -- construction -------------------------------------------------
 
@@ -508,8 +519,14 @@ class AuditPipe(object):
                 record, offset = parse_record(buf, offset)
             except BsmTruncated:
                 return out, buf[offset:], "truncated"
-            except BsmParseError:
+            except BsmParseError as exc:
                 self.decode_errors += 1
+                if len(self.decode_failures) < self.MAX_DECODE_FAILURES:
+                    self.decode_failures.append({
+                        "reason": str(exc),
+                        "bytes_available": len(buf) - offset,
+                        "header_hex": buf[offset:offset + 18].hex(),
+                    })
                 return out, b"", "error"
             out.append(record)
         return out, b"", "complete"

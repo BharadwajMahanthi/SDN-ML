@@ -238,6 +238,46 @@
         "rollback is restricted to the version the installed release named; an unrecorded target refuses rather than permitting any older signed release (KF-58)",
         "the six substitution attacks are recorded in v2-rel-02-signed-install.json, which records no platform at all, so they cannot be attributed to a profile; REF-HOST rests on v2-rel-03, where one of the six (an untrusted signing key) was physically attempted"
       ]
+    },
+    {
+      "id": "DECEPTION_DECOYS",
+      "pack": "deception",
+      "status": "NOT_IMPLEMENTED",
+      "profiles": [],
+      "evidence": null,
+      "limitations": [
+        "ADR-063. No decoy credential, file or listener exists. Planned first of the three ADR-063 packs."
+      ]
+    },
+    {
+      "id": "FILE_ACTIVITY_TELEMETRY",
+      "pack": "host",
+      "status": "NOT_IMPLEMENTED",
+      "profiles": [],
+      "evidence": null,
+      "limitations": [
+        "ADR-063. No file-activity sensor exists on any platform. Prerequisite for ransomware detection."
+      ]
+    },
+    {
+      "id": "RANSOMWARE_CONTAINMENT",
+      "pack": "ransomware",
+      "status": "NOT_IMPLEMENTED",
+      "profiles": [],
+      "evidence": null,
+      "limitations": [
+        "ADR-063. Not started; depends on FILE_ACTIVITY_TELEMETRY, which does not exist."
+      ]
+    },
+    {
+      "id": "INBOUND_FLOOD_DETECTION",
+      "pack": "flood",
+      "status": "NOT_IMPLEMENTED",
+      "profiles": [],
+      "evidence": null,
+      "limitations": [
+        "ADR-063. Not started. Host-level exhaustion only when built; a volumetric DDoS upstream of the host is out of scope for a host agent."
+      ]
     }
   ]
 }
