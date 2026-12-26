@@ -43,6 +43,9 @@ REF_HOST = {"environment": {"profile": "REF-HOST/ubuntu-ec2-x86_64",
     # a nested phase carrying its own environment (v2-rel-03's soak).
     ({"soak": {"environment": {"kernel": "7.0.0-1012-aws",
                                "machine": "x86_64"}}}, {"REF-HOST"}),
+    # named at the top level by a device verifier (v2-tel-01).
+    ({"profile": "REF-MAC", "kernel": "27.2.0", "machine": "arm64"},
+     {"REF-MAC"}),
 ])
 def test_the_reader_handles_every_shape_in_use(document, expected):
     assert artifact_profiles(document) == expected
@@ -57,6 +60,28 @@ def test_an_artifact_recording_no_platform_supports_no_profile(document):
     must not be readable as having run anywhere -- `v2-rel-02` is exactly
     this, and three capabilities leaned on it for a profile claim."""
     assert artifact_profiles(document) == set()
+
+
+@pytest.mark.parametrize("document", [
+    # A Darwin kernel version and machine alone name no profile.
+    {"kernel": "27.2.0", "machine": "arm64"},
+    # The name has to be the artifact's own statement, not something
+    # found inside another field or structure.
+    {"profile": {"claimed": "REF-MAC"}}, {"profile": ["REF-MAC"]},
+    {"notes": ["compared against REF-MAC"]},
+    {"measurements": {"profile": "REF-MAC"}},
+])
+def test_ref_mac_is_only_read_from_the_artifacts_own_profile(document):
+    assert "REF-MAC" not in artifact_profiles(document)
+
+
+def test_a_mac_artifact_cannot_carry_a_linux_claim(tmp_path):
+    root = _repo(tmp_path, [
+        {"id": "C", "status": "SUPPORTED", "profiles": ["REF-MAC", "REF-VM"],
+         "evidence": "docs/evidence/mac.json"}],
+        {"mac.json": {"profile": "REF-MAC", "kernel": "27.2.0"}})
+    check = check_capability_profiles(root)
+    assert check.status == FAIL
 
 
 def test_the_reader_never_raises_on_odd_shapes():

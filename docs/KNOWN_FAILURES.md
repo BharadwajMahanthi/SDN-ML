@@ -3921,7 +3921,14 @@ outside it, where the filesystem should — and records the raw
 `tests/response/test_device_verifier_verdicts.py` (23 tests) feeds the
 verdict functions the recorded crash verbatim.
 
-**Status.** `an_unknown_uid_is_given_no_descriptor`: `NOT_RUN` on the
+**Resolved by device run 2** (2026-12-26,
+`docs/evidence/v2-tel-01-refmac-broker-verify.json`): inside the socket
+group the stranger recorded `connect: OK, granted: false, reason:
+unauthorized_caller`; outside it, `connect: EACCES`. Both are
+`VERIFIED` on REF-MAC. What follows is the status as it stood between
+the two runs.
+
+**Status after run 1.** `an_unknown_uid_is_given_no_descriptor`: `NOT_RUN` on the
 device. The broker's refusal of an unauthorized caller is
 `SUPPORTED_BY_STATIC_ANALYSIS` (unit tests, mutation 87/0/1 hung). The
 corrected role has not itself run as root: its first execution will be

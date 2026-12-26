@@ -551,3 +551,56 @@ recorded crash.
 **Not run.** The corrected stranger role as root; the whole verifier a
 second time; anything under load; anything on another macOS version or
 on Intel.
+
+## 2026-12-26 — second root run of the macOS device verifier; adapter promoted
+
+**Command (owner, as root):** the same as run 1, on the verifier as
+corrected in commit `41c781e`.
+**Artifact:** `docs/evidence/v2-tel-01-refmac-broker-verify.json`
+(Darwin 27.2.0, arm64; started 17:25:58Z, finished 17:26:13Z; exit 0).
+
+**Result:** 22 of 22 `VERIFIED`, no traceback. Checked against the
+artifact's measurements and not the printed lines, because run 1's
+printed lines were wrong once.
+
+| Question | Run 1 | Run 2 | Key (run 2) |
+|---|---|---|---|
+| Unknown uid, inside the socket group | prober crashed | `connect OK`, `granted false`, `unauthorized_caller` | `stranger_in_socket_group` |
+| Unknown uid, outside the socket group | not asked | `connect EACCES` | `stranger_outside_socket_group` |
+| Connections before the descriptor | 0 reported; how many were made was not recorded | 5 made, 5 connected, 0 reported | `early_connections` |
+| Short-lived processes attributed | 300 of 300 | 300 of 300 | `attribution` |
+| Wrong destination | 0 | 0 | `attribution` |
+| Kernel drops / truncations | 0 / 0 of 2489 inserted | 0 / 0 of 2513 inserted | `sensor.kernel_stats` |
+| First sweep, processes selected / refused | 729 / 0 | 713 / 0 | `broker_telemetry_status.last_sweep` |
+| Kernel state after stop equals before | yes | yes | `kernel_after_stop` |
+| Kernel state after kill + recovery equals before | yes | yes | `kernel_after_recovery` |
+
+**Arithmetic.** Each run alone: 0 misses in 300 → upper 95% bound
+1 − 0.05^(1/300) = 0.994%. Pooled, 0 in 600 → 1 − 0.05^(1/600) =
+0.498%. Pooling assumes the two runs sample the same conditions; they
+were 15 minutes apart on the same idle machine, so the pooled figure
+describes that machine idle and nothing wider. The paper should quote
+the per-run bound and state the pooled one as conditional.
+
+**What was promoted, and on what.** `NETWORK_TELEMETRY_INKERNEL`:
+adapter `darwin` `NOT_RUN` → `VERIFIED`; capability `NOT_RUN` →
+`SUPPORTED` for profile `REF-MAC` only. Linux and Windows remain
+`NOT_IMPLEMENTED`. The claim rests on run 2 because it is the only run
+in which every answer came from a measurement.
+
+**A governance change needed to make the claim checkable.**
+`tools/verify_all.py` compares each claimed profile with what the cited
+artifact says it ran on, and had no way to recognise REF-MAC: a Darwin
+kernel string is a bare version number. It now reads a top-level
+`profile` string. Tests hold the other direction: a kernel version
+alone names no profile, the name is not read from nested fields or
+notes, and a Mac artifact cannot carry a Linux profile claim.
+
+**Not measured — the list a reviewer should ask about.** Any load (the
+Linux overload result, 25 of 4,000, has no macOS counterpart); a
+process forked between two sweeps and exiting before the next one;
+trail rotation on the device; another macOS version; Intel; a
+non-loopback destination; behaviour when another audit consumer is
+already active (the broker refuses, tested offline only). The
+read-only descriptor's preselection ioctl (`OK` in both runs) is
+measured and unassessed.

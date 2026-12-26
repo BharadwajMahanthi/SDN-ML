@@ -32,8 +32,9 @@ way the agent will build it: a descriptor it did not open, through the
 public constructor.
 
 What this suite cannot show, stated so it is not inferred from a pass:
-nothing here reads ``/dev/auditpipe``. That is the live probe's job, and
-the capability is ``NOT_RUN`` until it has done it.
+nothing here reads ``/dev/auditpipe``. That is the device verifier's job
+(``infra/lab/refmac_broker_verify.py``, run as root on REF-MAC); the
+adapter's status rests on that run's artifact and not on this suite.
 """
 
 from __future__ import annotations

@@ -42,18 +42,22 @@
     {
       "id": "NETWORK_TELEMETRY_INKERNEL",
       "pack": "host",
-      "status": "NOT_RUN",
-      "profiles": [],
-      "evidence": null,
+      "status": "SUPPORTED",
+      "profiles": [
+        "REF-MAC"
+      ],
+      "evidence": "docs/evidence/v2-tel-01-refmac-broker-verify.json",
       "supersedes": "NETWORK_TELEMETRY_EBPF",
-      "$comment": "Renamed by ADR-062 from NETWORK_TELEMETRY_EBPF. eBPF is a Linux mechanism; the capability is the requirement -- bind a process identity to an outbound connection using a record the kernel emitted at the connect, with no subsequent read of mutable userland state. The status is deliberately unchanged by the rename: a macOS adapter now exists and passes a shared conformance suite against records Apple's own libbsm produced, but no live run on a real kernel has happened, so there is nothing to promote. Per-platform adapter status lives in annulon.collectors.inkernel.ADAPTERS.",
+      "$comment": "Renamed by ADR-062 from NETWORK_TELEMETRY_EBPF. eBPF is a Linux mechanism; the capability is the requirement -- bind a process identity to an outbound connection using a record the kernel emitted at the connect, with no subsequent read of mutable userland state. Promoted on 2026-12-26 for REF-MAC only, on the device verifier's second run; the claim is the macOS adapter's and carries nothing for Linux or Windows, which have no adapter. Per-platform adapter status lives in annulon.collectors.inkernel.ADAPTERS.",
       "adapters": {
-        "darwin": "NOT_RUN -- BSM kernel audit via /dev/auditpipe. REF-MAC run 6 (docs/evidence/v2-tel-01-refmac-probe-run6-attributed.json) measured the adapter on the device: 147 of 147 records read, none dropped or refused, and 20 of 20 short-lived plus the long-lived workload attributed for IPv4 loopback connects. Not promoted on that run because its own output showed two decoding defects, since fixed and not re-measured: outcomes (KF-124) and the IPv6 port (KF-107). Run 6 had the sensor running as root inside a lab probe. The product path now exists (ADR-065): the broker provisions kernel auditing and hands the core one read-only descriptor. That path is tested offline against a model of the kernel and, as an unprivileged user, against the real kernel's refusals; it has NOT run on the device as root, so the status is unchanged. Unmeasured and stated as hypotheses in ADR-065: setting another process's audit mask, whether the trail is necessary, and what a read-only pipe descriptor permits by ioctl. Broker-provisioned path, device run 1 on 2026-12-26 (docs/evidence/v2-tel-01-refmac-broker-verify-run1.json): 300 of 300 short-lived processes attributed, 0 missed, 0 wrong destination, host restored after stop and after kill; one answer in that run (unknown uid refused) was scored from a crashed prober and is NOT_RUN (KF-138). Status stays NOT_RUN until the corrected verifier has run clean.",
+        "darwin": "VERIFIED -- on REF-MAC only (Darwin 27.2.0, arm64, one device, idle), by the product's own broker run as root (docs/evidence/v2-tel-01-refmac-broker-verify.json, device run 2, 2026-12-26; 22 of 22 answers). BSM kernel audit via /dev/auditpipe: the broker provisions kernel auditing and hands the core one read-only descriptor (ADR-065). Measured: 300 of 300 short-lived processes attributed to the right destination, 0 missed (95% upper bound on the miss rate 0.994% under these conditions; run 1 gave the same 300 of 300); refused connects and the IPv6 port decoded correctly; kernel drops 0; the core's uid refused the device and every audit syscall; an unknown uid refused by the broker (unauthorized_caller) and, outside the socket group, by the filesystem; kernel audit state identical to the starting snapshot after a stop and after a kill followed by recovery. Run 1 printed one false VERIFIED from a crashed prober (KF-138), which is why the claim rests on run 2. Not measured: any load, any other macOS version, Intel, a sweep racing a fork, trail rotation on the device.",
         "linux": "NOT_IMPLEMENTED -- the tracefs tier remains the Linux mechanism and its attribution race is unclosed; V2-REL-01 measured 37 of 54 process starts unenrichable.",
         "win32": "NOT_IMPLEMENTED -- no Windows platform work exists."
       },
       "limitations": [
-        "no live run on any platform: the capability is implemented for macOS and measured nowhere, which is NOT_RUN and must not be rendered as PASS",
+        "measured on one Mac, idle, in two 15-second runs: the 300-of-300 result bounds the miss rate under those conditions and says nothing about load",
+        "the read-only descriptor still accepts the pipe's own preselection ioctl; the holder cannot change host audit state but can change what its own pipe selects (measured, not yet assessed against ADR-065)",
+        "the socket directory's group is set by the operator; the broker has no configuration for it",
         "the macOS adapter's attribution ceiling is CORRELATED, not INSTANCE_BOUND: AUT_SUBJECT32 carries no process start time, so a reused pid cannot be distinguished",
         "most AUE_CONNECT records carry AUT_SOCKINET32, which has no socket type, so transport is reported unknown rather than TCP",
         "reading /dev/auditpipe requires root; the broker opens it and passes a read-only descriptor so the core cannot reconfigure auditing (ADR-062)",

@@ -40,7 +40,7 @@ caller identity, authorization, traffic effect and recovery.
 | | Sensing | Caller identity | Enforcement and recovery |
 |---|---|---|---|
 | **Linux** | process and connect telemetry measured; 37 of 54 process starts lacked live enrichment; 25 of 4,000 attempts seen under forced overload (loss was reported) | `SO_PEERCRED`, tested | nftables, measured on the hosts above; the deadline is held by the kernel and was shown to expire with no Annulon process running, on one arm64 VM (ADR-066) |
-| **macOS** | kernel audit stream: 20 of 20 short-lived loopback processes attributed in one probe run; two decoders corrected since and not re-measured; the path through the broker is built and **not run on a device** | `LOCAL_PEERCRED`, tested | none: no packet-filter backend exists |
+| **macOS** | kernel audit stream through the broker, measured on one idle Mac (Darwin 27.2, arm64): 300 of 300 short-lived loopback processes attributed in each of two runs, host audit state restored after a stop and after a kill; not measured under load or on any other macOS version | `LOCAL_PEERCRED`, tested | none: no packet-filter backend exists |
 | **Windows** | none: ETW is a named candidate with no implementation | none | none |
 
 No comparison with other tools has been measured. `docs/CURRENT_STATE.md`,

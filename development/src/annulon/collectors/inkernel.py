@@ -91,7 +91,7 @@ ADAPTERS: dict[str, AdapterStatus] = {
         platform="darwin",
         mechanism="BSM kernel audit via /dev/auditpipe",
         module="annulon.collectors.bsm.sensor:BsmAuditSensor",
-        assurance=Assurance.NOT_RUN,
+        assurance=Assurance.VERIFIED,
         rationale=(
             "The only mechanism that supplies the requirement without an "
             "Apple-granted entitlement. EndpointSecurity has no TCP "

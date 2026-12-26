@@ -538,6 +538,10 @@ _PROFILE_MARKERS = {
     "REF-DEV": ("ref-dev", "linuxkit"),
     "REF-HOST": ("ref-host", "-aws"),
     "REF-VM": ("ref-vm", "ubuntu-lima"),
+    # No kernel string is distinctive here (Darwin reports a bare version
+    # number), so the artifact has to name the profile itself. The device
+    # verifiers that write it refuse to start anywhere but Darwin.
+    "REF-MAC": ("ref-mac",),
 }
 
 
@@ -563,6 +567,10 @@ def artifact_platform_text(document: dict) -> str:
     for key in ("kernel", "machine", "distribution"):
         if key in document:
             parts.append(str(document[key]))
+    # Named at the top level by the device verifiers (v2-tel-01). Only a
+    # string counts: a profile is a name, not a structure to search.
+    if isinstance(document.get("profile"), str):
+        parts.append(document["profile"])
     # A free-text map of what each phase ran on (v2-pkg-01).
     profiles = document.get("profiles")
     if isinstance(profiles, dict):

@@ -2221,3 +2221,23 @@ root.
 corrected verifier runs clean:
 
     sudo python3 <repo>/development/infra/lab/refmac_broker_verify.py
+
+### macOS device run 2 (2026-12-26) — in-kernel telemetry promoted on REF-MAC
+
+The corrected verifier ran clean as root: 22 of 22 answers, each traced
+to a measurement in `docs/evidence/v2-tel-01-refmac-broker-verify.json`.
+The unknown uid was refused by the broker (`unauthorized_caller`) from
+inside the socket group and by the filesystem (`EACCES`) from outside
+it. 300 of 300 short-lived processes attributed, as in run 1.
+
+`NETWORK_TELEMETRY_INKERNEL` is now `SUPPORTED` for `REF-MAC` only
+(adapter `darwin`: `VERIFIED`). Linux and Windows: `NOT_IMPLEMENTED`.
+
+**Scope.** One Mac, idle, two 15-second runs. `NOT_RUN`: load, a fork
+racing the sweep, trail rotation on the device, other macOS versions.
+Open items from the run: the broker has no setting for the socket
+directory's group; the read-only descriptor accepts the pipe's
+preselection ioctl (unassessed).
+
+**Next.** KF-132 (unprivileged Linux core), KF-137 (wire the real SDN
+adapter's probe replies).
