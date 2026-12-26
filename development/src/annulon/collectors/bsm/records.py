@@ -635,7 +635,17 @@ def _consume_token(reader: _Reader, token: int, record: AuditRecord) -> bool:
 
     if token == Token.SOCKINET128:
         family = reader.u16()
-        port = reader.u16()
+        # The one port in this format that is NOT big-endian on the
+        # wire, and this is measured, not inferred. The writer copies
+        # sin6_port -- already in network order -- through a host-order
+        # 16-bit store, so on a little-endian host the two bytes arrive
+        # reversed. libbsm does it (the golden fixture), and REF-MAC
+        # run 6 showed the kernel does too: a listener on port 61227
+        # was reported as 11247, which is 61227 with its bytes swapped
+        # (KF-107, resolved). Every Darwin architecture this adapter
+        # supports is little-endian. AUT_SOCKINET32 and AUT_SOCKET_EX
+        # do not have this property; run 6 read an IPv4 port correctly.
+        port = int.from_bytes(reader.raw(2), "little")
         record.socket_endpoint = SocketEndpoint(
             family=family, port=port, address=_address(reader.raw(16)),
             address_version=6)

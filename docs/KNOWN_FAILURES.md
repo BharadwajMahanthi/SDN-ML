@@ -3275,7 +3275,14 @@ states, not a sample of it.
 
 ### KF-124 — HYPOTHESIS: connect failures are numbered in BSM errnos, and the outcome table is keyed on Darwin's
 
-**Status: HYPOTHESIS.** Measured by REF-MAC run 5.
+**Status: CONFIRMED by REF-MAC run 6.** A connect to a closed port
+carried status 146; 22 non-blocking connects carried 150. Every outcome
+in that run read `other_error`. The table is now keyed on BSM numbers,
+each row checked against the measurement, Apple's header and libbsm.
+`ENETUNREACH` is left unmapped: header says 128, libbsm does not
+recognise 128, and it has not been measured. The old test used Darwin's
+numbers too, so it agreed with the code and with nothing else; it was
+deleted. Original text follows.
 
 **Observation.** The sensor maps a connect record's return status to an
 outcome with a table keyed on Darwin errno values: 61 refused, 60 timed
@@ -3372,3 +3379,29 @@ now asserted.
 itself: a check that cannot fail has not measured anything. The
 generalisation: any tool that infers "detected" from a failure must
 first prove the thing it runs succeeds undisturbed.
+
+### KF-107 — resolved: the IPv6 port in `AUT_SOCKINET128` arrives byte-reversed, from the kernel too
+
+**Resolved by.** REF-MAC run 6,
+`docs/evidence/v2-tel-01-refmac-probe-run6-attributed.json`.
+
+**Measurement.** A listener on port 61227 was reported as 11247, which
+is 61227 with its two bytes exchanged. The kernel's writer has the same
+property as libbsm's. IPv4 through `AUT_SOCKINET32` in the same run
+named the real listener port and is unaffected.
+
+**What was done while it was unknown, and why it was right.** The parser
+read the port big-endian like every other, the fixture recorded both
+readings and asserted neither, and a test forbade special-casing the
+token. Matching libbsm then would have been a guess that happened to be
+correct; it would have been recorded as verified on the strength of a
+library the adapter does not read from.
+
+**Fix.** The parser reads this one port reversed, with the measurement
+cited at the line. The fixture now asserts 443 and keeps the big-endian
+reading for the record. The tests that guarded the dispute are replaced
+by tests that compare the parser's assumption with the run 6 artifact,
+and that confirm the reversal is confined to this token.
+
+**Not re-measured.** The corrected parser has not yet read an IPv6
+connect record from the device.

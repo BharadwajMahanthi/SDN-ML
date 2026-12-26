@@ -88,19 +88,31 @@ _PROCESS_EVENTS = {
     AuditEvent.SETREUID: "host.process.credential_change",
 }
 
-#: errno values a connect can fail with, mapped to the contract's
-#: outcomes. A *failed* connect is still evidence of intent and is
-#: emitted, not filtered -- dropping it would be the §53 family.
+#: The status in a connect record's return token, mapped to the
+#: contract's outcomes. A *failed* connect is still evidence of intent
+#: and is emitted, not filtered -- dropping it would be the §53 family.
+#:
+#: **These are BSM error numbers, not Darwin's.** The kernel converts
+#: before it writes: REF-MAC run 6 connected to a closed port and the
+#: record carried 146, not ECONNREFUSED's 61; every non-blocking connect
+#: carried 150, not EINPROGRESS's 36. This table was keyed on Darwin's
+#: numbers until then, so every outcome on the device read OTHER_ERROR
+#: (KF-124). In BSM numbering 61 is ENODATA.
+#:
+#: An entry is here only if it was measured from the kernel (146, 150)
+#: or if Apple's header and Apple's library agree on it. ENETUNREACH is
+#: deliberately absent: the header says 128 and libbsm does not
+#: recognise 128, so its number on the wire is unknown and it falls to
+#: OTHER_ERROR until it is measured.
 _OUTCOMES = {
     0: ConnectionOutcome.ESTABLISHED,
-    35: ConnectionOutcome.PENDING,          # EAGAIN
-    36: ConnectionOutcome.PENDING,          # EINPROGRESS
-    60: ConnectionOutcome.TIMED_OUT,        # ETIMEDOUT
-    61: ConnectionOutcome.REFUSED,          # ECONNREFUSED
-    65: ConnectionOutcome.UNREACHABLE,      # EHOSTUNREACH
-    51: ConnectionOutcome.UNREACHABLE,      # ENETUNREACH
-    1: ConnectionOutcome.PERMISSION_DENIED,  # EPERM
-    13: ConnectionOutcome.PERMISSION_DENIED,  # EACCES
+    150: ConnectionOutcome.PENDING,            # BSM EINPROGRESS, measured
+    11: ConnectionOutcome.PENDING,             # BSM EAGAIN
+    146: ConnectionOutcome.REFUSED,            # BSM ECONNREFUSED, measured
+    145: ConnectionOutcome.TIMED_OUT,          # BSM ETIMEDOUT
+    148: ConnectionOutcome.UNREACHABLE,        # BSM EHOSTUNREACH
+    1: ConnectionOutcome.PERMISSION_DENIED,    # BSM EPERM
+    13: ConnectionOutcome.PERMISSION_DENIED,   # BSM EACCES
 }
 
 

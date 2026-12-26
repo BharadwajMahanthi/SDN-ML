@@ -1057,3 +1057,144 @@ class TestTheExtendedSocketToken(object):
         token[5:7] = struct.pack(">H", address_type)
         with pytest.raises(BsmParseError):
             parse_record(_frame(32, _SUBJECT + bytes(token) + _RETURN_OK))
+
+
+# ---------------------------------------------------------------------
+# Connect outcomes. The numbers come from three sources that are not
+# this adapter: a kernel measurement, Apple's header, Apple's library.
+# ---------------------------------------------------------------------
+
+_RUN6 = REPO / "docs" / "evidence" / "v2-tel-01-refmac-probe-run6-attributed.json"
+_ERRNO_HEADER = Path(
+    "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform"
+    "/Developer/SDKs/MacOSX.sdk/usr/include/bsm/audit_errno.h")
+
+# (BSM number, errno name, outcome). The first generation of this table's
+# test used Darwin's numbers -- 61, 60, 65 -- which is what the adapter
+# also used, so the test and the code agreed with each other and with
+# nothing else. Every row here is checked against something external.
+OUTCOME_ROWS = [
+    (150, "EINPROGRESS", ConnectionOutcome.PENDING),
+    (11, "EAGAIN", ConnectionOutcome.PENDING),
+    (146, "ECONNREFUSED", ConnectionOutcome.REFUSED),
+    (145, "ETIMEDOUT", ConnectionOutcome.TIMED_OUT),
+    (148, "EHOSTUNREACH", ConnectionOutcome.UNREACHABLE),
+    (1, "EPERM", ConnectionOutcome.PERMISSION_DENIED),
+    (13, "EACCES", ConnectionOutcome.PERMISSION_DENIED),
+]
+
+
+def _connect_with_status(status: int) -> bytes:
+    """A connect record whose return token carries ``status``, built
+    from libbsm's subject and socket tokens. The return token is one
+    status byte and a 32-bit value, as libbsm's own fixtures show."""
+    assert _TOKENS["return32_ok"] == bytes([0x27, 0]) + struct.pack(">I", 0)
+    returned = bytes([0x27, status]) + struct.pack(">I", 0xFFFFFFFF)
+    return _frame(32, _SUBJECT + _TOKENS["sockinet32"] + returned)
+
+
+@on_darwin
+class TestConnectOutcomes(object):
+
+    def _outcome(self, kernel, status):
+        sensor = kernel.attach()
+        try:
+            kernel.write_raw(_connect_with_status(status))
+            (observation,) = sensor.drain_all().observations
+            return observation
+        finally:
+            sensor.stop()
+
+    @pytest.mark.parametrize("status,name,expected", OUTCOME_ROWS)
+    def test_each_status_maps_to_its_outcome(self, kernel, status, name,
+                                             expected):
+        observation = self._outcome(kernel, status)
+        assert observation.outcome is expected, name
+        assert observation.errno == status
+
+    def test_success_carries_no_error(self, kernel):
+        observation = self._outcome(kernel, 0)
+        assert observation.outcome is ConnectionOutcome.ESTABLISHED
+        assert observation.errno is None
+
+    def test_every_other_status_is_an_error_and_never_established(
+            self, kernel):
+        """All 256 values of the status byte. An unknown failure must
+        not read as a successful connection, and must not borrow a
+        specific meaning it was not given."""
+        known = {row[0] for row in OUTCOME_ROWS} | {0}
+        sensor = kernel.attach()
+        try:
+            for status in range(256):
+                if status in known:
+                    continue
+                kernel.write_raw(_connect_with_status(status))
+                (observation,) = sensor.drain_all().observations
+                assert observation.outcome is ConnectionOutcome.OTHER_ERROR, (
+                    f"status {status} was given a specific meaning")
+        finally:
+            sensor.stop()
+
+    @pytest.mark.parametrize("darwin_number,name", [
+        (61, "ECONNREFUSED"), (60, "ETIMEDOUT"), (65, "EHOSTUNREACH"),
+        (36, "EINPROGRESS"), (35, "EAGAIN"), (51, "ENETUNREACH")])
+    def test_darwin_numbers_are_not_read_as_their_darwin_meaning(
+            self, kernel, darwin_number, name):
+        """The defect itself (KF-124). 61 on the wire is BSM's ENODATA,
+        not a refused connection."""
+        observation = self._outcome(kernel, darwin_number)
+        assert observation.outcome is ConnectionOutcome.OTHER_ERROR, name
+
+    def test_the_kernel_measurement_agrees(self):
+        """Run 6: a connect to a closed port, and what the kernel wrote."""
+        measured = json.loads(_RUN6.read_text())
+        refused = measured["questions"]["kf_124_refused_connect_status"]
+        assert refused["raw_status_in_record"] == [146]
+        assert refused["kernel_writes_bsm_numbering"] is True
+        assert set(measured["connect_status_tally"]) == {"146", "150"}
+        rows = {row[0]: row[2] for row in OUTCOME_ROWS}
+        assert rows[146] is ConnectionOutcome.REFUSED
+        assert rows[150] is ConnectionOutcome.PENDING
+
+    @pytest.mark.parametrize("status,name,_expected", OUTCOME_ROWS)
+    def test_apples_library_agrees(self, status, name, _expected):
+        """libbsm converts each BSM number back to the errno we name."""
+        import ctypes
+        import ctypes.util
+        import errno as errno_module
+
+        lib = ctypes.CDLL(ctypes.util.find_library("bsm"))
+        lib.au_bsm_to_errno.argtypes = [ctypes.c_ubyte,
+                                        ctypes.POINTER(ctypes.c_int)]
+        local = ctypes.c_int(-1)
+        assert lib.au_bsm_to_errno(status, ctypes.byref(local)) == 0, name
+        assert local.value == getattr(errno_module, name)
+
+    @pytest.mark.parametrize("status,name,_expected", OUTCOME_ROWS)
+    def test_apples_header_agrees(self, status, name, _expected):
+        if not _ERRNO_HEADER.exists():
+            pytest.skip(f"NOT_RUN: {_ERRNO_HEADER} absent on this host")
+        import re
+
+        match = re.search(rf"#define\s+BSM_ERRNO_{name}\s+(\d+)",
+                          _ERRNO_HEADER.read_text())
+        assert match and int(match.group(1)) == status
+
+    def test_network_unreachable_is_left_unmapped_on_purpose(self, kernel):
+        """Header and library disagree about ENETUNREACH, and it has not
+        been measured. Until it is, the adapter does not claim to know
+        it. If this fails because someone mapped 128, the measurement
+        that justifies it must be cited here."""
+        assert self._outcome(kernel, 128).outcome is (
+            ConnectionOutcome.OTHER_ERROR)
+
+    def test_a_connect_with_no_return_token_is_not_called_established(
+            self, kernel):
+        """No result in the record means no result to report."""
+        sensor = kernel.attach()
+        try:
+            kernel.write_raw(_frame(32, _SUBJECT + _TOKENS["sockinet32"]))
+            (observation,) = sensor.drain_all().observations
+            assert observation.outcome is ConnectionOutcome.OTHER_ERROR
+        finally:
+            sensor.stop()

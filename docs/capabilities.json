@@ -48,7 +48,7 @@
       "supersedes": "NETWORK_TELEMETRY_EBPF",
       "$comment": "Renamed by ADR-062 from NETWORK_TELEMETRY_EBPF. eBPF is a Linux mechanism; the capability is the requirement -- bind a process identity to an outbound connection using a record the kernel emitted at the connect, with no subsequent read of mutable userland state. The status is deliberately unchanged by the rename: a macOS adapter now exists and passes a shared conformance suite against records Apple's own libbsm produced, but no live run on a real kernel has happened, so there is nothing to promote. Per-platform adapter status lives in annulon.collectors.inkernel.ADAPTERS.",
       "adapters": {
-        "darwin": "NOT_RUN -- BSM kernel audit via /dev/auditpipe. Parser, device reader and sensor implemented and tested offline against libbsm-generated fixtures. Live on REF-MAC (runs 1-4): auditing can be enabled by root without auditd or an entitlement, the header-quoted ioctl numbers are answered by the kernel, and records are delivered once the event-to-class table is loaded. NOT established: no connect record has been decoded and no workload has been attributed, so this is not a measurement of the capability.",
+        "darwin": "NOT_RUN -- BSM kernel audit via /dev/auditpipe. REF-MAC run 6 (docs/evidence/v2-tel-01-refmac-probe-run6-attributed.json) measured the adapter on the device: 147 of 147 records read, none dropped or refused, and 20 of 20 short-lived plus the long-lived workload attributed for IPv4 loopback connects. Not promoted on that run because its own output showed two decoding defects, since fixed and not re-measured: outcomes (KF-124) and the IPv6 port (KF-107). Also outstanding: the sensor ran as root inside the probe; the broker descriptor handover of ADR-062 is not implemented.",
         "linux": "NOT_IMPLEMENTED -- the tracefs tier remains the Linux mechanism and its attribution race is unclosed; V2-REL-01 measured 37 of 54 process starts unenrichable.",
         "win32": "NOT_IMPLEMENTED -- no Windows platform work exists."
       },
@@ -59,8 +59,10 @@
         "reading /dev/auditpipe requires root; the broker opens it and passes a read-only descriptor so the core cannot reconfigure auditing (ADR-062)",
         "the kernel drop counter sits behind an ioctl absent from the public macOS SDK; where it cannot be read, loss is unknown rather than zero and the sensor refuses to attest completeness",
         "enabling kernel auditing is a global, reversible host provisioning step, performed outside the core and not silently",
-        "IPv6 destination ports are unconfirmed: libbsm omits a byte-order conversion there that it applies elsewhere (KF-107)",
-        "Apple has signalled the audit subsystem is deprecated; there is no com.apple.auditd launchd job on Darwin 27"
+        "Apple has signalled the audit subsystem is deprecated; there is no com.apple.auditd launchd job on Darwin 27",
+        "a non-blocking connect is reported as pending; the record is the syscall's return, not the connection's eventual fate",
+        "connect records carry no socket type, so transport is unknown rather than assumed TCP",
+        "provisioning (event-to-class table, audit mask, trail) is done by the probe today; no product component performs it"
       ]
     },
     {

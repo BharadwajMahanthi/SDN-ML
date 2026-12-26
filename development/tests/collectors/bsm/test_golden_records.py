@@ -126,17 +126,6 @@ class TestTokensDecodeAsAppleEncodedThem(object):
         if "record_path" in expect:
             assert record.path == expect["record_path"], name
 
-        disputed = expect.get("port_disputed")
-        if disputed is not None:
-            assert endpoint is not None, name
-            assert endpoint.port == disputed["big_endian"], (
-                f"{name}: the parser reads every port big-endian, which is "
-                "what the format specifies; this fixture exists to record "
-                "that libbsm's writer disagrees for this one token")
-            assert endpoint.port != disputed["intended"], (
-                "if these now agree, libbsm was fixed or the fixture was "
-                "regenerated differently -- re-read KF-107 before "
-                "changing the parser")
         if "texts" in expect:
             assert list(record.texts) == expect["texts"], name
         if "exec_args" in expect:
@@ -230,46 +219,56 @@ class TestWholeRecordsDecodeAsAppleFramedThem(object):
             "family -- filtering a finding class to control noise")
 
 
-class TestTheDisputedPortByteOrder(object):
-    """KF-107: libbsm and the format specification disagree, and only the
-    kernel can arbitrate.
+class TestTheIPv6PortByteOrder(object):
+    """KF-107, resolved by measurement.
 
-    ``au_to_sock_inet32`` and ``au_to_socket_ex`` emit ports that read
-    correctly big-endian. ``au_to_sock_inet128`` does not -- it copies
-    ``sin6_port`` with no conversion. BSM is a network-byte-order format,
-    so big-endian is the specified reading and that is what the parser
-    does.
+    libbsm writes the port of ``AUT_SOCKINET128`` with its bytes
+    reversed relative to every other socket token. While only libbsm
+    said so, this class asserted the *dispute* and forbade the parser
+    from special-casing the token, because the kernel has its own writer
+    and matching a userland library would have been a guess.
 
-    This matters because libbsm is a *userland* writer and the kernel
-    writes records from its own implementation. Matching libbsm here
-    would mean shipping a parser tuned to a library we do not read from,
-    and calling IPv6 destination ports verified on that basis. The
-    address is unambiguous either way; the port is not, and it stays
-    marked unresolved until a real kernel IPv6 connect record is
-    captured.
+    REF-MAC run 6 captured a kernel record: a listener on port 61227 was
+    reported as 11247. The kernel agrees with libbsm. The parser now
+    reads this one port reversed, and these tests hold it to the
+    measurement rather than to the library.
     """
 
-    def test_ipv4_and_ipv6_ports_are_read_the_same_way(self):
-        """The parser must not special-case one token to paper over the
-        disagreement. A conditional byte-swap keyed on token type would
-        make the suite green and the semantics unknowable."""
-        import inspect
+    RUN6 = (Path(__file__).resolve().parents[4] / "docs" / "evidence"
+            / "v2-tel-01-refmac-probe-run6-attributed.json")
 
-        from annulon.collectors.bsm import records as mod
+    def test_the_measurement_says_what_the_parser_assumes(self):
+        """The claim and its evidence, compared (§55). If the artifact
+        is ever replaced by one that says otherwise, this fails."""
+        measured = json.loads(self.RUN6.read_text())[
+            "questions"]["kf_107_ipv6_port"]
+        listener = measured["listener_port"]
+        (reported,) = measured["ports_reported"]
+        assert measured["byte_swapped_matches"] is True
+        assert measured["big_endian_matches"] is False
+        swapped = int.from_bytes(listener.to_bytes(2, "big"), "little")
+        assert reported == swapped != listener
 
-        source = inspect.getsource(mod._consume_token)
-        assert "byteswap" not in source.lower()
-        assert "[::-1]" not in source, (
-            "a reversed slice in the port path would be an undocumented "
-            "byte-order special case")
-
-    def test_the_dispute_is_recorded_not_resolved(self):
+    def test_libbsm_and_the_kernel_agree(self):
         case = next(c for c in TOKEN_CASES if c["name"] == "sockinet128")
-        disputed = case["expect"]["port_disputed"]
-        assert disputed["big_endian"] != disputed["intended"], (
-            "the fixture should still demonstrate the disagreement")
-        assert "port" not in case["expect"], (
-            "asserting a port here would encode a guess as a measurement")
+        expect = case["expect"]
+        assert expect["port"] == 443
+        assert expect["port_if_read_big_endian"] == int.from_bytes(
+            (443).to_bytes(2, "little"), "big")
+
+    def test_only_this_token_is_read_reversed(self):
+        """The reversal belongs to one token. IPv4 and the extended
+        socket token are big-endian, and run 6 read an IPv4 port
+        correctly through the unreversed path."""
+        for name, port in (("sockinet32", 8080), ("socket_ex_ipv4", 9000),
+                           ("socket_ex_ipv6", 9001)):
+            case = next(c for c in TOKEN_CASES if c["name"] == name)
+            assert case["expect"]["port"] == port
+        measured = json.loads(self.RUN6.read_text())
+        listener = measured["positive_control"]["destination"]
+        assert all(o["remote"] == listener
+                   for o in measured["sample_observations"]), (
+            "run 6's IPv4 observations should name the real listener")
 
     def test_the_ipv6_address_is_unambiguous(self):
         """Whatever the port, the address decodes identically -- so an

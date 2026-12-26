@@ -257,22 +257,20 @@ def build(lib) -> list[dict]:
     sa6 = sockaddr_in6(28, socket.AF_INET6, socket.htons(443), 0,
                        (ctypes.c_ubyte * 16)(*socket.inet_pton(
                            socket.AF_INET6, "2001:db8::dead:beef")), 0)
-    # The port here is deliberately NOT asserted. libbsm's
-    # au_to_sock_inet128 copies sin6_port without the byte-order
-    # conversion that au_to_sock_inet32 and au_to_socket_ex both apply, so
-    # for port 443 it emits 0xbb01 where every other socket token would
-    # emit 0x01bb. libbsm is userland; the kernel writes its own records
-    # from audit_bsm.c. Encoding either reading as "expected" would be
-    # asserting a guess, so the address is asserted (unambiguous) and the
-    # port is recorded as disputed until a real kernel IPv6 connect record
-    # settles it. See KF-107.
+    # KF-107, resolved. libbsm's au_to_sock_inet128 copies sin6_port
+    # without the byte-order conversion that au_to_sock_inet32 and
+    # au_to_socket_ex apply, so for port 443 it emits 0xbb01 where the
+    # others would emit 0x01bb. This fixture used to record that as a
+    # dispute and assert no port, because libbsm is userland and the
+    # kernel has its own writer. REF-MAC run 6 measured the kernel: a
+    # listener on 61227 was reported as 11247, the same reversal. So the
+    # port is now asserted, and the big-endian reading is kept so the
+    # history is in the fixture and not only in a document.
     token("sockinet128", lib.au_to_sock_inet128(ctypes.byref(sa6)),
-          {"token": 0x81, "address": "2001:db8::dead:beef",
-           "port_disputed": {"big_endian": 47873, "byte_swapped": 443,
-                             "intended": 443}},
-          "libbsm omits the port byte-order conversion here that it "
-          "applies to sock_inet32 and socket_ex; unresolved until a "
-          "kernel record arbitrates (KF-107)")
+          {"token": 0x81, "address": "2001:db8::dead:beef", "port": 443,
+           "port_if_read_big_endian": 47873},
+          "the port's two bytes arrive reversed on a little-endian host; "
+          "measured from the kernel in REF-MAC run 6 (KF-107)")
 
     sun = sockaddr_un(106, socket.AF_UNIX, b"/var/run/annulon.sock")
     token("sockunix", lib.au_to_sock_unix(ctypes.byref(sun)),

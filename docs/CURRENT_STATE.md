@@ -2024,3 +2024,50 @@ tracked files only, so a new file is first scanned after it is
 committed. The note was reworded; the rule was not widened. The
 pre-commit blind spot is unfixed and recorded here: new files should be
 staged and scanned before the commit, not after.
+
+### REF-MAC run 6: short-lived processes attributed on the device
+
+Artifact: `docs/evidence/v2-tel-01-refmac-probe-run6-attributed.json`.
+
+**Measured.** The kernel inserted 147 records; the adapter read 147,
+refused none, and the kernel reported no drops or truncations. 23
+connect observations: 20 short-lived workloads, one long-lived, one to a
+closed port, one over IPv6. **20 of 20 short-lived workloads and the
+long-lived one were attributed**, each from a single kernel record with
+no userland lookup. The Linux tracefs tier measured 37 of 54 process
+starts unenrichable on the same question (V2-REL-01). Runs 3 to 5 are
+the negative controls: the same workloads, 0 attributed, for three
+different measured reasons.
+
+**Two defects the same run exposed, both fixed, neither re-measured.**
+
+- KF-124, confirmed. The kernel numbers connect errors in BSM form: 146
+  for refused, 150 for in progress. Every outcome in run 6 read
+  `other_error`. The table is re-keyed and each row is checked against
+  the measurement, Apple's header and libbsm.
+- KF-107, resolved. The IPv6 port arrives byte-reversed from the kernel
+  as it does from libbsm. The parser now reverses that one port.
+
+In both cases the test that existed agreed with the code and with
+nothing external, and was deleted and replaced.
+
+**Why `NETWORK_TELEMETRY_INKERNEL` is still `NOT_RUN`.** The run that
+shows attribution also shows two wrong fields, and the corrected adapter
+has not read the device. Promotion waits for a run with the corrected
+adapter, under a verifier written fresh for it (ADR-063). Limits of what
+run 6 covers: one host, loopback destinations, n = 20, the sensor
+running as root inside the probe.
+
+**What the tier cannot say, now measured.** A non-blocking connect is
+recorded as in progress; the record is the syscall's return and the
+connection's eventual fate is not in it. Connect records carry no socket
+type, so transport is reported unknown.
+
+Mutation after these changes: `sensor.py` 66 of 66; `records.py` 89 of
+92; `auditpipe.py` 36 of 38; survivors are the five already named.
+
+**Next construction step.** The probe now holds knowledge the product
+needs and does not have: loading the event-to-class table, setting the
+audit mask, attaching a trail, and restoring all of it. That belongs in
+the privileged broker with the descriptor handover of ADR-062. Building
+it there also makes the verifier small enough to rewrite safely.

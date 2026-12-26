@@ -30,26 +30,41 @@
     "auditpipe_ioctl_numbers_correct": true,
     "drop_counter_readable": true,
     "records_arrive": true,
-    "connect_records_arrive": false,
-    "short_lived_attributed": "0 of 20",
-    "long_lived_attributed": false,
+    "connect_records_arrive": true,
+    "short_lived_attributed": "20 of 20",
+    "long_lived_attributed": true,
     "note": "short-lived workloads connect and _exit immediately. On the Linux tracefs tier these carry no uid because the process is gone before /proc can be read: V2-REL-01 measured 37 of 54 starts unenrichable. Reported separately from the long-lived case so 'the easy one worked' cannot read as success.",
-    "kf_107_ipv6_port": "NOT_RUN: no IPv6 connect record was captured",
-    "kf_124_refused_connect_status": "NOT_RUN: no connect record for the refused workload"
+    "kf_107_ipv6_port": {
+      "listener_port": 61227,
+      "ports_reported": [
+        11247
+      ],
+      "big_endian_matches": false,
+      "byte_swapped_matches": true,
+      "verdict": "byte-swapped: the kernel agrees with libbsm and the parser must change"
+    },
+    "kf_124_refused_connect_status": {
+      "raw_status_in_record": [
+        146
+      ],
+      "darwin_errno_ECONNREFUSED": 61,
+      "bsm_errno_ECONNREFUSED": 146,
+      "kernel_writes_bsm_numbering": true
+    }
   },
   "measurements": {
-    "records_read": 2,
-    "process_events": 1,
-    "connect_observations": 0,
-    "decode_errors": 1,
+    "records_read": 147,
+    "process_events": 98,
+    "connect_observations": 23,
+    "decode_errors": 0,
     "partial_tails": 0,
     "backpressure_events": 0,
-    "attests_completeness": false,
-    "trustworthy_absence": false,
-    "blind_spot": "1 audit record(s) were received and could not be decoded, so events reached this sensor that it did not report",
+    "attests_completeness": true,
+    "trustworthy_absence": true,
+    "blind_spot": "",
     "kernel_stats_at_end": {
-      "inserts": 141,
-      "reads": 1,
+      "inserts": 147,
+      "reads": 7,
       "drops": 0,
       "truncates": 0,
       "queue_length": 0,
@@ -58,9 +73,9 @@
       "stream_is_live": true
     },
     "stream_is_live": true,
-    "trail_bytes": 45160,
+    "trail_bytes": 47324,
     "short_lived_workloads": 20,
-    "short_lived_attributed": 0
+    "short_lived_attributed": 20
   },
   "limitations": [
     "11 of 11 events this adapter consumes were mapped to class 0 in the kernel at start -- the table auditd would have loaded was empty. An adapter that does not load it itself reads nothing on a host where auditd cannot run, while every health check passes."
@@ -185,7 +200,7 @@
   "process_mask": {
     "self_before": {
       "errno": "OK",
-      "pid": 33498,
+      "pid": 34675,
       "auid": 501,
       "success": 0,
       "failure": 0,
@@ -193,7 +208,7 @@
     },
     "parent_before": {
       "errno": "OK",
-      "pid": 33497,
+      "pid": 34674,
       "auid": 501,
       "success": 0,
       "failure": 0,
@@ -207,7 +222,7 @@
     "set": "OK",
     "self_after": {
       "errno": "OK",
-      "pid": 33498,
+      "pid": 34675,
       "auid": 501,
       "success": 384,
       "failure": 384,
@@ -215,7 +230,7 @@
     },
     "parent_after": {
       "errno": "OK",
-      "pid": 33497,
+      "pid": 34674,
       "auid": 501,
       "success": 0,
       "failure": 0,
@@ -233,7 +248,7 @@
   },
   "auditctl": {
     "errno": "OK",
-    "trail": "/var/audit/annulon-probe/20261226144508.not_terminated",
+    "trail": "/var/audit/annulon-probe/20261226152908.not_terminated",
     "trail_file_created": true,
     "note": "attaching a trail vnode is what sets the kernel's audit_enabled flag; A_SETCOND alone does not (KF-113). The kernel opens the path without O_CREAT, so the file is created here first (KF-115). The trail is written here, never to the system default location, and is truncated and deleted on exit."
   },
@@ -583,26 +598,77 @@
     }
   },
   "positive_control": {
-    "destination": "127.0.0.1:59607",
+    "destination": "127.0.0.1:61203",
     "reachable": true,
     "note": "a real listener. A connect to an unroutable address cannot fail and therefore measures nothing; V2-REL-01 made that mistake with TEST-NET-3."
   },
   "records_by_event": {
-    "2": 1,
-    "183": 1
+    "1": 23,
+    "2": 23,
+    "23": 23,
+    "32": 23,
+    "183": 26,
+    "200": 2,
+    "43190": 27
   },
   "subjects": {
-    "distinct_pids_seen": 1,
+    "distinct_pids_seen": 27,
     "workload_pids": 21,
-    "workload_pids_seen_in_any_record": 0
+    "workload_pids_seen_in_any_record": 21
   },
-  "decode_failures": [
+  "decode_failures": [],
+  "connect_status_tally": {
+    "146": 1,
+    "150": 22
+  },
+  "sample_observations": [
     {
-      "reason": "unknown token id 0x21 (at offset 737)",
-      "bytes_available": 44797,
-      "header_hex": "14000002120b001700006b2f859c000001d4"
+      "pid": 34738,
+      "confidence": "correlated",
+      "remote": "127.0.0.1:61203",
+      "transport": "other",
+      "outcome": "other_error",
+      "destination_semantic": "application_requested_pre_nat"
+    },
+    {
+      "pid": 34739,
+      "confidence": "correlated",
+      "remote": "127.0.0.1:61203",
+      "transport": "other",
+      "outcome": "other_error",
+      "destination_semantic": "application_requested_pre_nat"
+    },
+    {
+      "pid": 34740,
+      "confidence": "correlated",
+      "remote": "127.0.0.1:61203",
+      "transport": "other",
+      "outcome": "other_error",
+      "destination_semantic": "application_requested_pre_nat"
+    },
+    {
+      "pid": 34741,
+      "confidence": "correlated",
+      "remote": "127.0.0.1:61203",
+      "transport": "other",
+      "outcome": "other_error",
+      "destination_semantic": "application_requested_pre_nat"
+    },
+    {
+      "pid": 34742,
+      "confidence": "correlated",
+      "remote": "127.0.0.1:61203",
+      "transport": "other",
+      "outcome": "other_error",
+      "destination_semantic": "application_requested_pre_nat"
+    },
+    {
+      "pid": 34743,
+      "confidence": "correlated",
+      "remote": "127.0.0.1:61203",
+      "transport": "other",
+      "outcome": "other_error",
+      "destination_semantic": "application_requested_pre_nat"
     }
-  ],
-  "connect_status_tally": {},
-  "sample_observations": []
+  ]
 }

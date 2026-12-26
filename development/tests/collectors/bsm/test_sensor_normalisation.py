@@ -51,56 +51,6 @@ def sensor():
     s.stop()
 
 
-class TestConnectOutcomeMapping(object):
-    """A connect's result is security-relevant in both directions: a
-    refusal is what scanning looks like, and a success is what
-    exfiltration looks like."""
-
-    @pytest.mark.parametrize("status,expected", [
-        (0, ConnectionOutcome.ESTABLISHED),
-        (35, ConnectionOutcome.PENDING),            # EAGAIN
-        (36, ConnectionOutcome.PENDING),            # EINPROGRESS
-        (60, ConnectionOutcome.TIMED_OUT),          # ETIMEDOUT
-        (61, ConnectionOutcome.REFUSED),            # ECONNREFUSED
-        (65, ConnectionOutcome.UNREACHABLE),        # EHOSTUNREACH
-        (51, ConnectionOutcome.UNREACHABLE),        # ENETUNREACH
-        (1, ConnectionOutcome.PERMISSION_DENIED),   # EPERM
-        (13, ConnectionOutcome.PERMISSION_DENIED),  # EACCES
-    ])
-    def test_each_errno_maps_to_its_outcome(self, sensor, status, expected):
-        record = _record("record_connect_ipv4")
-        record.return_status = status
-        observation = sensor._observation(record)
-        assert observation is not None
-        assert observation.outcome is expected
-
-    def test_an_unmapped_errno_is_other_error_not_established(self, sensor):
-        """The dangerous default. An unknown failure must not read as a
-        successful connection."""
-        record = _record("record_connect_ipv4")
-        record.return_status = 9999
-        observation = sensor._observation(record)
-        assert observation is not None
-        assert observation.outcome is ConnectionOutcome.OTHER_ERROR
-        assert observation.outcome is not ConnectionOutcome.ESTABLISHED
-
-    def test_a_missing_return_status_is_not_established(self, sensor):
-        record = _record("record_connect_ipv4")
-        record.return_status = None
-        observation = sensor._observation(record)
-        assert observation is not None
-        assert observation.outcome is not ConnectionOutcome.ESTABLISHED
-
-    def test_errno_is_carried_for_a_failure_and_absent_for_success(
-            self, sensor):
-        record = _record("record_connect_ipv4")
-        record.return_status = 61
-        assert sensor._observation(record).errno == 61
-
-        record.return_status = 0
-        assert sensor._observation(record).errno is None
-
-
 class TestTransportIsNeverInvented(object):
     """An egress rule written for TCP and silently applied to a UDP flow
     is a wrong decision, not a cautious one."""

@@ -113,7 +113,12 @@ ADAPTERS: dict[str, AdapterStatus] = {
             "provisioning step performed outside the core",
             "Apple has signalled the audit subsystem is deprecated; there "
             "is no com.apple.auditd launchd job on Darwin 27",
-            "IPv6 destination ports are unconfirmed (KF-107)",
+            "a non-blocking connect is reported as pending: the record "
+            "is the syscall's return, not the connection's eventual fate",
+            "connect records carry no socket type, so transport is "
+            "reported as unknown rather than assumed to be TCP",
+            "the wire number for ENETUNREACH is unmeasured and maps to "
+            "a generic error (KF-124)",
         ),
     ),
     "linux": AdapterStatus(
