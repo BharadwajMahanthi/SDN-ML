@@ -430,3 +430,60 @@ control; what it lacked was a verdict that *required* it.
 anchored-pattern catch in my own code). Three were in code written
 today, six predated it, four were in tests, tooling or lab scripts. Of
 the thirteen, the passing of a newly written test found none.
+
+---
+
+## 2026-12-26 — expiry that survives the broker (ADR-066, KF-136)
+
+**Question.** If the privileged broker is down when a restriction's
+deadline passes, does the restriction end?
+
+**Before.** No. The deadline was a number in a rule comment that only
+the broker read.
+
+**Feasibility, measured before any code.** On the VM's kernel, a set
+element with a 6-second timeout blocked a uid, left another uid
+unaffected, and was gone ten seconds later with no process having
+touched the packet filter. Element comments were accepted.
+
+**Design that fell out of the constraints.** One shared set of uids
+cannot represent two restrictions on the same uid with different
+destinations or deadlines. One set per action can, and leaves the
+ownership rule (a rule is ours only if its comment proves it) untouched.
+
+**Experiment.** Treatment: a process applies an 8-second restriction
+through the product's backend and exits; from then on no process of
+ours exists. Control: the same restriction written the previous way.
+Observation in both arms is an independent prober, once a second, with
+a second uid probing the same address and port as the liveness control.
+
+| seconds after the watch began | 1.6 | 4.1 | 6.7 | 7.7 | 8.8 | … | 14.0 |
+|---|---|---|---|---|---|---|---|
+| treatment, workload | timeout | timeout | timeout | open | open | open | open |
+
+| seconds after the watch began | 1.6 | 4.1 | 6.7 | 9.2 | 11.8 | 14.3 |
+|---|---|---|---|---|---|---|
+| control, workload | timeout | timeout | timeout | timeout | timeout | timeout |
+
+The watch begins roughly two to three seconds after the restriction is
+applied (one probe pair takes that long when the workload's probe has
+to time out), so the first open sample at 7.7 s is past the 8-second
+deadline measured from application, and the kernel reported 7 s
+remaining at the moment of application. The resolution of this run is
+about one second; it shows the restriction ended at the deadline to
+within that, not more finely.
+
+**What the control is for.** Without it, "access came back" could mean
+the rule never worked, or something else removed it. The control arm
+used the same host, service, prober and duration, and stayed blocked.
+The difference between the arms is the mechanism and nothing else.
+
+**Limits.** One kernel, one architecture, one run of each arm. A sample
+of one says the mechanism works here; it says nothing about how often
+it would fail.
+
+**Side result: mutation on a module nobody had measured.** The
+enforcement backend had 30 surviving mutants against its own tests,
+including the removal of the destination and port matches — which would
+turn a narrow restriction into a block on everything the uid sends.
+The code was right; the tests would not have noticed it going wrong.

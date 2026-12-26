@@ -1,0 +1,225 @@
+{
+  "address": "192.168.5.15",
+  "adr": "ADR-066",
+  "after_cleanup": {
+    "bystander": "OPEN",
+    "workload": "OPEN"
+  },
+  "answers": {
+    "access_returned_after_the_deadline_with_nothing_running": true,
+    "control_the_old_mechanism_did_not_end_by_itself": true,
+    "it_did_not_end_early": true,
+    "no_annulon_process_existed_across_the_deadline": true,
+    "no_probe_failed_to_answer": true,
+    "the_host_was_left_reachable": true,
+    "the_product_tidied_what_the_kernel_left": true,
+    "the_restriction_took_effect_and_was_scoped": true,
+    "the_service_was_reachable_before": true
+  },
+  "control": {
+    "after_deadline": {
+      "bystander": "OPEN",
+      "workload": "TIMEOUT"
+    },
+    "annulon_processes_at_end": [],
+    "during": {
+      "bystander": "OPEN",
+      "workload": "TIMEOUT"
+    },
+    "samples": [
+      {
+        "bystander": "OPEN",
+        "t": 1.6,
+        "workload": "TIMEOUT"
+      },
+      {
+        "bystander": "OPEN",
+        "t": 4.1,
+        "workload": "TIMEOUT"
+      },
+      {
+        "bystander": "OPEN",
+        "t": 6.7,
+        "workload": "TIMEOUT"
+      },
+      {
+        "bystander": "OPEN",
+        "t": 9.2,
+        "workload": "TIMEOUT"
+      },
+      {
+        "bystander": "OPEN",
+        "t": 11.8,
+        "workload": "TIMEOUT"
+      },
+      {
+        "bystander": "OPEN",
+        "t": 14.3,
+        "workload": "TIMEOUT"
+      }
+    ]
+  },
+  "experiment": "refvm_expiry_outage_verify",
+  "kernel": "6.8.0-147-generic",
+  "lifetime_seconds": 8,
+  "machine": "aarch64",
+  "nft": "nftables v1.0.9 (Old Doc Yak #3)",
+  "port": 9995,
+  "started_at": "2026-12-26T14:19:46.611473+00:00",
+  "treatment": {
+    "after_deadline": {
+      "bystander": "OPEN",
+      "workload": "OPEN"
+    },
+    "annulon_processes_after_apply": [],
+    "annulon_processes_at_end": [],
+    "apply": "applied | handle 3; coverage=ipv4_only; kernel-held deadline in 7s",
+    "baseline": {
+      "bystander": "OPEN",
+      "workload": "OPEN"
+    },
+    "during": {
+      "bystander": "OPEN",
+      "workload": "TIMEOUT"
+    },
+    "first_open_sample_at_seconds": 7.7,
+    "samples": [
+      {
+        "bystander": "OPEN",
+        "t": 1.6,
+        "workload": "TIMEOUT"
+      },
+      {
+        "bystander": "OPEN",
+        "t": 4.1,
+        "workload": "TIMEOUT"
+      },
+      {
+        "bystander": "OPEN",
+        "t": 6.7,
+        "workload": "TIMEOUT"
+      },
+      {
+        "bystander": "OPEN",
+        "t": 7.7,
+        "workload": "OPEN"
+      },
+      {
+        "bystander": "OPEN",
+        "t": 8.8,
+        "workload": "OPEN"
+      },
+      {
+        "bystander": "OPEN",
+        "t": 9.8,
+        "workload": "OPEN"
+      },
+      {
+        "bystander": "OPEN",
+        "t": 10.8,
+        "workload": "OPEN"
+      },
+      {
+        "bystander": "OPEN",
+        "t": 11.9,
+        "workload": "OPEN"
+      },
+      {
+        "bystander": "OPEN",
+        "t": 12.9,
+        "workload": "OPEN"
+      },
+      {
+        "bystander": "OPEN",
+        "t": 14.0,
+        "workload": "OPEN"
+      }
+    ],
+    "table_after_deadline": [
+      {
+        "table": {
+          "family": "inet",
+          "handle": 4,
+          "name": "annulon"
+        }
+      },
+      {
+        "set": {
+          "family": "inet",
+          "flags": [
+            "timeout"
+          ],
+          "handle": 2,
+          "name": "xf9a6c125f53d75bd1c54df14",
+          "table": "annulon",
+          "type": "uid"
+        }
+      },
+      {
+        "chain": {
+          "family": "inet",
+          "handle": 1,
+          "hook": "output",
+          "name": "egress",
+          "policy": "accept",
+          "prio": 0,
+          "table": "annulon",
+          "type": "filter"
+        }
+      },
+      {
+        "rule": {
+          "chain": "egress",
+          "comment": "annulon;v=1;a=req-0e0e0e0e0e0e;u=501;x=1798294794",
+          "expr": [
+            {
+              "match": {
+                "left": {
+                  "meta": {
+                    "key": "skuid"
+                  }
+                },
+                "op": "==",
+                "right": "@xf9a6c125f53d75bd1c54df14"
+              }
+            },
+            {
+              "match": {
+                "left": {
+                  "payload": {
+                    "field": "daddr",
+                    "protocol": "ip"
+                  }
+                },
+                "op": "==",
+                "right": "192.168.5.15"
+              }
+            },
+            {
+              "match": {
+                "left": {
+                  "payload": {
+                    "field": "dport",
+                    "protocol": "tcp"
+                  }
+                },
+                "op": "==",
+                "right": 9995
+              }
+            },
+            {
+              "drop": null
+            }
+          ],
+          "family": "inet",
+          "handle": 3,
+          "table": "annulon"
+        }
+      }
+    ],
+    "table_after_tidy": [],
+    "tidy": "ended_in_kernel ['req-0e0e0e0e0e0e']\nreleased"
+  },
+  "verdict": "VERIFIED",
+  "workload_uid": 501
+}

@@ -3791,11 +3791,27 @@ time-bounded". Time-bounded is conditional on the broker's liveness.
 An attacker who can keep the broker down — KF-127 was one way — can
 turn a restriction on a service into a lasting outage.
 
-**Not done.** Kernel-side expiry: an nftables set with per-element
-timeouts, matched by a single rule, so the kernel drops the element
-when the time passes whether or not the broker exists. This changes
-the enforcement backend and its verifier, needs an ADR, and needs a run
-on a real kernel. `NOT_IMPLEMENTED`.
+**Fixed for Linux nftables (ADR-066), verified on one profile.** Each
+action's uid is an element with a lifetime in a set of its own; the
+kernel removes it at the deadline. In REF-VM, with no Annulon process
+alive, access returned after the deadline, and the previous mechanism —
+run as the control — did not release. Evidence:
+`docs/evidence/v2-exp-01-refvm-expiry-outage.json`.
+
+**Still true.** Only that one kernel and architecture has been run. On
+macOS and Windows there is no enforcement backend at all, so the
+requirement has nothing to be met by yet.
+
+**What the mutation pass on the backend then showed.** `nftables.py`
+had 30 surviving mutants against its own test file, most of them in
+code older than this change. Among them: the destination match and the
+port match could each be deleted from a rule without a test failing —
+a restriction broader than policy authorized — and `find` could return
+*any* owned rule rather than the one for the action asked about. None
+was a defect in the code; all were things the suite would not have
+caught had someone introduced one. Tests were added; the backend is
+now at 119 of 121, the two remaining being a redundant ownership check
+behind `find` and a comparison whose two forms return the same value.
 
 ### KF-135 — the string `"false"` enabled containment proposals
 
@@ -3831,3 +3847,37 @@ the family, not the four instances.
 **Not covered.** String-valued settings (`host_id`, paths) are still
 passed through `str()`. A number where a path is expected becomes a
 strange path, not a security decision; noted, not changed.
+
+
+### KF-137 — the SDN host-hijack check is wired to the test double and not to the real controller adapter
+
+**Reported by** the Codex review session on 2026-12-26 and confirmed
+here by search: `SdnGuardApp.observe_probe_reply`
+(`sdnguard/controller/app.py`) is called by tests that use
+`FakeAdapter` and by nothing in `development/src`. The real OS-Ken
+adapter never delivers a probe reply to it.
+
+**Consequence.** The detection logic for a host claiming a new location
+— send a probe to the old location, and treat a reply as evidence the
+original host is still there — exists and is unit-tested, and cannot
+fire on a real network. This is exactly what AGENTS.md forbids claiming
+on: a capability shown only through a test double. The retained
+OpenFlow run (`p6of01-20260920T081147Z`) recorded 6 host observations,
+0 movements, 0 probes and 0 findings: it demonstrated visibility and
+never exercised hijacking.
+
+**Status.** `SDN_TOPOLOGY_DETECTION` is recorded as `REPORTED`; nothing
+about host-location hijacking on a real datapath may be claimed.
+`NOT_RUN` for real probe-reply correlation.
+
+**Not done.** Wire the adapter's packet-in path to
+`observe_probe_reply`, add it to the adapter conformance suite so the
+fake and the real adapter are held to the same behaviour, and run a
+legitimate move and a spoofed move on the existing OVS topology.
+
+**A related caution.** A userspace network emulator was built the same
+day (`development/infra/local/netlab`, uncommitted, another session's
+work). It generates real protocol frames between simulated stacks. By
+this project's own rule it is a development aid: a result obtained on
+it is not evidence about a kernel, a switch or a host, and no
+capability may be claimed on the strength of one.

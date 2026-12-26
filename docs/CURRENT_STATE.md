@@ -2165,7 +2165,7 @@ accurate.
 | 04 | service unit named an executable the package does not install | fixed; regression test added; unit **not started on a host** | KF-133 |
 | 05 | string `"false"` enabled proposals | fixed and tested, all four flags and every number | KF-135 |
 | 06 | missing probe output read as blocked; socket errors share a label | fixed; re-run in REF-VM with verdict `VERIFIED` for the chain, and the prober's four answers exercised as controls there; the failing verdict branches are untested | KF-134 |
-| 07 | expiry depends on the broker | **open**; decision recorded | KF-136, ADR-066 |
+| 07 | expiry depends on the broker | fixed for Linux nftables; verified in REF-VM with the old mechanism as the negative control; one profile only | KF-136, ADR-066 |
 
 The review's correction on KF-127 was right and was settled by
 measurement: single-request exhaustion is refuted on both platforms.
@@ -2177,7 +2177,30 @@ identity or enforcement. macOS has no enforcement backend.
 
 **Next, in order.** (1) The owner runs the macOS verifier as root.
 (2) Start the installed service units on a clean VM (the chain script
-itself was re-run in REF-VM on 2026-12-26). (3) ADR-066 on Linux, with the
-outage-past-deadline run and its negative control. (4) A Linux
+itself was re-run in REF-VM on 2026-12-26). (3) Repeat the ADR-066 outage run on every other Linux profile for
+which time-bounded containment is claimed. (4) A Linux
 telemetry stream behind `TelemetrySource`, so the VM run can use an
 unprivileged core (KF-132).
+
+### V2-EXP-01: a restriction's deadline is held by the kernel (ADR-066)
+
+**Measured in REF-VM** (Ubuntu, kernel 6.8.0-147, arm64, nft 1.0.9),
+`docs/evidence/v2-exp-01-refvm-expiry-outage.json`, verdict `VERIFIED`:
+
+| | new backend | previous mechanism (control) |
+|---|---|---|
+| restriction applied, then every Annulon process gone | workload `TIMEOUT`, bystander `OPEN` | workload `TIMEOUT`, bystander `OPEN` |
+| past the 8-second deadline, nothing running | workload `OPEN` | workload still `TIMEOUT` |
+| what the kernel left | an inert rule and an empty set, removed by the product in a fresh process | the rule, still dropping |
+
+The chain through the shipped CLIs was re-run on the new backend:
+`VERIFIED`. Offline: the backend's suite went from 30 to 101 tests;
+mutation 119 killed, 2 survived (both equivalent, named in KF-136).
+
+**Scope of the claim.** Linux nftables, that kernel, that architecture.
+Not re-run on x86_64. No enforcement backend exists on macOS or
+Windows.
+
+**Also recorded today:** KF-137 — the SDN host-hijack check reaches
+only the test double; the real OS-Ken adapter never delivers a probe
+reply. Reported by the Codex session, confirmed by search.

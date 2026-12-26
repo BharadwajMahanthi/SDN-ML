@@ -1730,9 +1730,22 @@ stays `NOT_RUN`.
 
 ## ADR-066 — a restriction's deadline is enforced by the kernel, not only by the broker
 
-**Status**: accepted as a decision; **not implemented**. Recorded now
-because the external review of 2026-12-26 asked for the decision to be
-written down before the code (finding 07, KF-136).
+**Status**: accepted and **implemented for Linux nftables**, verified
+on one profile (REF-VM, kernel 6.8.0-147 arm64, nft 1.0.9) on
+2026-12-26. Written down before the code, as the external review of
+that date asked (finding 07, KF-136).
+
+**As built — one difference from the proposal below.** The proposal
+describes one long-lived rule and one shared set. Restrictions on the
+same uid can carry different destinations, ports and deadlines, which a
+set keyed on uid alone cannot express. So each action gets its *own*
+set, named by a hash of the action id and holding one element — the uid
+with the action's remaining lifetime — and its own rule matching the
+uid through that set. Set, element and rule are added in one
+transaction. When the kernel drops the element the rule matches
+nothing; the inert rule and empty set are removed by the next release
+or reconcile. Ownership is still decided from the rule's comment, so
+nothing about what may be deleted changed.
 
 **Problem.** "Time-bounded" is one of the three words the response
 boundary is sold on. Today the deadline is a number in a rule comment
@@ -1794,4 +1807,20 @@ running. The same run with the *current* backend as the negative
 control, which must show access not returning. Both on every Linux
 profile for which time-bounded containment is claimed.
 
-**Evidence today.** None. `NOT_IMPLEMENTED`.
+**Evidence.** `docs/evidence/v2-exp-01-refvm-expiry-outage.json`,
+verdict `VERIFIED`. A process applied an 8-second restriction with the
+product's backend and exited; no Annulon process existed from then on.
+An independent prober saw the workload time out, the bystander stay
+open, and access return after the deadline. The control — the same
+restriction written the way the backend wrote it before this ADR — was
+still blocking six seconds past its deadline. A fresh process then used
+the product to remove what the kernel had left, and the table ended
+empty. The full chain through the shipped CLIs was re-run on the new
+backend with verdict `VERIFIED`.
+
+**Not evidenced.** Any other distribution, kernel or architecture
+(Ubuntu x86_64 on EC2 is frozen under ADR-061 and was not re-run). A
+clock step during a restriction. An early release that fails. A broker
+that is down past the deadline *and then restarts*: the tidy step was
+run by a fresh process using the same code path, not by a restarted
+broker.

@@ -31,13 +31,16 @@ account and meaningless for a shared one.
 from __future__ import annotations
 
 import enum
+import hashlib
 import json
+import math
 import os
 import re
 import shutil
 import subprocess
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from typing import Callable
 
 from annulon.response.contract import ActionRequest, ActionType
 from annulon.response.enforcement import (
@@ -65,6 +68,22 @@ _MAX_OUTPUT_BYTES = 4 * 1024 * 1024
 #: Everything that may appear in a comment we write. Anything else means the
 #: value never came from a validated contract field.
 _COMMENT_SAFE = re.compile(r"\A[A-Za-z0-9._:=;-]+\Z")
+
+
+#: The longest lifetime handed to the kernel for one element, in seconds.
+#: Broker policy caps a restriction far below this; it is here so that a
+#: wrong deadline cannot become a restriction lasting years.
+MAX_KERNEL_TIMEOUT_SECONDS = 7 * 24 * 3600
+
+
+def _set_name(action_id: str) -> str:
+    """The name of the set that holds one action's deadline.
+
+    Derived by hashing, never by embedding the id: a set name has its own
+    character rules, and the id is already carried, readable, in the
+    rule's comment. Twenty-four hex digits of SHA-256.
+    """
+    return "x" + hashlib.sha256(action_id.encode("utf-8")).hexdigest()[:24]
 
 
 class NftablesUnavailable(EnforcementError):
@@ -126,6 +145,22 @@ class RuleRecord:
     uid: int | None = None
     expires_at: datetime | None = None
     comment: str = ""
+    #: Whether the rule matches through a set, so that the kernel holds
+    #: the deadline (ADR-066). False for a rule written before that.
+    kernel_deadline: bool = False
+    #: Seconds the kernel says remain. ``None`` when the element is gone:
+    #: for a kernel-deadline rule that means the restriction has already
+    #: ended, whatever this process believes.
+    kernel_remaining: int | None = None
+
+    @property
+    def restricting(self) -> bool:
+        """Is this rule still stopping traffic, as far as the kernel says?
+
+        A rule written the old way restricts for as long as it exists. A
+        kernel-deadline rule restricts only while its element does.
+        """
+        return (not self.kernel_deadline) or self.kernel_remaining is not None
 
     @property
     def resource(self) -> OwnedResource:
@@ -188,9 +223,14 @@ class NftablesEnforcer:
     backend_id = "nftables"
 
     def __init__(self, *, binary: str | None = None,
-                 timeout: float = _COMMAND_TIMEOUT) -> None:
+                 timeout: float = _COMMAND_TIMEOUT,
+                 clock: Callable[[], datetime] | None = None) -> None:
         self._binary = binary or self._locate()
         self._timeout = timeout
+        #: Only used to turn a deadline into a remaining lifetime for the
+        #: kernel. Injectable because a deadline computed on one clock
+        #: and a lifetime on another would disagree in tests.
+        self._clock = clock or _now
 
     @staticmethod
     def _locate() -> str:
@@ -279,6 +319,21 @@ class NftablesEnforcer:
             raise EnforcementError("this backend scopes by uid; the target "
                                    "does not carry one")
         comment = _build_comment(request.request_id, uid, expires_at)
+        # The kernel is given the deadline, as a lifetime (ADR-066). Until
+        # this, the deadline was a number in a comment that only this
+        # process ever read, so a broker that stayed down kept the
+        # restriction up (KF-136). Rounded up: a restriction may outlive
+        # its deadline by under a second, never end before it.
+        lifetime = math.ceil((expires_at - self._clock()).total_seconds())
+        if lifetime < 1:
+            raise EnforcementError(
+                "the restriction's deadline has already passed; nothing "
+                "was applied")
+        if lifetime > MAX_KERNEL_TIMEOUT_SECONDS:
+            raise EnforcementError(
+                f"a lifetime of {lifetime}s exceeds the "
+                f"{MAX_KERNEL_TIMEOUT_SECONDS}s this backend will hand the "
+                f"kernel")
         self.ensure_structure()
 
         coverage = coverage_for(request.destination_cidr)
@@ -290,9 +345,15 @@ class NftablesEnforcer:
                 existing.resource, EnforcementOutcome.APPLIED,
                 f"rule already present; coverage={coverage.value}", _now())
 
+        # The rule matches the uid through a set holding exactly that uid,
+        # and the element carries the lifetime. When the kernel drops the
+        # element the rule matches nothing: the restriction has ended, and
+        # no process had to be alive for that to happen. The rule and the
+        # empty set that remain are inert, and are tidied by release.
+        deadline_set = _set_name(request.request_id)
         expressions: list[dict] = [
             {"match": {"op": "==", "left": {"meta": {"key": "skuid"}},
-                       "right": uid}}]
+                       "right": "@" + deadline_set}}]
         if request.destination_cidr:
             expressions.append(_destination_match(request.destination_cidr))
         if request.destination_port is not None:
@@ -302,9 +363,23 @@ class NftablesEnforcer:
         expressions.append({"drop": None})
 
         try:
-            self._apply_json([{"add": {"rule": {
-                "family": TABLE_FAMILY, "table": TABLE_NAME, "chain": CHAIN_NAME,
-                "comment": comment, "expr": expressions}}}])
+            # One transaction: the set, its element and the rule appear
+            # together or not at all. A rule without its element would
+            # restrict nothing; an element without its rule would be
+            # residue nobody owns.
+            self._apply_json([
+                {"add": {"set": {
+                    "family": TABLE_FAMILY, "table": TABLE_NAME,
+                    "name": deadline_set, "type": "uid",
+                    "flags": ["timeout"]}}},
+                {"add": {"element": {
+                    "family": TABLE_FAMILY, "table": TABLE_NAME,
+                    "name": deadline_set,
+                    "elem": [{"elem": {"val": uid, "timeout": lifetime}}]}}},
+                {"add": {"rule": {
+                    "family": TABLE_FAMILY, "table": TABLE_NAME,
+                    "chain": CHAIN_NAME,
+                    "comment": comment, "expr": expressions}}}])
         except EnforcementError:
             # The add may have partially landed. Ask the kernel rather than
             # assuming; an unverified failure that actually created a rule is
@@ -322,9 +397,18 @@ class NftablesEnforcer:
                 OwnedResource(self.backend_id, _identifier(request.request_id)),
                 EnforcementOutcome.UNCERTAIN,
                 "nft reported success but no rule is visible", _now())
+        if not record.restricting:
+            # The rule is there and its element is not. Either the kernel
+            # refused the element or it has already expired; either way
+            # nothing is being restricted and "applied" would be false.
+            return EnforcementResult(
+                record.resource, EnforcementOutcome.UNCERTAIN,
+                "the rule is present but the kernel holds no element for "
+                "it, so nothing is restricted", _now())
         return EnforcementResult(
             record.resource, EnforcementOutcome.APPLIED,
-            f"handle {record.handle}; coverage={coverage.value}", _now())
+            f"handle {record.handle}; coverage={coverage.value}; "
+            f"kernel-held deadline in {record.kernel_remaining}s", _now())
 
     def release(self, resource: OwnedResource) -> EnforcementResult:
         """Remove exactly one rule, identified by its own ownership comment.
@@ -353,11 +437,24 @@ class NftablesEnforcer:
             raise EnforcementError(
                 f"refusing to delete a rule whose ownership is "
                 f"{record.ownership.value}")
-        self._apply_json([{"delete": {"rule": {
+        commands: list[dict] = [{"delete": {"rule": {
             "family": TABLE_FAMILY, "table": TABLE_NAME, "chain": CHAIN_NAME,
-            "handle": record.handle}}}])
+            "handle": record.handle}}}]
+        deadline_set = _set_name(action_id)
+        if record.kernel_deadline and deadline_set in self._sets():
+            # After the rule, in the same transaction: a set cannot be
+            # removed while a rule refers to it. Only the set whose name
+            # is derived from this action, and only because the rule we
+            # proved we own referred to it.
+            commands.append({"delete": {"set": {
+                "family": TABLE_FAMILY, "table": TABLE_NAME,
+                "name": deadline_set}}})
+        self._apply_json(commands)
         if self.find(action_id) is not None:
             raise EnforcementError("the rule is still present after deletion")
+        if record.kernel_deadline and deadline_set in self._sets():
+            raise EnforcementError(
+                "the rule was removed but its deadline set is still present")
         return EnforcementResult(resource, EnforcementOutcome.RELEASED,
                                  f"handle {record.handle} removed", _now())
 
@@ -369,9 +466,57 @@ class NftablesEnforcer:
 
     # -- inspection --------------------------------------------------------
 
+    def _sets(self, listing: list[dict] | None = None) -> dict[str, dict]:
+        """Sets in Annulon's table, by name, as the kernel reports them."""
+        found: dict[str, dict] = {}
+        for item in (self._list_table() if listing is None else listing):
+            entry = item.get("set") if isinstance(item, dict) else None
+            if isinstance(entry, dict) and isinstance(entry.get("name"), str):
+                found[entry["name"]] = entry
+        return found
+
+    @staticmethod
+    def _remaining(entry: dict, uid: int | None) -> int | None:
+        """Seconds the kernel reports for ``uid`` in a deadline set, or
+        ``None`` when there is no such element. Trusts nothing about the
+        listing's shape."""
+        elements = entry.get("elem")
+        if not isinstance(elements, list):
+            return None
+        for element in elements:
+            inner = element.get("elem") if isinstance(element, dict) else None
+            if not isinstance(inner, dict) or inner.get("val") != uid \
+                    or isinstance(uid, bool) or uid is None:
+                continue
+            expires = inner.get("expires", inner.get("timeout"))
+            if isinstance(expires, int) and not isinstance(expires, bool) \
+                    and expires > 0:
+                return expires
+            return 0            # present; lifetime zero or unreadable
+        return None
+
+    @staticmethod
+    def _references(rule: dict, set_name: str) -> bool:
+        """Does this rule match the socket uid through exactly this set?"""
+        expressions = rule.get("expr")
+        if not isinstance(expressions, list):
+            return False
+        for expression in expressions:
+            match = expression.get("match") if isinstance(expression, dict) \
+                else None
+            if not isinstance(match, dict):
+                continue
+            left = match.get("left")
+            if isinstance(left, dict) and left.get("meta") == {"key": "skuid"} \
+                    and match.get("right") == "@" + set_name:
+                return True
+        return False
+
     def rules(self) -> tuple[RuleRecord, ...]:
         records: list[RuleRecord] = []
-        for item in self._list_table():
+        listing = self._list_table()
+        sets = self._sets(listing)
+        for item in listing:
             rule = item.get("rule") if isinstance(item, dict) else None
             if not isinstance(rule, dict) or rule.get("chain") != CHAIN_NAME:
                 continue
@@ -381,8 +526,16 @@ class NftablesEnforcer:
             comment = rule.get("comment", "")
             action_id, uid, expires = _parse_comment(comment)
             ownership = Ownership.OWNED if action_id else Ownership.UNKNOWN
-            records.append(RuleRecord(handle, ownership, action_id, uid,
-                                      expires, comment if isinstance(comment, str) else ""))
+            kernel_deadline, remaining = False, None
+            if action_id:
+                name = _set_name(action_id)
+                kernel_deadline = self._references(rule, name)
+                if kernel_deadline and name in sets:
+                    remaining = self._remaining(sets[name], uid)
+            records.append(RuleRecord(
+                handle, ownership, action_id, uid, expires,
+                comment if isinstance(comment, str) else "",
+                kernel_deadline, remaining))
         return tuple(records)
 
     def find(self, action_id: str) -> RuleRecord | None:
@@ -414,6 +567,20 @@ class NftablesEnforcer:
             "table": f"{TABLE_FAMILY} {TABLE_NAME}",
             "owned": [r.action_id for r in records if r.ownership is Ownership.OWNED],
             "unknown": [r.handle for r in records if r.ownership is Ownership.UNKNOWN],
+            # Owned rules whose element the kernel has already dropped:
+            # the restriction is over and only the inert rule remains.
+            "ended_in_kernel": [r.action_id for r in records
+                                if r.ownership is Ownership.OWNED
+                                and not r.restricting],
+            # Rules from before ADR-066, whose deadline only this process
+            # enforces.
+            "broker_held_deadline": [r.action_id for r in records
+                                     if r.ownership is Ownership.OWNED
+                                     and not r.kernel_deadline],
+            "expiry": "held by the kernel: each restriction's uid is an "
+                      "element with a lifetime, and the kernel removes it "
+                      "when the time passes whether or not the broker is "
+                      "running (ADR-066)",
             "scoping": "meta skuid -- the uid owning the sending socket. "
                        "Precise for a dedicated service account; meaningless "
                        "for a uid shared by several workloads. Measured: an "
