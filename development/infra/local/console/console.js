@@ -95,6 +95,10 @@ const mobileBrand = $(".brand svg").cloneNode(true);
 mobileBrand.querySelector("linearGradient").id = "mobile-brand";
 mobileBrand.querySelector("path").setAttribute("fill", "url(#mobile-brand)");
 $(".crumb").prepend(mobileBrand);
+$("#labmode").innerHTML = ico("lock", 14) + "Isolated";
+$("#labnav").innerHTML = groups.Network.filter((id) => id !== "lab")
+  .map(navLink)
+  .join("");
 $("#skip").onclick = (e) => {
   e.preventDefault();
   view.focus();
@@ -387,7 +391,7 @@ function render() {
     location.hash = "overview";
     return;
   }
-  $("#category").textContent = groupOf(p);
+  $("#category").textContent = p === "lab" ? "Annulon" : groupOf(p);
   $("#section").innerHTML = ico("arrow", 13) + pages[p];
   document.title = pages[p] + " · Annulon";
   document.querySelectorAll("nav .navitem").forEach((a) => {
@@ -397,6 +401,7 @@ function render() {
     else a.removeAttribute("aria-current");
   });
   networkView.stop();
+  studioView.stop();
   document.body.dataset.page = p;
   if (p === "overview") overview();
   if (p === "runs") run ? detail(run) : directory(false);

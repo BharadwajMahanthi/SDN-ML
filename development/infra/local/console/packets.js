@@ -44,8 +44,11 @@ function packetPanel(root, decode) {
     row.setAttribute("aria-current", "true");
     const hex = p.hex.match(/../g) || [],
       lines = [];
-    for (let k = 0; k < hex.length; k += 16) {
-      const group = hex.slice(k, k + 16);
+    // Keep offset, hexadecimal bytes and printable data on the same line.
+    const groupSize =
+      root.clientWidth < 378 ? 4 : root.clientWidth < 605 ? 8 : 16;
+    for (let k = 0; k < hex.length; k += groupSize) {
+      const group = hex.slice(k, k + groupSize);
       const ascii = group
         .map((b) => {
           const n = parseInt(b, 16);
@@ -55,7 +58,7 @@ function packetPanel(root, decode) {
       lines.push(
         k.toString(16).padStart(5, "0") +
           "   " +
-          group.join(" ").padEnd(48) +
+          group.join(" ").padEnd(groupSize * 3) +
           "  " +
           ascii,
       );

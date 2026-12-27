@@ -2326,3 +2326,16 @@ results about simulated stacks on a virtual clock, not about any kernel
 or switch, and nothing in `capabilities.json` rests on them. Physical
 capture on the Mac is `BLOCKED` (the OS denied BPF on en0) and was not
 worked around.
+
+### Netlab interface · NETLAB-UX · 2026-12-27
+
+The console opens Routed VLANs. Use **Ping** and pick two hosts or
+configure an experiment under **Traffic**. Selecting a node opens its
+console. Selecting a link exposes its settings and capture point.
+The dock switches between the editor, recorded decisions, packets and
+native output. Play/pause steps through recorded userspace decisions.
+The research log records the browser layout checks and the trunk
+disconnect/restore control (12/12, 2/12, 12/12 replies). Native palette
+drag and separate OS/browser combinations are NOT_RUN. The Mac physical
+capture limitation is unchanged. Next for Netlab is stable port identity,
+saved versus running configuration and multi-router return-path tests.

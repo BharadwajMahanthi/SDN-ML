@@ -118,3 +118,72 @@
     gap: 7px;
   }
 }
+/* Keep the address pair visible together when six columns do not fit. */
+@media (max-width: 740px) {
+  .packetlist table,
+  .packetlist tbody {
+    display: block;
+  }
+  .packetlist thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .packetlist tbody tr {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    align-items: start;
+    gap: 2px 8px;
+    padding: 8px 10px;
+    scroll-margin-top: 0;
+  }
+  .packetlist tbody td {
+    padding: 0;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    font-size: 11px;
+  }
+  .packetlist td:nth-child(3),
+  .packetlist td:nth-child(4) {
+    grid-column: 1/-1;
+  }
+  .packetlist td:nth-child(3):before {
+    content: "From ";
+    color: #92abc4;
+  }
+  .packetlist td:nth-child(4):before {
+    content: "To   ";
+    white-space: pre;
+    color: #92abc4;
+  }
+  .packetlist td:nth-child(5) {
+    grid-row: 1;
+    grid-column: 3;
+    color: #82e2ce;
+  }
+  .packetlist td:nth-child(6) {
+    grid-row: 1;
+    grid-column: 4;
+  }
+  .packetlist td:nth-child(6):after {
+    content: " B";
+  }
+  .packetlist td:nth-child(1):before {
+    content: "#";
+  }
+  .packetlist td:nth-child(2):after {
+    content: " s";
+  }
+  .packetlist .picked {
+    box-shadow: inset 3px 0 #82b5ff;
+  }
+  .packetlist .picked td:first-child {
+    box-shadow: none;
+  }
+  .frame pre {
+    padding: 9px;
+    font-size: 11px;
+  }
+}

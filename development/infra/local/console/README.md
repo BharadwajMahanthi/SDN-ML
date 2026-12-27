@@ -18,7 +18,8 @@ modify a firewall, and never starts the privileged device verifiers.
 Netlab opens first. **Jump to** (Cmd+K on macOS or Ctrl+K on Windows
 and Linux) finds any workspace. Type a page name, use the arrow keys,
 and press Enter. Escape closes the dialog. Narrow screens show **Pages**.
-The sidebar separates Network tools from Security evidence. Status counts
+The lab uses the full window. Use the workspace switcher to open the
+live network, file inspector or security evidence. Other pages include a sidebar. Status counts
 on the Capabilities and Evidence runs pages filter the underlying records.
 Select the same count again to clear that filter.
 
@@ -64,11 +65,17 @@ cargo build --release --locked --manifest-path development/infra/local/netlab/Ca
 python3 development/infra/local/console serve --enable-lab --enable-network
 ```
 
-Use **Blank** or start with a preset. Add hosts and switches, then choose
+The default **Routed VLANs** design is ready to run. For a new design,
+choose **Blank**. Click Host or Switch for automatic placement, or drag
+one from the toolbar onto the diagram. Then choose
 **Link** and the two endpoints. Drag to arrange. Select a link for availability,
 one-way delay in virtual ms or rate in Mbps. Select a node for its terminal.
 Save and reopen a local topology JSON file to retain the design, including
 the assigned addresses and disabled interfaces. A browser reload starts fresh.
+Undo and redo step through design edits. Imported devices with overlapping
+hit targets move to free positions. The label toggle hides addresses and
+ordinary link labels. Dense designs can omit labels to avoid collisions.
+Use the inventory or device console to check the underlying values.
 Each run starts a new native lab. The design is reused, while MAC learning,
 sockets, counters and packet history belong to the individual run.
 
@@ -82,7 +89,7 @@ is virtual. Test outcomes come from the Netlab process.
 
 ### Node consoles
 
-Select a node and use **Open terminal**. Each node keeps its own prompt,
+Select a node to open its console in the tools panel. Each node keeps its own prompt,
 interface selection and recent commands in the current tab. Enter `help`.
 The command set is deliberately limited to lab devices. No host shell, vendor
 firmware, SSH or arbitrary command execution is available.
@@ -140,9 +147,18 @@ configuration mode. Provision each subnet separately and set both ends of
 a trunk. These commands cover connected routes on multilayer switches.
 The command language is a lab subset. No Cisco firmware is loaded.
 
-After an experiment the **Forwarding replay** shows virtual time, the
+Click **Ping**, then two hosts to run ICMP directly. Use **Traffic** for
+other experiments and **Output** for the native process report. Select
+a link and **Capture on this link** to choose it for the next run.
+Escape cancels an unfinished connection or ping. At narrower widths the
+tools move below the canvas. The packet table stacks addresses on small
+screens, with fewer bytes on each line of the hex view.
+
+After an experiment **Replay** shows the recorded virtual time, the
 device, its peer, the VLAN and the decision. Use the arrow buttons,
-arrow keys or slider. The first explicit fault is selected after failure.
+slider or select any decision in the list. Play and pause step through the
+recording at a reading pace. They do not control a running process.
+The first explicit fault is selected after failure.
 Normal VLAN flood exclusions are separate from ingress denials.
 A timeout alone does not identify the cause. See the
 [comparison and controls](../netlab/PACKET_TRACER_REVIEW.md).
@@ -152,7 +168,8 @@ A timeout alone does not identify the cause. See the
 **Capture frames** defaults to host transmissions before link drops.
 Choose a link as the capture point to inspect admitted frames, including
 802.1Q trunk tags and the post-routing IPv4 TTL. Each
-completed capture has a PCAP download. **Packets** opens a user-selected
+completed capture has a PCAP download. The lab's **Packets** tab shows
+the latest decoded capture. The separate **Packets** workspace opens a user-selected
 PCAP or PCAPNG on this workstation. With `--enable-lab` the browser sends
 the bytes over loopback to a bounded native decoder. No filename, shell command,
 third-party packet analyzer or network interface is passed to the decoder.

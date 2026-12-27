@@ -3,6 +3,10 @@
 const studioView = (() => {
   const size = { w: 800, h: 450 };
   const glyphs = {
+    ping: "M2 5h20v14H2zM2 5l10 8L22 5",
+    redo: "M21 10H9a6 6 0 0 0 0 12h3 M15 4l6 6-6 6",
+    labels: "M3 3h9l9 9-9 9-9-9z M7 7h1v1H7z",
+    pause: "M7 5v14M17 5v14",
     h: "M2 4h20v13H2z M8 21h8 M12 17v4",
     s: "M2 6h20v12H2z M5 14h1 M9 14h1 M13 14h1 M17 14h2 M5 10h14",
     link: "M8 12l-2 2a4 4 0 0 0 6 6l4-4a4 4 0 0 0 0-6 M16 12l2-2a4 4 0 0 0-6-6l-4 4a4 4 0 0 0 0 6",
@@ -145,8 +149,16 @@ const studioView = (() => {
       }),
     };
   }
-  let graph = preset("tree,2,2"),
-    choice = "tree,2,2",
+  let choice = "routed",
+    graph = preset(choice),
+    pane = "traffic",
+    pinging = false,
+    labels = true,
+    decision = 0,
+    replayTimer,
+    resize,
+    compact = false,
+    moreCompact = false,
     focus = "",
     joining = false,
     first = "",
@@ -156,7 +168,7 @@ const studioView = (() => {
     port = 8080,
     capture = true,
     tap = "",
-    history = [],
+    history = { past: [], future: [] },
     zoom = 1,
     result = null,
     busy = false,
@@ -172,17 +184,31 @@ const studioView = (() => {
   const touches = (e, id) => e.a === id || e.b === id;
   const option = (v, t, k) =>
     `<option value="${esc(v)}" ${k === v ? "selected" : ""}>${esc(t)}</option>`;
-  function remember() {
-    history.push({ graph: structuredClone(graph), choice });
-    if (history.length > 40) history.shift();
+  function historyStep(stack, current, action) {
+    const source = action === "redo" ? stack.future : stack.past;
+    if (action && !source.length) return;
+    const target = action === "undo" ? stack.future : stack.past;
+    target.push(structuredClone(current));
+    if (target.length > 40) target.shift();
+    if (action) return source.pop();
+    stack.future.length = 0;
+  }
+  const remember = () => historyStep(history, { graph, choice });
+  function cancelTool() {
+    joining = pinging = false;
+    first = feedback = "";
+  }
+  function resetRun() {
+    result = null;
+    decision = 0;
+    if (pane !== "inspect") pane = "traffic";
   }
   function redraw() {
     nodeConsole.reset();
-    tap = "";
-    focus = first = "";
-    joining = false;
-    feedback = "";
-    result = null;
+    focus = "";
+    pane = "traffic";
+    cancelTool();
+    resetRun();
     show();
   }
   function change(what, next = "") {
@@ -191,28 +217,123 @@ const studioView = (() => {
     what();
     choice = "custom";
     focus = next;
-    joining = false;
-    first = feedback = "";
-    result = null;
+    cancelTool();
+    pane = next ? "inspect" : "traffic";
+    resetRun();
     show();
   }
-  function add(kind) {
+  // Logical units include the hit area. Optional labels get separate space.
+  // The 76 × 56 selection outline needs a three-unit gap on either axis.
+  const bounds = { x: 44, y: 32, stepX: 79, stepY: 59 };
+  function placement(nodes, x, y, except) {
+    x = Math.round(Math.max(bounds.x, Math.min(size.w - bounds.x, x)));
+    y = Math.round(Math.max(bounds.y, Math.min(size.h - 60, y)));
+    if (
+      nodes.some(
+        (n) =>
+          n.id !== except &&
+          Math.abs(n.x - x) < bounds.stepX &&
+          Math.abs(n.y - y) < bounds.stepY,
+      )
+    )
+      return null;
+    return { x, y };
+  }
+  function vacancy(nodes) {
+    for (let y = bounds.y; y <= size.h - 60; y += bounds.stepY)
+      for (let x = bounds.x; x <= size.w - bounds.x; x += bounds.stepX) {
+        const spot = placement(nodes, x, y);
+        if (spot) return spot;
+      }
+  }
+  // If freely positioned nodes fragment the canvas, pack the full 64-node limit.
+  function reflow(nodes) {
+    const cols = 1 + Math.floor((size.w - 2 * bounds.x) / bounds.stepX);
+    nodes.forEach((n, i) => {
+      n.x = bounds.x + (i % cols) * bounds.stepX;
+      n.y = bounds.y + Math.floor(i / cols) * bounds.stepY;
+    });
+  }
+  function relocate(nodes) {
+    const placed = [];
+    for (const n of nodes) {
+      const spot = placement(placed, n.x, n.y) || vacancy(placed);
+      if (!spot) {
+        return reflow(nodes);
+      }
+      Object.assign(n, spot);
+      placed.push(n);
+    }
+  }
+  function reserve(used, x, y, w, h) {
+    if (
+      x - w / 2 < 0 ||
+      y - h / 2 < 0 ||
+      x + w / 2 > size.w ||
+      y + h / 2 > size.h ||
+      used.some(
+        (b) =>
+          Math.abs(b.x - x) * 2 < b.w + w + 4 &&
+          Math.abs(b.y - y) * 2 < b.h + h + 4,
+      )
+    )
+      return false;
+    used.push({ x, y, w, h });
+    return true;
+  }
+  function suggestPosition(kind) {
+    const columns = kind === "s" ? [400, 210, 590] : [210, 590, 400];
+    const rows = kind === "s" ? [108, 220, 318] : [318, 220, 108];
+    for (const y of rows) {
+      for (const x of [...columns, 115, 685, 305, 495]) {
+        const spot = placement(graph.nodes, x, y);
+        if (spot) return spot;
+      }
+    }
+    return vacancy(graph.nodes);
+  }
+  function add(kind, point) {
     const fresh = nodeConsole.nextDevice(kind, graph.nodes);
     if (!fresh)
       return message("This design already has 32 nodes of that type.");
-    for (let y of [68, 170, 272, 374, 118, 220, 322])
-      for (let x = 65; x <= 745; x += 85) {
-        if (graph.nodes.every((n) => Math.hypot(n.x - x, n.y - y) > 58))
-          return change(() => graph.nodes.push({ ...fresh, x, y }), fresh.id);
-      }
-    message("Move a node to make room.");
+    const spot = point
+      ? placement(graph.nodes, point.x, point.y)
+      : suggestPosition(kind);
+    if (point && !spot)
+      return message("Move farther from the existing device.");
+    change(() => {
+      graph.nodes.push({ ...fresh, ...spot });
+      if (!spot) reflow(graph.nodes);
+    }, fresh.id);
   }
   function message(text) {
     feedback = text;
-    if ($("#hint")) $("#hint").textContent = text;
+    const hint = $("#hint");
+    if (hint) {
+      const cancel = hint.querySelector("button");
+      hint.textContent = text;
+      if (cancel) hint.append(cancel);
+      hint.classList.add("warn");
+    }
   }
   function pick(id, keyboard = false) {
+    if (pinging) {
+      if (!id.startsWith("h")) return message("Choose a host for the ping.");
+      if (!first) {
+        first = focus = id;
+        feedback = "";
+        return show();
+      }
+      if (id === first) return message("Choose a different destination host.");
+      src = first;
+      dst = id;
+      mode = "ping";
+      focus = "";
+      cancelTool();
+      return run();
+    }
     if (!joining) {
+      pane = id ? "inspect" : "traffic";
       focus = id;
       feedback = "";
       show();
@@ -267,57 +388,96 @@ const studioView = (() => {
       <path d="m-10-12 7 6-7 6m11 0h10" stroke="#98faf5" fill="none" stroke-width="2.4" stroke-linecap="round"/>
     </g>
   </defs>`;
-  function device(n) {
-    const { id, x, y, name } = n;
-    const host = id[0] === "h";
-    const hasAddress = host && y <= 380;
-    const label = name ? esc(name.slice(0, 11)) + " · " + id : id;
-    const width = Math.min(155, label.length * 9 + 12);
-    const offset = Math.min(size.w - x - width / 2, Math.max(width / 2 - x, 0));
+  function device(n, used) {
+    const { id, x, y, name } = n,
+      host = id[0] === "h";
+    const description = host
+      ? nodeConsole.address(n)
+      : n.routing
+        ? "Routing switch"
+        : "Learning switch";
+    const title = esc(name || id) + " · " + description;
+    const font = moreCompact ? 25 : compact ? 20 : 16;
+    const label =
+      name && labels && !compact ? name.slice(0, 11) + " · " + id : id;
+    const caption = (text, dy, px, cls = "") => {
+      const w = Math.ceil(text.length * px * 0.64) + 10;
+      const tx = Math.min(size.w - w / 2, Math.max(w / 2, x));
+      if (!reserve(used, tx, y + dy, w, px + 4)) return "";
+      return `<text x="${tx - x}" y="${dy}" font-size="${px}" class="${cls}">${esc(text)}</text>`;
+    };
+    const offset = 34 + font / 2;
+    const nameplate =
+      caption(label, host ? offset : -offset, font) ||
+      caption(id, host ? -offset : offset, font);
+    const addr =
+      host && labels && !moreCompact
+        ? caption(description, offset + font + 6, compact ? 16 : 13, "addr")
+        : "";
     return `<g transform="translate(${x} ${y})" class="unit ${id[0]} ${id === focus || first === id ? "picked" : ""}" data-pick="${id}" role="button" aria-label="${host ? "Host" : "Switch"} ${id}" tabindex="0">
-      <title>${esc(name || id)} · ${host ? nodeConsole.address(n) : "Learning switch"}</title>
-      <rect class="halo" x="-42" y="-30" width="84" height="60" rx="12"/>
-      <use href="#${host ? "host" : "switch"}-glyph"/>
-      <g transform="translate(${offset} ${host ? 45 : 35})"><rect class="nameplate" x="${-width / 2}" y="-14" width="${width}" height="19" rx="4"/><text>${label}</text></g>
-      ${hasAddress ? `<text x="${Math.min(size.w - x - 67, Math.max(67 - x, 0))}" y="63" class="addr">${nodeConsole.address(n)}</text>` : ""}
+      <title>${title}</title>
+      <rect class="halo" x="-38" y="-28" width="76" height="56" rx="10"/>
+      ${nameplate ? `<use href="#${host ? "host" : "switch"}-glyph"/>${nameplate}${addr}` : `<rect class="tagged-device" x="-31" y="-19" width="62" height="38" rx="6"/><text font-size="${font - 1}">${id}</text>`}
     </g>`;
   }
+  function wireLabel(e, up, count) {
+    if (!up) return "Down";
+    if (count)
+      return `${count.admitted} tx${count.dropped ? " / " + count.dropped + " drop" : ""}`;
+    if (e.vlan > 1) return "VLAN " + e.vlan;
+    if (Object.keys(e.trunks || {}).length) return "802.1Q";
+    return e.delay + " ms" + (e.rate ? " · " + e.rate + " Mbps" : "");
+  }
+  // Try the midpoint first, then stagger badges along a shared fan of links.
+  function badgePosition(used, a, b, w, h) {
+    for (const t of [0.5, 0.3, 0.7, 0.4, 0.6]) {
+      const x = a.x + (b.x - a.x) * t,
+        y = a.y + (b.y - a.y) * t;
+      if (reserve(used, x, y, w, h)) return { x, y };
+    }
+    return null;
+  }
+  function cable(e, used) {
+    const up = nodeConsole.enabled(e),
+      a = node(e.a),
+      b = node(e.b),
+      count = counters(e);
+    const value = wireLabel(e, up, count);
+    const dx = b.x - a.x,
+      dy = b.y - a.y;
+    const d = `M${a.x} ${a.y} L${b.x} ${b.y}`;
+    const font = moreCompact ? 22 : compact ? 15 : 13;
+    const w = Math.ceil(value.length * font * 0.63) + 16,
+      h = font + 11;
+    let badge = "";
+    if (labels || !up) {
+      const spot = badgePosition(used, a, b, w, h);
+      if (spot) {
+        const { x, y } = spot;
+        badge = `<rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="5"/><text x="${x}" y="${y}" font-size="${font}">${value}</text>`;
+      }
+    }
+    const led = (n, sign) => {
+      const t = Math.min(
+        (n.id[0] === "h" ? 33 : 41) / Math.abs(dx),
+        30 / Math.abs(dy),
+      );
+      if (t >= 0.45) return "";
+      return `<circle cx="${n.x + sign * dx * t}" cy="${n.y + sign * dy * t}" r="4.5"/>`;
+    };
+    return `<g class="wire ${key(e) === focus ? "picked" : ""} ${up ? (count?.admitted ? "sent" : "") : "cut"}" data-pick="${key(e)}" role="button" aria-label="Link ${key(e)}" tabindex="0">
+    <title>${key(e)} · ${value}</title>
+    <path class="hit" d="${d}"/><path class="strand" d="${d}"/>${led(a, 1)}${led(b, -1)}${badge}</g>`;
+  }
   function draw() {
-    const edges = graph.links
-      .map((e) => {
-        const up = nodeConsole.enabled(e),
-          a = node(e.a),
-          b = node(e.b),
-          count = counters(e),
-          config =
-            e.vlan > 1
-              ? "VLAN " + e.vlan
-              : Object.keys(e.trunks || {}).length
-                ? "802.1Q"
-                : "",
-          value = count
-            ? `${count.admitted} tx${count.dropped ? " / " + count.dropped + " drop" : ""}`
-            : !up
-              ? "Down"
-              : config ||
-                e.delay + " ms" + (e.rate ? " · " + e.rate + " Mbps" : "");
-        const x = (a.x + b.x) / 2,
-          y = (a.y + b.y) / 2,
-          w = 16 + value.length * 8;
-        const bend = Math.abs(a.y - b.y) * 0.42 * Math.sign(b.y - a.y);
-        const d = `M${a.x} ${a.y} C${a.x} ${a.y + bend} ${b.x} ${b.y - bend} ${b.x} ${b.y}`;
-        return `<g class="wire ${key(e) === focus ? "picked" : ""} ${up ? (count?.admitted ? "sent" : "") : "cut"}" data-pick="${key(e)}" role="button" aria-label="Link ${key(e)}" tabindex="0">
- <path class="hit" d="${d}"/><path class="strand" d="${d}"/>
- <rect x="${x - w / 2}" y="${y - 11}" width="${w}" height="22" rx="5"/><text x="${x}" y="${y + 4}">${value}</text></g>`;
-      })
-      .join("");
-    return hardware + edges + graph.nodes.map(device).join("");
+    const used = graph.nodes.map(({ x, y }) => ({ x, y, w: 76, h: 56 }));
+    const units = graph.nodes.map((n) => device(n, used)).join("");
+    return hardware + graph.links.map((e) => cable(e, used)).join("") + units;
   }
   function inspector() {
     const n = node(focus),
       e = selected();
-    if (!n && !e)
-      return `<h3>${ico("target")} Inspector</h3><p>Select a device to open its terminal or a link to adjust speed and delay.</p><div class="keys"><span>${labIcon("h")} Host</span><span>${labIcon("s")} Switch</span></div>`;
+    if (!n && !e) return inventory();
     const c = e && counters(e);
     const membership = !e
       ? ""
@@ -333,21 +493,33 @@ const studioView = (() => {
     return (
       `<div class="row spread"><h3>${n ? (n.id[0] === "s" ? "Switch " : "Host ") + focus : focus.replace("-", " ↔ ")}</h3><button data-do="delete" aria-label="Remove ${focus}">${labIcon("clear")}</button></div>` +
       (n
-        ? `<p>${
-            graph.links
-              .filter((l) => touches(l, focus))
-              .map(
-                (l) =>
-                  `<button class="pin" data-edge="${key(l)}">${key(l)} · ${nodeConsole.enabled(l) ? "up" : "down"}</button>`,
-              )
-              .join("") || "No links"
-          }</p><button data-do="terminal">${ico("terminal")} Open terminal</button><button data-do="from">${labIcon("link")} Connect from ${focus}</button>`
+        ? `${terminal()}<div class="nodeactions"><button data-do="from">${labIcon("link")} Connect</button>${n.id[0] === "h" ? `<button data-do="ping-from" ${!data.lab.enabled || !data.lab.installed || hosts().length < 2 ? "disabled" : ""}>${labIcon("ping")} Ping from ${focus}</button>` : ""}</div>
+           <div class="pins">${
+             graph.links
+               .filter((l) => touches(l, focus))
+               .map(
+                 (l) =>
+                   `<button class="pin" data-edge="${key(l)}">${key(l)} · ${nodeConsole.enabled(l) ? "up" : "down"}</button>`,
+               )
+               .join("") || "No links"
+           }</div>`
         : `<div class="pair"><label>Delay (ms)<input type="number" min="1" max="10" id="delay" value="${e.delay}"></label><label>Rate (Mbps)<input type="number" min="0" max="1000" id="rate" value="${e.rate}"></label></div>
- ${membership}<small>0 Mbps removes the rate limit.</small><button data-do="toggle">${e.up ? "Disconnect" : "Restore"} link</button>${e.disabled?.length ? "<p>Administratively down at " + e.disabled.join(", ") + ". Use no shutdown there.</p>" : ""}${c ? `<p>${c.admitted} admitted · ${c.dropped} dropped</p>` : ""}`)
+ ${membership}<small>0 Mbps removes the rate limit.</small><button data-do="tap">${ico("packets")} Capture on this link</button><button data-do="toggle">${e.up ? "Disconnect" : "Restore"} link</button>${e.disabled?.length ? "<p>Administratively down at " + e.disabled.join(", ") + ". Use no shutdown there.</p>" : ""}${c ? `<p>${c.admitted} admitted · ${c.dropped} dropped</p>` : ""}`)
     );
   }
+  function inventory() {
+    if (!graph.nodes.length)
+      return "<p>Add a switch and two hosts to start.</p>";
+    return `<div class="inventory"><h3>Devices <small>${graph.nodes.length}</small></h3>
+      ${graph.nodes.map((n) => `<button data-edge="${n.id}">${labIcon(n.id[0])}<b>${esc(n.name || n.id)}</b><span>${n.id[0] === "h" ? nodeConsole.address(n) : n.routing ? "Routing switch" : "Switch"}</span>${ico("arrow", 13)}</button>`).join("")}
+      <h3>Links <small>${graph.links.length}</small></h3>
+      ${graph.links.map((e) => `<button data-edge="${key(e)}">${labIcon("link")}<b>${key(e)}</b><span>${wireLabel(e, nodeConsole.enabled(e), counters(e))}</span>${ico("arrow", 13)}</button>`).join("")}</div>`;
+  }
+  function availableTap(links, current) {
+    return links.some((e) => key(e) === current) ? current : "";
+  }
   function trafficForm() {
-    if (!graph.links.some((e) => key(e) === tap)) tap = "";
+    tap = availableTap(graph.links, tap);
     const hs = hosts(),
       fixed = mode === "demo" || mode === "pingall";
     if (fixed || !hs.includes(src)) src = hs[0];
@@ -361,42 +533,38 @@ const studioView = (() => {
         .join("")}</select></label>`;
     const options = Object.fromEntries(hs.map((h) => [h, h]));
     const ready = data.lab.enabled && data.lab.installed;
-    return `<h3>${ico("agent", 19)} Traffic generator</h3>${select("Experiment", "mode", modes, mode)}${mode === "pingall" ? "" : `<div class="pair route">${select("From", "src", options, src, fixed)}${ico("arrow", 14)}${select("To", "dst", options, dst, fixed)}</div>`}
- ${["tcp", "udp", "demo"].includes(mode) ? `<label>Destination port<input id="service" type="number" min="1" max="65535" value="${port}"></label>` : ""}
- <label class="checkline"><input type="checkbox" id="capture" ${capture ? "checked" : ""}> Capture frames</label>
+    return `<div class="test-fields">${select("Experiment", "mode", modes, mode)}${mode === "pingall" ? "" : `<div class="pair route">${select("From", "src", options, src, fixed)}${ico("arrow", 14)}${select("To", "dst", options, dst, fixed)}</div>`}
+ ${["tcp", "udp", "demo"].includes(mode) ? `<label class="port">Destination port<input id="service" type="number" min="1" max="65535" value="${port}"></label>` : ""}
+ </div><div class="capture-options"><label class="checkline"><input type="checkbox" id="capture" ${capture ? "checked" : ""}> Capture frames</label>
  ${capture ? select("Capture point", "tap", { "": "Host transmissions", ...Object.fromEntries(graph.links.map((e) => [key(e), "Link " + key(e)])) }, tap) : ""}
- <button class="primary launch" id="run" data-do="run" ${!ready || hs.length < 2 ? "disabled" : ""}>${ico("play")} ${busy ? "Running…" : "Run experiment"}</button>
+ </div><button class="primary launch" id="run" data-do="run" ${!ready || hs.length < 2 ? "disabled" : ""}>${ico("play")} ${busy ? "Running…" : "Run experiment"}</button>
  ${ready ? "" : `<p>${data.lab.installed ? "Start with --enable-lab to run traffic." : "Build the Netlab release and use a regular account."}</p>`}`;
   }
   function output() {
-    const m = result?.metrics,
-      done = m?.elapsed_ms != null;
-    return `<div role="status" class="resultbox ${result ? "" : "idle"}"><div class="row spread"><h3>${ico("terminal")} Run output</h3><div class="row">
- ${result ? `<b class="${result.ok ? "good" : "warn"}">${result.ok ? "Completed" : done ? "Traffic failed" : "Run failed"}</b>` : ""}
- ${result?.capture ? `<button data-do="pcap">${labIcon("save")} PCAP</button>` : ""}</div></div>
- ${done ? `<div class="rundata"><span>${m.elapsed_ms} virtual ms</span><span>${m.frames} host frames</span><span>Link drops · ${m.links.reduce((sum, l) => sum + l.dropped, 0)}</span></div>` : ""}
- ${result ? `<pre>${esc(result.output)}</pre>${result.capture_error ? `<p>${esc(result.capture_error)}</p>` : ""}` : `<p>${busy ? "Waiting for the native process…" : "Run an experiment to see frame counts and delivery results."}</p>`}</div>`;
+    const m = result.metrics;
+    return `<section class="runlog"><h3>Run output</h3>
+      ${m?.elapsed_ms != null ? `<p>${m.links.reduce((sum, l) => sum + l.dropped, 0)} link drops</p>` : ""}
+      <pre>${esc(result.output)}</pre>${result.capture_error ? `<p>${esc(result.capture_error)}</p>` : ""}</section>`;
   }
-
   async function run(terminalId) {
     if (busy) return;
-    const error = graph.nodes.some(
-      (n) => !graph.links.some((e) => touches(e, n.id)),
-    )
-      ? "Connect every node before running."
-      : graph.links.length !== graph.nodes.length - 1
-        ? "Use a connected tree with no loops."
-        : "";
+    const error =
+      !data.lab.enabled || !data.lab.installed
+        ? "Enable Netlab and build the native release before sending traffic."
+        : graph.nodes.some((n) => !graph.links.some((e) => touches(e, n.id)))
+          ? "Connect every node before running."
+          : graph.links.length !== graph.nodes.length - 1
+            ? "Use a connected tree with no loops."
+            : "";
     if (error) {
-      if (terminalId) {
-        nodeConsole.log(terminalId, "% " + error);
-        show();
-        $("#line")?.focus();
-      }
+      resetRun();
+      if (terminalId) nodeConsole.log(terminalId, "% " + error);
+      show();
+      if (terminalId) $("#line")?.focus();
       return message(error);
     }
     busy = true;
-    result = null;
+    resetRun();
     feedback = "";
     show();
     try {
@@ -427,6 +595,9 @@ const studioView = (() => {
       };
     } finally {
       busy = false;
+      if (!terminalId)
+        pane = result.metrics?.events?.length ? "events" : "output";
+      decision = initialDecision(result.metrics?.events || [], result.ok);
       if (terminalId)
         nodeConsole.log(
           terminalId,
@@ -444,25 +615,53 @@ const studioView = (() => {
   function actions(action) {
     if (busy) return;
     switch (action) {
+      case "clear-tool":
+        cancelTool();
+        focus = "";
+        pane = "traffic";
+        break;
+      case "ping-from":
+      case "ping":
+        if (pinging) cancelTool();
+        else {
+          cancelTool();
+          pinging = true;
+          if (action === "ping-from" && node(focus)?.id.startsWith("h"))
+            first = focus;
+        }
+        focus = first;
+        pane = "traffic";
+        break;
+      case "labels":
+        labels = !labels;
+        break;
+      case "tap":
+        if (!selected()) return;
+        tap = focus;
+        capture = true;
+        pane = "traffic";
+        resetRun();
+        break;
       case "h":
       case "s":
         return add(action);
-      case "terminal":
-        $("#line").focus();
-        return;
+
       case "link":
       case "from":
+        pane = "traffic";
+        pinging = false;
         joining = action === "from" || !joining;
         first = action === "from" ? focus : "";
         focus = first;
         feedback = "";
         break;
       case "undo":
-        if (history.length) {
-          ({ graph, choice } = history.pop());
-          return redraw();
-        }
-        break;
+      case "redo": {
+        const state = historyStep(history, { graph, choice }, action);
+        if (!state) return;
+        ({ graph, choice } = state);
+        return redraw();
+      }
       case "delete":
         nodeConsole.reset();
         return change(() => {
@@ -476,6 +675,7 @@ const studioView = (() => {
           selected().up = !selected().up;
         }, focus);
       case "run":
+        cancelTool();
         return run();
       case "out":
         zoom = Math.max(0.75, zoom - 0.25);
@@ -513,27 +713,98 @@ const studioView = (() => {
     target?.focus();
   }
   function gestures(svg) {
-    let drag;
+    let drag, palette;
+    const point = (e) =>
+      new DOMPoint(e.clientX, e.clientY).matrixTransform(
+        svg.getScreenCTM().inverse(),
+      );
+    const map = svg.parentElement;
+    const desk = $(".desk");
+    desk.onkeydown = (event) => {
+      if (busy) return;
+      if (
+        event.key === "Escape" &&
+        (joining || pinging || focus || pane !== "traffic")
+      ) {
+        event.preventDefault();
+        return actions("clear-tool");
+      }
+      if (event.target.matches("input,select")) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
+        event.preventDefault();
+        actions(event.shiftKey ? "redo" : "undo");
+      }
+      if (
+        event.key === "Delete" &&
+        focus &&
+        pane === "inspect" &&
+        !joining &&
+        !pinging
+      ) {
+        event.preventDefault();
+        actions("delete");
+      }
+    };
+    for (const tool of desk.querySelectorAll("[draggable]")) {
+      tool.ondragstart = (e) => {
+        if (busy) return e.preventDefault();
+        palette = tool.dataset.do;
+        e.dataTransfer.setData("text/plain", palette);
+        e.dataTransfer.effectAllowed = "copy";
+      };
+      tool.ondragend = () => {
+        palette = null;
+      };
+    }
+    svg.ondragover = (e) => {
+      if (palette && !busy) e.preventDefault();
+    };
+    svg.ondrop = (e) => {
+      e.preventDefault();
+      if (palette && !busy) add(palette, point(e));
+      palette = null;
+    };
     svg.onpointerdown = (event) => {
       if (busy || event.button !== 0) return;
       const id = event.target.closest("[data-pick]")?.dataset.pick || "";
-      drag = { id, x: event.clientX, y: event.clientY };
+      if (drag) return;
+      drag = {
+        id,
+        x: event.clientX,
+        y: event.clientY,
+        pointer: event.pointerId,
+        left: map.scrollLeft,
+        top: map.scrollTop,
+      };
       svg.setPointerCapture(event.pointerId);
     };
     svg.onpointermove = (event) => {
-      if (!drag || busy || joining || !node(drag.id)) return;
+      if (
+        !drag ||
+        event.pointerId !== drag.pointer ||
+        busy ||
+        joining ||
+        pinging
+      )
+        return;
+      if (!drag.id && zoom > 1) {
+        map.scrollLeft = drag.left + drag.x - event.clientX;
+        map.scrollTop = drag.top + drag.y - event.clientY;
+        drag.pan = true;
+        return;
+      }
+      if (!node(drag.id)) return;
       if (
         !drag.before &&
         Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 4
       )
         return;
       if (!drag.before) drag.before = structuredClone(graph);
-      const pt = new DOMPoint(event.clientX, event.clientY).matrixTransform(
-        svg.getScreenCTM().inverse(),
-      );
-      const n = node(drag.id);
-      n.x = Math.round(Math.max(32, Math.min(size.w - 32, pt.x)));
-      n.y = Math.round(Math.max(32, Math.min(size.h - 60, pt.y)));
+      const pt = point(event),
+        n = node(drag.id);
+      const spot = placement(graph.nodes, pt.x, pt.y, drag.id);
+      if (!spot) return;
+      Object.assign(n, spot);
       svg.innerHTML = draw();
     };
     svg.onpointercancel = () => {
@@ -543,17 +814,24 @@ const studioView = (() => {
       }
       drag = null;
     };
-    svg.onpointerup = () => {
-      if (!drag || busy) return;
+    svg.onpointerup = (event) => {
+      if (!drag || busy || event.pointerId !== drag.pointer) return;
+      if (drag.pan) {
+        drag = null;
+        return;
+      }
       const { before, id } = drag;
       drag = null;
       if (before) {
+        const start = before.nodes.find((n) => n.id === id);
+        if (start.x === node(id).x && start.y === node(id).y) return pick(id);
         const changed = graph;
         graph = before;
         remember();
         graph = changed;
         choice = "custom";
         focus = id;
+        pane = "inspect";
         show();
       } else pick(id);
     };
@@ -566,12 +844,17 @@ const studioView = (() => {
   }
   function terminal() {
     const n = node(focus);
-    if (!n) return "";
+    const description =
+      n.id[0] === "h"
+        ? "eth0 · " + nodeConsole.address(n)
+        : n.routing
+          ? "Routing switch"
+          : "Learning switch";
     return `<section class="term">
- <div class="spread"><h3>${ico("terminal")} ${esc(n.name || focus)} · ${focus[0] === "h" ? "Host" : "Switch"} console</h3><button data-do="help">Commands</button></div>
- <p>${n.id[0] === "h" ? "eth0 · " + esc(nodeConsole.address(n)) : "Learning switch"} · Configuration applies at the next run. Each run starts fresh.</p>
- <pre id="history">${esc(nodeConsole.session(n.id).log.join("\n") || "Enter help to see supported commands.")}</pre>
- <div class="entry"><label for="line">${esc(nodeConsole.prompt(n))}</label><input autocomplete="off" spellcheck="false" id="line" maxlength="100" placeholder="show interfaces"><button data-do="submit">Send</button></div></section>`;
+      <div class="spread"><small>${description}</small><button data-do="help">Commands</button></div>
+      <pre id="history">${esc(nodeConsole.session(n.id).log.join("\n") || "Enter help for commands.")}</pre>
+      <div class="entry"><label for="line">${esc(nodeConsole.prompt(n))}</label><input aria-label="Device command" autocomplete="off" spellcheck="false" id="line" maxlength="100" placeholder="show interfaces"><button data-do="submit">Send</button></div>
+      </section>`;
   }
   function submit(text) {
     const n = node(focus);
@@ -600,111 +883,226 @@ const studioView = (() => {
     show();
     $("#line")?.focus();
   }
+  // Replay is local to one completed experiment. The timer never runs the network.
+  function stop() {
+    clearInterval(replayTimer);
+    replayTimer = undefined;
+    resize?.disconnect();
+  }
+  const reasons = {
+    "no-route":
+      "The source has no route. Check its subnet and default gateway.",
+    "no-connected-route":
+      "No connected destination network. Check the switch VLAN interfaces.",
+    "ingress-denied":
+      "The receiving port rejected a frame. Compare the two trunk allow-lists and port modes.",
+    "link-down":
+      "The link was down. Check both port states and the link setting.",
+    "ttl-expired": "The IP hop limit was exhausted.",
+    "bad-checksum": "The IPv4 header checksum was invalid.",
+  };
+  function initialDecision(events, ok) {
+    return ok
+      ? 0
+      : Math.max(
+          0,
+          events.findIndex((event) => Object.hasOwn(reasons, event.reason)),
+        );
+  }
+  function highlightDecision({ node, peer }) {
+    for (const el of document.querySelectorAll("#design [data-pick]")) {
+      const id = el.dataset.pick;
+      el.classList.toggle(
+        "replayed",
+        id === node || id === node + "-" + peer || id === peer + "-" + node,
+      );
+    }
+  }
   function replay(metrics) {
     const panel = $("#replay"),
       events = metrics.events;
-    panel.innerHTML = `<div class="spread"><h3>${ico("agent")} Forwarding replay</h3><small>${metrics.truncated ? "First " + events.length + " decisions · truncated" : "Recorded lab decisions"}</small></div>
-    <div class="steps"><button data-step="-1" aria-label="Previous decision">‹</button>
-    <input aria-label="Forwarding decision" type="range" min="1" max="${events.length}" value="1">
-    <button data-step="1" aria-label="Next decision">›</button></div>
-    <output aria-live="polite"></output>`;
-    const range = panel.querySelector("input");
-    // VLAN exclusions during a normal flood are expected. They are not by
-    // themselves proof of the cause of a timeout.
-    const reasons = {
-      "no-route":
-        "The source has no route. Check its subnet and default gateway.",
-      "no-connected-route":
-        "No connected destination network. Check the switch VLAN interfaces.",
-      "ingress-denied":
-        "The receiving port rejected a frame. Compare the two trunk allow-lists and port modes.",
-      "link-down":
-        "The link was down. Check both port states and the link setting.",
-      "ttl-expired": "The IP hop limit was exhausted.",
-      "bad-checksum": "The IPv4 header checksum was invalid.",
-    };
-    const failure = events.findIndex((event) =>
-      Object.hasOwn(reasons, event.reason),
-    );
-    if (failure >= 0 && !result.ok) range.valueAsNumber = failure + 1;
-    const detail = document.createElement("p");
-    panel.append(detail);
-    const paint = () => {
-      const index = range.valueAsNumber - 1;
-      const { node, peer, reason, vlan, time } = events[index];
-      const label = [
-        `${index + 1}/${events.length}`,
+    panel.innerHTML = `<div class="spread"><h3>Forwarding replay</h3><small>${metrics.truncated ? "Truncated · first " + events.length : "Recorded"}</small></div>
+      <div class="steps"><button id="playback" aria-label="Play replay">${ico("play")}</button>
+      <button data-step="-1" aria-label="Previous decision">‹</button>
+      <input aria-label="Forwarding decision" type="range" min="1" max="${events.length}" value="${decision + 1}">
+      <button data-step="1" aria-label="Next decision">›</button></div>
+      <output aria-live="polite"></output><p hidden></p>
+      <div class="eventlist" aria-label="Recorded decisions">${events
+        .map(
+          ({ time, node, peer, reason, vlan }, i) =>
+            `<button data-event="${i}" class="${Object.hasOwn(reasons, reason) ? "warn" : ""}"><small>${time} ms</small><span>${esc(node)}${peer && peer !== "-" ? " · " + esc(peer) : ""}</span><span>${esc(reason.replaceAll("-", " "))}${vlan ? " · " + esc(vlan) : ""}</span></button>`,
+        )
+        .join("")}</div>`;
+    const range = panel.querySelector("input"),
+      play = $("#playback"),
+      detail = panel.querySelector("p"),
+      list = panel.querySelector(".eventlist");
+    function pause() {
+      clearInterval(replayTimer);
+      replayTimer = undefined;
+      play.setAttribute("aria-label", "Play replay");
+      play.innerHTML = ico("play");
+    }
+    function paint(index) {
+      if (!panel.isConnected) return pause();
+      decision = Math.max(0, Math.min(index, events.length - 1));
+      range.valueAsNumber = decision + 1;
+      const { node, peer, reason, vlan, time } = events[decision];
+      panel.querySelector("output").textContent = [
+        `${decision + 1}/${events.length}`,
         time + " ms",
-        node + " · " + peer,
+        node + (peer && peer !== "-" ? " · " + peer : ""),
         vlan ? "VLAN " + vlan : "",
         reason.replaceAll("-", " "),
-      ].filter(Boolean);
-      panel.querySelector("output").textContent = label.join("   /   ");
-      detail.textContent = reasons[reason] || "";
+      ]
+        .filter(Boolean)
+        .join("  /  ");
+      detail.textContent = Object.hasOwn(reasons, reason)
+        ? reasons[reason]
+        : "";
       detail.hidden = !detail.textContent;
-      for (const button of panel.querySelectorAll("button"))
+      for (const button of panel.querySelectorAll("[data-step]"))
         button.disabled =
           button.dataset.step === "1"
-            ? index === events.length - 1
-            : index === 0;
-      for (const el of document.querySelectorAll("#design [data-pick]")) {
-        const id = el.dataset.pick;
-        el.classList.toggle(
-          "replayed",
-          id === node || id === node + "-" + peer || id === peer + "-" + node,
-        );
-      }
-    };
-    range.oninput = paint;
-    for (const button of panel.querySelectorAll("button")) {
-      button.onclick = (e) => {
-        e.stopPropagation();
-        range.valueAsNumber += Number(button.dataset.step);
-        paint();
-      };
+            ? decision === events.length - 1
+            : decision === 0;
+      const current = list.children[decision];
+      list.querySelector("[aria-current]")?.removeAttribute("aria-current");
+      current.setAttribute("aria-current", "step");
+      list.scrollTop =
+        current.offsetTop - (list.clientHeight - current.clientHeight) / 2;
+      highlightDecision(events[decision]);
+      if (decision === events.length - 1) pause();
     }
-    paint();
+    play.onclick = () => {
+      if (replayTimer) return pause();
+      if (decision === events.length - 1) paint(0);
+      play.innerHTML = labIcon("pause");
+      play.setAttribute("aria-label", "Pause replay");
+      // Reading pace is independent of the timestamps on the virtual clock.
+      replayTimer = setInterval(() => paint(decision + 1), 700);
+    };
+    range.oninput = () => {
+      pause();
+      paint(range.valueAsNumber - 1);
+    };
+    panel.onclick = (e) => {
+      e.stopPropagation();
+      const button = e.target.closest("button");
+      if (!button || button === play) return;
+      pause();
+      paint(
+        button.hasAttribute("data-step")
+          ? decision + Number(button.dataset.step)
+          : Number(button.dataset.event),
+      );
+    };
+    paint(decision);
+  }
+  function statusBar() {
+    if (!result || pane === "inspect") return "";
+    const m = result.metrics;
+    const done = m?.elapsed_ms != null;
+    return `<div class="runstatus" role="status"><b class="${result.ok ? "good" : "warn"}">${result.ok ? "Completed" : done ? "Traffic failed" : "Run failed"}</b>
+    ${done ? `<span>${m.elapsed_ms} virtual ms · ${m.frames} host frames</span>` : ""}
+    ${result.capture ? `<button data-do="pcap" title="Download PCAP" aria-label="Download PCAP">${labIcon("save")}</button>` : ""}</div>`;
+  }
+  function panels() {
+    const tabs = {
+      traffic: "Traffic",
+      inspect: node(focus) ? "Console" : selected() ? "Link" : "Devices",
+    };
+    if (result?.metrics?.events?.length) tabs.events = "Replay";
+    if (result?.decode) tabs.packets = "Packets";
+    if (result) tabs.output = "Output";
+    if (!(pane in tabs)) pane = "traffic";
+    return `<section class="dock" aria-label="Lab tools">
+        <div class="paneltabs">${Object.entries(tabs)
+          .map(
+            ([id, title]) =>
+              `<button data-pane="${id}" aria-pressed="${pane === id}">${title}</button>`,
+          )
+          .join("")}</div>
+        ${statusBar()}
+        <div class="dockbody">
+        <div class="traffic" ${pane === "traffic" ? "" : "hidden"}>${trafficForm()}<small>Isolated Ethernet · Each run starts fresh.</small></div>
+        ${pane === "traffic" && graph.nodes.length ? `<div class="overview-list">${inventory()}</div>` : ""}
+        ${pane === "inspect" ? `<div class="inspector">${inspector()}</div>` : ""}
+        ${pane === "events" ? '<section id="replay"></section>' : ""}
+        ${pane === "output" ? output() : ""}
+        ${pane === "packets" ? '<section class="packets"></section>' : ""}
+        </div></section>`;
+  }
+  function tools() {
+    const tool = (k, title, label = "", disabled = false, pressed = null) =>
+      `<button data-do="${k}" title="${title}" aria-label="${title}" ${disabled ? "disabled" : ""} ${pressed == null ? "" : `aria-pressed="${pressed}"`} ${k === "h" || k === "s" ? 'draggable="true"' : ""}>${labIcon(k)}${label ? `<span>${label}</span>` : ""}</button>`;
+    return `<div class="labtools">
+      <select id="layout" aria-label="Load topology">${choice === "custom" ? '<option value="custom" selected disabled>Custom</option>' : ""}${Object.entries(
+        presets,
+      )
+        .map(([k, v]) => option(k, v, choice))
+        .join("")}</select>
+      <div class="creation">${tool("h", "Add host", "Host")}${tool("s", "Add switch", "Switch")}${tool("link", "Connect nodes", "Link", false, joining)}${tool("ping", "Ping between hosts", "Ping", !data.lab.enabled || !data.lab.installed || hosts().length < 2, pinging)}</div>
+      <div class="files">${tool("undo", "Undo edit", "", !history.past.length)}${tool("redo", "Redo edit", "", !history.future.length)}${tool("open", "Open topology")}${tool("save", "Save topology")}</div>
+      <input type="file" hidden id="loadfile" accept=".json">
+      </div>`;
+  }
+  function diagram() {
+    const hs = hosts().length,
+      count = graph.nodes.length - hs;
+    const note =
+      joining || pinging
+        ? first
+          ? `Choose ${pinging ? "a destination host" : "another device"} for ${first}.`
+          : pinging
+            ? "Choose a source host."
+            : "Choose the first device."
+        : "";
+    return `<section class="canvas" aria-label="Topology studio">
+       <div class="board"><div class="mapscroll"><svg id="design" width="${zoom * 100}%" height="${zoom * 100}%" viewBox="0 0 800 450" aria-label="Editable lab topology">${draw()}</svg></div>
+       ${graph.nodes.length ? "" : '<div class="blank"><h3>Build a topology</h3><p>Add a switch and two hosts, then connect them with Link.</p></div>'}</div>
+       <div id="hint" role="status" class="${feedback ? "warn" : ""}">${esc(feedback || note)}${joining || pinging ? '<button data-do="clear-tool">Cancel</button>' : ""}</div>
+       <div class="boardinfo"><span class="totals">${hs} host${hs === 1 ? "" : "s"} · ${count} switch${count === 1 ? "" : "es"} · ${graph.links.length} link${graph.links.length === 1 ? "" : "s"}</span>
+       <div class="zoom"><button data-do="labels" title="Show link and address labels" aria-label="Show link and address labels" aria-pressed="${labels}">${labIcon("labels")}</button>
+       <button data-do="out" aria-label="Zoom out" ${zoom <= 0.75 ? "disabled" : ""}>−</button><button data-do="fit" aria-label="Reset zoom">${Math.round(zoom * 100)}%</button><button data-do="in" aria-label="Zoom in" ${zoom >= 2.5 ? "disabled" : ""}>+</button></div></div>
+    </section>`;
   }
   function show() {
-    const hs = hosts(),
-      count = graph.nodes.length - hs.length;
-    const tool = (k, title, label = "") =>
-      `<button data-do="${k}" title="${title}" aria-label="${title}" ${k === "undo" && !history.length ? "disabled" : ""} class="${k === "link" && joining ? "active" : ""}">${labIcon(k)}${label}</button>`;
-    const note = joining
-      ? first
-        ? `Select a second node to connect to ${first}.`
-        : "Choose the first node."
-      : graph.nodes.length
-        ? "Drag devices to move them. Select a device or link to inspect it."
-        : "Add a switch and two hosts, then connect them.";
-    view.innerHTML =
-      heading(
-        "Topology studio",
-        "Isolated Ethernet  ·  Native Netlab  ·  Virtual clock",
-        `<a class="swap" href="#network">${ico("network")} Live network ${ico("arrow", 13)}</a>`,
-      ) +
-      `<fieldset class="desk" ${busy ? "disabled" : ""}>
- <div class="workbench">
- <div class="toolrow">
- <select id="layout" aria-label="Load topology"><option value="" selected disabled>${presets[choice] || "Custom"}</option>${Object.entries(
-   presets,
- )
-   .map(([k, v]) => option(k, v))
-   .join("")}</select>
- ${tool("h", "Add host", "Host")}${tool("s", "Add switch", "Switch")}${tool("link", "Connect nodes", "Link")}
- <div class="righttools">${tool("undo", "Undo edit")}${tool("open", "Open topology")}${tool("save", "Save topology")}</div>
- <input type="file" hidden id="loadfile" accept=".json">
- </div>
- <div class="board"><div class="mapscroll"><svg id="design" width="${zoom * 100}%" height="${zoom * 100}%" viewBox="0 0 800 450" aria-label="Editable lab topology">${draw()}</svg></div>
- <div class="boardinfo"><span class="totals"><span>${labIcon("h")} ${hs.length} ${hs.length === 1 ? "host" : "hosts"}</span><span>${labIcon("s")} ${count} ${count === 1 ? "switch" : "switches"}</span><span>${labIcon("link")} ${graph.links.length} ${graph.links.length === 1 ? "link" : "links"}</span></span><div><button data-do="out" aria-label="Zoom out">−</button><button data-do="fit" aria-label="Reset zoom">${Math.round(zoom * 100)}%</button><button data-do="in" aria-label="Zoom in">+</button></div></div></div>
- <div id="hint" role="status" class="${feedback ? "warn" : ""}">${esc(feedback || note)}</div>
- </div>
- <div class="controls"><div>${trafficForm()}</div><div>${inspector()}</div></div>
- ${terminal()}${result?.metrics?.events?.length ? '<section id="replay" class="resultbox"></section>' : ""}${result?.decode ? '<section class="packets"></section>' : ""}${output()}</fieldset>`;
+    stop();
+    const prev = $(".mapscroll");
+    const position = prev &&
+      prev.clientWidth && [
+        (prev.scrollLeft + prev.clientWidth / 2) / prev.scrollWidth,
+        (prev.scrollTop + prev.clientHeight / 2) / prev.scrollHeight,
+      ];
+    view.innerHTML = `<fieldset class="desk ${pane === "packets" ? "reading" : ""}" ${busy ? "disabled" : ""}>
+      ${tools()}${diagram()}${panels()}</fieldset>`;
+    const map = $(".mapscroll");
+    if (position && zoom > 1) {
+      map.scrollLeft = map.scrollWidth * position[0] - map.clientWidth / 2;
+      map.scrollTop = map.scrollHeight * position[1] - map.clientHeight / 2;
+    }
+    bindTools();
+    bindTraffic();
+    bindInspector();
+    mountDiagram(map);
+    if (pane === "events") replay(result.metrics);
+    if (pane === "packets") packetPanel($(".packets"), result.decode);
+  }
+  function bindTools() {
     $(".desk").onclick = (e) => {
       const button = e.target.closest("button");
-      if (!button) return;
+      if (!button || busy) return;
+      if (!button.dataset.do && !button.dataset.edge && !button.dataset.pane)
+        return;
       e.preventDefault();
+      if (button.dataset.pane) {
+        pane = button.dataset.pane;
+        cancelTool();
+        show();
+        $(`[data-pane="${pane}"]`)?.focus({ preventScroll: true });
+        return;
+      }
       if (button.dataset.do === "submit") return submit($("#line").value);
       if (button.dataset.do === "help") return submit("help");
       if (button.dataset.edge) return pick(button.dataset.edge);
@@ -714,6 +1112,7 @@ const studioView = (() => {
       remember();
       choice = e.target.value;
       graph = preset(choice);
+      tap = "";
       if (["isolated", "routed"].includes(choice)) {
         src = "h1";
         dst = "h4";
@@ -728,7 +1127,9 @@ const studioView = (() => {
       try {
         if (file.size > 32768) throw Error();
         const imported = readDesign(await file.text());
-        if (page() !== "lab" || busy) return;
+        relocate(imported.nodes);
+        if (page() !== "lab" || busy || !e.target.isConnected) return;
+        tap = "";
         nodeConsole.reset();
         change(() => {
           graph = imported;
@@ -737,25 +1138,52 @@ const studioView = (() => {
         message("Invalid topology file. Use a saved Netlab JSON up to 32 KiB.");
       }
     };
+  }
+  function bindTraffic() {
     $("#mode").onchange = (e) => {
       mode = e.target.value;
-      result = null;
+      resetRun();
       show();
     };
     if ($("#src")) {
       $("#src").onchange = (e) => {
         if (dst === e.target.value) dst = src;
         src = e.target.value;
-        result = null;
+        resetRun();
         show();
       };
       $("#dst").onchange = (e) => {
         if (src === e.target.value) src = dst;
         dst = e.target.value;
-        result = null;
+        resetRun();
         show();
       };
     }
+    if ($("#service"))
+      $("#service").onchange = (e) => {
+        const input = e.target;
+        if (input.validity.valid && input.value) {
+          port = +input.value;
+          resetRun();
+          show();
+        } else {
+          input.value = port;
+          message("Choose a port from 1 to 65535.");
+        }
+      };
+    $("#capture").onchange = (e) => {
+      capture = e.target.checked;
+      resetRun();
+      show();
+    };
+    if ($("#tap"))
+      $("#tap").onchange = (e) => {
+        tap = e.target.value;
+        resetRun();
+        show();
+      };
+  }
+  function bindInspector() {
     if ($("#line")) {
       $("#history").scrollTop = $("#history").scrollHeight;
       $("#line").onkeydown = (e) => {
@@ -765,29 +1193,6 @@ const studioView = (() => {
         }
       };
     }
-    if ($("#service"))
-      $("#service").onchange = (e) => {
-        const input = e.target;
-        if (input.validity.valid && input.value) {
-          port = +input.value;
-          result = null;
-          show();
-        } else {
-          input.value = port;
-          message("Choose a port from 1 to 65535.");
-        }
-      };
-    $("#capture").onchange = (e) => {
-      capture = e.target.checked;
-      result = null;
-      show();
-    };
-    if ($("#tap"))
-      $("#tap").onchange = (e) => {
-        tap = e.target.value;
-        result = null;
-        show();
-      };
     if ($("#access"))
       $("#access").onchange = (e) => {
         const input = e.target,
@@ -829,9 +1234,37 @@ const studioView = (() => {
         change(() => (selected()[id] = v), focus);
       };
     }
-    if (result?.metrics?.events?.length) replay(result.metrics);
-    if (result?.decode) packetPanel($(".packets"), result.decode);
-    gestures($("#design"));
   }
-  return { show };
+  function mountDiagram(map) {
+    const svg = $("#design");
+    const adapt = (resized = false) => {
+      if (!svg.isConnected) return;
+      const scale = svg.getScreenCTM()?.a || 1;
+      const next = scale < 0.84,
+        small = scale < 0.62;
+      if (next === compact && small === moreCompact) return;
+      compact = next;
+      moreCompact = small;
+      svg.innerHTML = draw();
+      if (resized && pane === "events")
+        highlightDecision(result.metrics.events[decision]);
+    };
+    if (pane !== "packets") {
+      adapt();
+      resize = new ResizeObserver(adapt);
+      resize.observe(map);
+    }
+    gestures(svg);
+  }
+  if (typeof module !== "undefined")
+    module.exports = {
+      placement,
+      reserve,
+      relocate,
+      historyStep,
+      initialDecision,
+      badgePosition,
+      availableTap,
+    };
+  return { show, stop };
 })();
