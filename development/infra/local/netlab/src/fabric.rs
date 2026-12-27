@@ -7,7 +7,9 @@ use smoltcp::wire::{EthernetAddress, EthernetFrame};
 use crate::{
     capture::Capture,
     host::Host,
+    routing::Routing,
     topology::{Edge, Node, Topology, edge},
+    vlan::{Switching, Vid},
 };
 
 pub struct Link {
@@ -44,8 +46,12 @@ pub struct Lab {
     pub now: i64,
     pub emitted: u64,
     pub service_port: u16,
-    ports: Topology,
-    learned: BTreeMap<(Node, EthernetAddress), Node>,
+    pub ports: Topology,
+    pub switching: Switching,
+    pub routing: Routing,
+    pub trace: bool,
+    events: usize,
+    learned: BTreeMap<(Node, Vid, EthernetAddress), Node>,
     pending: BTreeMap<i64, Vec<Transit>>,
     pub capture: Option<Capture>,
 }
@@ -79,6 +85,10 @@ impl Lab {
             emitted: 0,
             service_port: crate::traffic::DEFAULT_SERVICE_PORT,
             ports,
+            switching: Switching::default(),
+            routing: Routing::default(),
+            trace: false,
+            events: 0,
             learned: BTreeMap::new(),
             pending: BTreeMap::new(),
             capture: None,
@@ -119,6 +129,20 @@ impl Lab {
         edge(host, *self.ports.0[&host].first().unwrap())
     }
 
+    pub fn event(&mut self, node: Node, peer: Node, vid: Vid, why: &str) {
+        // Keep trace output within the console's 128 KiB response budget.
+        const MAX_EVENTS: usize = 384;
+        if !self.trace || self.events > MAX_EVENTS {
+            return;
+        }
+        if self.events == MAX_EVENTS {
+            println!("trace truncated");
+        } else {
+            println!("event {} {node} {peer} {vid} {why}", self.now);
+        }
+        self.events += 1;
+    }
+
     fn send(&mut self, from: Node, to: Node, data: Rc<[u8]>) -> Result<()> {
         let pair = edge(from, to);
         let link = self.links.get_mut(&pair).unwrap();
@@ -133,6 +157,7 @@ impl Lab {
         }
         if !link.up {
             link.dropped += 1;
+            self.event(from, to, 0, "link-down");
             return Ok(());
         }
         if let Some(capture) = &mut self.capture
@@ -153,30 +178,68 @@ impl Lab {
         let Transit { from, to, data } = transit;
         if let Some(host) = self.hosts.get_mut(&to) {
             host.port.incoming.push_back(data.to_vec());
+            self.event(to, from, self.switching.access(to), "received");
             return Ok(());
         }
 
+        let Some((vid, data)) = self.switching.ingress(to, from, data.clone()) else {
+            self.link(edge(to, from))?.dropped += 1;
+            self.event(
+                to,
+                from,
+                crate::vlan::tag(&data).map_or(0, |t| t.vlan_id.value()),
+                "ingress-denied",
+            );
+            return Ok(());
+        };
         let header = EthernetFrame::new_checked(&data[..]).context("invalid lab frame")?;
         ensure!(header.src_addr().is_unicast(), "invalid Ethernet source");
-        self.learned.insert((to, header.src_addr()), from);
-        if let Some(&next) = self.learned.get(&(to, header.dst_addr())) {
-            if next != from {
-                self.send(to, next, data)?;
+        self.learned.insert((to, vid, header.src_addr()), from);
+        self.event(to, from, vid, "ingress");
+        let (consumed, output) = self.routing.receive(to, vid, &data)?;
+        if let Some(out) = output {
+            self.event(to, from, out.vlan, out.reason);
+            if let Some(frame) = out.frame {
+                self.bridge(to, None, out.vlan, frame)?;
             }
-        } else {
-            // The topology validator excludes cycles, so flooding terminates.
-            for next in self.ports.0[&to].clone() {
-                if next != from {
-                    self.send(to, next, Rc::clone(&data))?;
-                }
+        }
+        if !consumed {
+            self.bridge(to, Some(from), vid, data)?;
+        }
+        Ok(())
+    }
+    fn bridge(&mut self, sw: Node, source: Option<Node>, vid: Vid, data: Rc<[u8]>) -> Result<()> {
+        let mac = EthernetFrame::new_checked(&data[..])?.dst_addr();
+        let learned = self.learned.get(&(sw, vid, mac)).copied();
+        for next in self.ports.0[&sw].clone() {
+            if Some(next) == source || learned.is_some_and(|port| port != next) {
+                continue;
+            }
+            if let Some(frame) = self.switching.egress(sw, next, vid, &data) {
+                self.event(
+                    sw,
+                    next,
+                    vid,
+                    if learned.is_some() {
+                        "forward"
+                    } else {
+                        "flood"
+                    },
+                );
+                self.send(sw, next, frame)?;
+            } else {
+                self.event(sw, next, vid, "vlan-excluded");
             }
         }
         Ok(())
     }
-
     pub fn forwarding_table(&self) {
-        for ((switch, mac), peer) in &self.learned {
-            println!("learned {switch} {mac} {peer}");
+        for ((switch, vid, mac), peer) in &self.learned {
+            if *vid == 1 {
+                println!("learned {switch} {mac} {peer}");
+            } else {
+                println!("learned {switch} {mac} {peer} vlan {vid}");
+            }
         }
     }
 
@@ -192,6 +255,12 @@ impl Lab {
             outputs.extend(host.port.outgoing.drain(..).map(|frame| (node, frame)));
         }
         for (node, frame) in outputs {
+            self.event(
+                node,
+                self.attachment(node).1,
+                self.switching.access(node),
+                "sent",
+            );
             self.send(node, self.attachment(node).1, frame.into())?;
         }
         self.now += 1;

@@ -75,8 +75,42 @@ annulon-netlab --topo single,2 --address h1=192.0.2.1/24 --address h2=192.0.2.2/
 IPv4 assignments must be unique unicast host addresses. Initial prefixes are
 applied before traffic starts. The service port applies to TCP and UDP and
 must be in 1–65535. The default remains 8080. The forwarding command prints
-learned switch, MAC and peer triples. The isolated stack has no routes between
-different subnets.
+learned switch, MAC and peer triples, with an additional VLAN field outside
+VLAN 1. Different subnets require explicit gateways and routed interfaces.
+
+## Switching and connected IPv4 routing
+
+The [Packet Tracer workflow review](PACKET_TRACER_REVIEW.md) explains which
+problems the following experiment addresses. Run from the netlab directory.
+
+```sh
+cargo run --release --locked -- --topo linear,2 --address h1=10.0.10.2/24 --address h2=10.0.20.2/24 --access h1=10 --access h2=20 --trunk s1-s2=10,20 --trunk s2-s1=10,20 --svi s1.10=10.0.10.1/24 --svi s1.20=10.0.20.1/24 --gateway h1=10.0.10.1 --gateway h2=10.0.20.1 --trace --run "show vlan brief" --run "show ip route" --run "h1 ping h2" --run forwarding --run stats
+```
+
+* An unconfigured port carries untagged VLAN 1. `--access` identifies the
+  switch port by its attached host. VLANs 1 through 4094 are assignable.
+  MAC learning is scoped to each switch and VLAN. Flooding excludes ports
+  outside the VLAN. A skipped flood port is not itself a packet drop.
+* `--trunk` names the local switch first. Each endpoint has an independent
+  list of up to 64 VLANs. Every allowed VLAN on a trunk carries a real
+  802.1Q header. Access ports remove the tag on egress. A receiving switch
+  rejects an unexpected or disallowed tag before learning the source.
+  Link counters describe admission onto the wire. A frame admitted there
+  can still be rejected at the receiving port.
+* Each `--svi` enables one connected IPv4 network on a switch. Up to 64
+  interfaces are allowed overall. The gateway resolves next hops with ARP,
+  changes the Ethernet addresses, decrements TTL and recalculates the IP
+  checksum. Only one initial packet is queued per unresolved destination.
+  There is no static or dynamic routing between routers, local gateway
+  services, ICMP error generation, spanning tree or redundant fabric.
+* `--trace` emits the first 384 forwarding events and marks truncation.
+  These events describe decisions with virtual time, node, peer and VLAN.
+  A VLAN value of zero means unavailable. The UI replays the recorded
+  sequence. It cannot rewind the running stack. The optional observer
+  has its own process, dependencies and permission boundary.
+
+For a negative control, change only `s2-s1=10,20` to `s2-s1=10`. Expect
+an ingress denial at s2 for VLAN 20. Restore it before testing recovery.
 
 The standalone option `--inspect` reads a PCAP or PCAPNG stream from
 standard input, returns frame metadata and literal captured bytes in JSON
@@ -115,7 +149,7 @@ a typo is recoverable and an intentional timeout is shown at the prompt.
 
 ## Inspect the packets
 
-Open the completed file in Wireshark. Use the display filter
+Open the completed file in the built-in **Packets** workspace. In an optional Wireshark comparison use the display filter
 `arp || icmp || udp || tcp`. With the default capture point, the demo
 shows three echo requests and two replies. On the destination link the
 dropped request never enters the link, so that tap sees two of each.

@@ -29,12 +29,19 @@ fn describe(link: DataLink, data: &[u8]) -> Value {
         frame["src"] = json!(mac(e.source()));
         frame["dst"] = json!(mac(e.destination()));
     }
-    if !p.link_exts.is_empty() {
+    if link == DataLink::ETHERNET
+        && let Some(tag) = crate::vlan::tag(data)
+    {
+        let id = tag.vlan_id.value();
+        frame["vlan"] = json!(id);
+        layers.push(format!("802.1Q VLAN {id}"));
+    } else if !p.link_exts.is_empty() {
         layers.push(format!("{} link extensions", p.link_exts.len()));
     }
     match &p.net {
         Some(NetSlice::Ipv4(ip)) => {
             layers.push("IPv4".into());
+            frame["ttl"] = json!(ip.header().ttl());
             frame["src"] = json!(ip.header().source_addr().to_string());
             frame["dst"] = json!(ip.header().destination_addr().to_string());
         }

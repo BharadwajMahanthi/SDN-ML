@@ -7,7 +7,7 @@ from pathlib import Path
 
 from evidence import snapshot
 from lab_runner import TOPOLOGIES, demo, executable, experiment
-from network_view import network_snapshot
+from network_view import network_snapshot, observe_adapter
 from packets import MAX_CAPTURE, dissect
 
 HERE = Path(__file__).resolve().parent
@@ -30,6 +30,7 @@ def server(
     port: int,
     enable_lab: bool,
     enable_network: bool = False,
+    observe_interface: str | None = None,
 ) -> HTTPServer:
     class Handler(BaseHTTPRequestHandler):
         timeout = 3
@@ -93,6 +94,7 @@ def server(
                 return self.reply(404)
             data = snapshot(root, report)
             data["network_enabled"] = enable_network
+            data["observation_point"] = observe_interface if enable_network else None
             data["lab"] = {
                 "enabled": enable_lab,
                 "installed": bool(executable()),
@@ -101,7 +103,21 @@ def server(
             self.reply(200, json.dumps(data).encode(), "application/json")
 
         def do_POST(self):
-            if not enable_lab or not self.allowed(api=True):
+            if not self.allowed(api=True):
+                return self.reply(403)
+            if self.path == "/api/observe":
+                if not enable_network or not observe_interface:
+                    return self.reply(403)
+                if "Transfer-Encoding" in self.headers or self.headers.get_all(
+                    "Content-Length", []
+                ) != ["0"]:
+                    return self.reply(400)
+                result = observe_adapter(observe_interface)
+                print(
+                    f"Local Ethernet observation ok={'error' not in result}", flush=True
+                )
+                return self.reply(200, json.dumps(result).encode(), "application/json")
+            if not enable_lab:
                 return self.reply(403)
             if self.path in ("/api/experiment", "/api/inspect"):
                 inspect = self.path == "/api/inspect"
@@ -166,9 +182,12 @@ def serve(
     port: int,
     enable_lab: bool,
     enable_network: bool = False,
+    observe_interface: str | None = None,
 ) -> int:
     try:
-        with server(root, report, port, enable_lab, enable_network) as http:
+        with server(
+            root, report, port, enable_lab, enable_network, observe_interface
+        ) as http:
             print(
                 f"Annulon  http://127.0.0.1:{http.server_port}/   Ctrl+C to stop",
                 flush=True,

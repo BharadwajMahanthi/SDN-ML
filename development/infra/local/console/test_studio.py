@@ -82,6 +82,7 @@ class TopologyBoundary(unittest.TestCase):
                     "Origin": "http://127.0.0.1:" + str(http.server_port),
                 }
                 self.assertEqual(send("/api/network", "GET", **auth), 403)
+                self.assertEqual(send("/api/observe", "POST", b"", **auth), 403)
                 for endpoint in ("/api/inspect", "/api/experiment"):
                     self.assertEqual(send(endpoint, "POST", b"x"), 403)
                     self.assertEqual(send(endpoint, "POST", b"x", **auth), 400)
@@ -107,6 +108,97 @@ class TopologyBoundary(unittest.TestCase):
             finally:
                 http.shutdown()
                 thread.join(1)
+
+    def test_l3_boundaries(self):
+        for cfg in (
+            {"tap": "s1-s2"},
+            {"tap": "h1-s1 --run"},
+            {"access": {"h1": True}},
+            {"access": {"h1": 0}},
+            {"access": {"h1": 4095}},
+            {"trunks": {"h1-s1": [10]}},
+            {"svis": {"s1.0": "10.0.0.1/24"}},
+            {"svis": {"s1.10": "10.0.0.1/24 --run"}},
+            {"gateways": {"s1": "192.0.2.1"}},
+            {"gateways": {"h1": "example.org"}},
+            {"interfaces": {}},
+            True,
+        ):
+            with self.subTest(cfg=cfg), self.assertRaises(ValueError):
+                plan({**design(), "network": cfg})
+
+    def test_observation_contract_excludes_raw_fields(self):
+        frame = {"wire": 42, "us": 100, "vlan": None, "ether_type": 2048}
+        sample = {
+            "frames": [frame],
+            "limited": False,
+            "stats": None,
+            "elapsed_ms": 2000,
+        }
+        self.assertTrue(network_view._valid_sample(sample))
+        for patch in (
+            {"wire": True},
+            {"vlan": 4096},
+            {"data": "extra"},
+            {"ether_type": 65536},
+            {"us": -1},
+        ):
+            self.assertFalse(
+                network_view._valid_sample({**sample, "frames": [{**frame, **patch}]})
+            )
+        self.assertFalse(network_view._valid_sample({**sample, "limited": True}))
+        self.assertIn("error", network_view.observe_adapter("--list"))
+
+    @unittest.skipUnless(executable(), "requires release binary")
+    def test_two_taps_record_same_ip_request_with_changed_mac_ttl_and_tag(self):
+        options = design()
+        net = {
+            "access": {"h1": 10, "h2": 20},
+            "trunks": {"s1-s2": [10, 20], "s2-s1": [10, 20]},
+            "svis": {"s1.10": "10.0.10.1/24", "s1.20": "10.0.20.1/24"},
+            "gateways": {"h1": "10.0.10.1", "h2": "10.0.20.1"},
+        }
+        options.update(
+            mode="ping",
+            nodes=["h1", "h2", "s1", "s2"],
+            addresses={"h1": "10.0.10.2/24", "h2": "10.0.20.2/24"},
+            network=net,
+        )
+        options["links"][1]["b"] = "s2"
+        options["links"].append(
+            {"a": "s1", "b": "s2", "up": True, "delay": 1, "rate": 0}
+        )
+
+        def ping():
+            result = experiment(options)
+            self.assertTrue(result["ok"], result["output"])
+            self.assertTrue(
+                any(e["reason"] == "routed" for e in result["metrics"]["events"])
+            )
+            return next(
+                p
+                for p in result["decode"]["packets"]
+                if p["protocol"] == "ICMP" and p["src"] == "10.0.10.2"
+            )
+
+        host = ping()
+        net["tap"] = "s1-s2"
+        trunk = ping()
+        self.assertNotIn("vlan", host)
+        self.assertEqual(trunk["vlan"], 20)
+        self.assertEqual(host["ttl"] - 1, trunk["ttl"])
+        self.assertNotEqual(host["hex"][:24], trunk["hex"][:24])
+        self.assertEqual(host["hex"][68:], trunk["hex"][76:])
+        self.assertEqual(trunk["size"], host["size"] + 4)
+        net["trunks"]["s2-s1"] = [10]
+        result = experiment(options)
+        self.assertFalse(result["ok"])
+        self.assertTrue(
+            any(
+                e["reason"] == "ingress-denied" and e["vlan"] == 20
+                for e in result["metrics"]["events"]
+            )
+        )
 
     @unittest.skipUnless(executable(), "build the release binary as a regular user")
     def test_real_frames_follow_config_and_control(self):

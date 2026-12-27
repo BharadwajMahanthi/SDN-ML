@@ -8,7 +8,7 @@ from pathlib import Path
 from evidence import RUNS, snapshot
 from lab_runner import TOPOLOGIES, demo, executable
 from local_server import serve
-from network_view import network_snapshot
+from network_view import network_snapshot, observe_adapter
 from packets import inspect_file
 
 
@@ -53,7 +53,18 @@ def main() -> int:
     web.add_argument(
         "--enable-network", action="store_true", help="allow local OS network snapshots"
     )
+    commands.add_parser(
+        "observe", help="sample local Ethernet metadata for up to two seconds"
+    ).add_argument("interface")
+    web.add_argument(
+        "--observe-interface",
+        help="permit explicit header sampling only on this adapter with --enable-network",
+    )
     args = parser.parse_args()
+    if args.command == "observe":
+        result = observe_adapter(args.interface)
+        print(json.dumps(result, indent=None if args.json else 2))
+        return 1 if "error" in result else 0
     if args.command == "inspect":
         try:
             engine = executable()
@@ -93,7 +104,16 @@ def main() -> int:
     if args.command == "serve":
         if not 0 <= args.port <= 65535:
             parser.error("Expected a port from 0 to 65535")
-        return serve(root, args.report, args.port, args.enable_lab, args.enable_network)
+        if args.observe_interface and not args.enable_network:
+            parser.error("--observe-interface requires --enable-network")
+        return serve(
+            root,
+            args.report,
+            args.port,
+            args.enable_lab,
+            args.enable_network,
+            args.observe_interface,
+        )
 
     data = snapshot(root, getattr(args, "report", None))
     if args.command == "show":

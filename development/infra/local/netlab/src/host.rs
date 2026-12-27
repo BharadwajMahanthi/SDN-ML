@@ -35,27 +35,7 @@ impl Host {
     }
 
     pub fn configure(&mut self, cidr: &str) -> Result<()> {
-        let network: IpCidr = cidr
-            .parse()
-            .map_err(|_| anyhow::anyhow!("invalid IPv4 prefix"))?;
-        let IpAddress::Ipv4(address) = network.address();
-        let prefix = network.prefix_len();
-        ensure!(
-            !address.is_unspecified()
-                && !address.is_multicast()
-                && !address.is_broadcast()
-                && !address.is_loopback()
-                && prefix > 0,
-            "expected a unicast IPv4 host"
-        );
-        if prefix < 31 {
-            let host_mask = u32::MAX >> prefix;
-            let part = u32::from(address) & host_mask;
-            ensure!(
-                part != 0 && part != host_mask,
-                "network and broadcast addresses cannot be assigned"
-            );
-        }
+        let network = validated_cidr(cidr)?;
         self.ip = network.address();
         self.interface.update_ip_addrs(|ips| ips[0] = network);
         Ok(())
@@ -114,4 +94,29 @@ impl phy::TxToken for Sender<'_> {
         self.0.push(packet);
         result
     }
+}
+
+pub fn validated_cidr(cidr: &str) -> Result<IpCidr> {
+    let network: IpCidr = cidr
+        .parse()
+        .map_err(|_| anyhow::anyhow!("invalid IPv4 prefix"))?;
+    let IpAddress::Ipv4(address) = network.address();
+    let prefix = network.prefix_len();
+    ensure!(
+        !address.is_unspecified()
+            && !address.is_multicast()
+            && !address.is_broadcast()
+            && !address.is_loopback()
+            && prefix > 0,
+        "expected a unicast IPv4 host"
+    );
+    if prefix < 31 {
+        let host_mask = u32::MAX >> prefix;
+        let part = u32::from(address) & host_mask;
+        ensure!(
+            part != 0 && part != host_mask,
+            "network and broadcast addresses cannot be assigned"
+        );
+    }
+    Ok(network)
 }

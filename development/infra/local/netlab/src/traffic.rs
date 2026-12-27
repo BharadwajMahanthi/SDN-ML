@@ -43,6 +43,11 @@ impl Lab {
                 "TCP transfer must be 1..{MAX_TRANSFER} bytes"
             );
         }
+        self.routing.begin();
+        if !self.routing.can_send(a, &self.hosts[&a], self.hosts[&b].ip) {
+            self.event(a, b, self.switching.access(a), "no-route");
+            println!("No route on {a} for {b}");
+        }
         let start = self.now;
         let result = match flow {
             Flow::Ping => self.ping(a, b),

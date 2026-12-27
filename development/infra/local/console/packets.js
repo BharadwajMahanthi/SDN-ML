@@ -61,7 +61,7 @@ function packetPanel(root, decode) {
       );
     }
     find(".frame").innerHTML =
-      `<div class="packethead"><b>Frame ${p.no}</b><span>${p.size} captured / ${p.wire} on wire · bytes</span></div><div class="layers">${escape(p.layers.split(":").join("  ›  "))}</div><pre>${escape(lines.join("\n"))}</pre>`;
+      `<div class="packethead"><b>Frame ${p.no}</b><span>${p.size} captured / ${p.wire} on wire · bytes</span></div><div class="layers">${escape(p.layers.split(":").join("  ›  ") + (p.ttl != null ? "  ·  TTL " + p.ttl : ""))}</div><pre>${escape(lines.join("\n"))}</pre>`;
   };
   const filter = () => {
     const q = find("input").value.toLowerCase().trim();

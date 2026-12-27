@@ -19,11 +19,12 @@ COUNTERS = re.compile(
 )
 
 
-def executable() -> Path | None:
+def executable(*, observer: bool = False) -> Path | None:
+    name = "annulon-observe" if observer else "annulon-netlab"
     binary = (
         Path(__file__).resolve().parent.parent
         / "netlab/target/release"
-        / ("annulon-netlab.exe" if os.name == "nt" else "annulon-netlab")
+        / (name + ".exe" if os.name == "nt" else name)
     )
     if (
         binary.resolve() != binary
@@ -41,11 +42,76 @@ def _check(condition, message="Invalid topology or traffic settings."):
         raise ValueError(message)
 
 
+def _network_args(config, hosts, nodes, pairs, capture):
+    """Allow structured network settings only. The native layer owns routing semantics."""
+    _check(
+        type(config) is dict
+        and config.keys() <= {"access", "trunks", "svis", "gateways", "tap"}
+    )
+    args = ["--trace"]
+
+    def entries(key, limit):
+        obj = config.get(key, {})
+        _check(type(obj) is dict and len(obj) <= limit)
+        return obj.items()
+
+    def vlan(v):
+        _check(type(v) is int and 1 <= v <= 4094)
+        return str(v)
+
+    def interface(value):
+        _check(
+            type(value) is str
+            and len(value) <= 18
+            and str(ipaddress.IPv4Interface(value)) == value
+        )
+        return value
+
+    def attached(port):
+        _check(type(port) is str)
+        a, _, b = port.partition("-")
+        _check(a in nodes and b in nodes and (port in pairs or f"{b}-{a}" in pairs))
+        return a, b
+
+    for h, v in entries("access", 32):
+        _check(h in hosts)
+        args.extend(["--access", h + "=" + vlan(v)])
+    for pair, allowed in entries("trunks", 126):
+        a, b = attached(pair)
+        _check(a.startswith("s") and b.startswith("s"))
+        _check(type(allowed) is list and 1 <= len(allowed) <= 64)
+        ids = [vlan(i) for i in allowed]
+        _check(len(set(ids)) == len(ids))
+        args.extend(["--trunk", pair + "=" + ",".join(ids)])
+    for key, value in entries("svis", 64):
+        _check(type(key) is str)
+        sw, _, num = key.partition(".")
+        _check(
+            sw in nodes
+            and sw.startswith("s")
+            and re.fullmatch(r"[1-9]\d{0,3}", num)
+            and vlan(int(num)) == num
+        )
+        args.extend(["--svi", key + "=" + interface(value)])
+    for h, addr in entries("gateways", 32):
+        _check(
+            h in hosts
+            and type(addr) is str
+            and str(ipaddress.IPv4Address(addr)) == addr
+        )
+        args.extend(["--gateway", h + "=" + addr])
+    if config.get("tap") is not None:
+        _check(capture)
+        attached(config["tap"])
+        args.extend(["--tap", config["tap"]])
+    return args
+
+
 def plan(spec: dict) -> tuple[str, list[str], list[str]]:
     """Check the wire format here. Rust owns topology semantics and execution."""
     _check(
         type(spec) is dict
-        and spec.keys()
+        and spec.keys() - {"network"}
         == {
             "nodes",
             "links",
@@ -97,6 +163,10 @@ def plan(spec: dict) -> tuple[str, list[str], list[str]]:
         network = ipaddress.IPv4Interface(raw)
         _check(str(network) == raw)
         settings.extend(["--address", name + "=" + str(network)])
+    if "network" in spec:
+        settings.extend(
+            _network_args(spec["network"], hosts, nodes, pairs, spec["capture"])
+        )
     commands.extend(
         [
             mode if mode in ("demo", "pingall") else f"{src} {mode} {dst}",
@@ -111,9 +181,31 @@ def _metrics(output: str) -> dict:
     stats = {}
     learned = []
     links = []
+    events = []
     for line in output.splitlines():
-        if match := re.fullmatch(r"learned (s\d+) ([0-9a-fA-F-]{17}) ([sh]\d+)", line):
-            learned.append({"switch": match[1], "mac": match[2], "peer": match[3]})
+        if match := re.fullmatch(
+            r"event (\d+) ([sh]\d+) ([sh]\d+) (\d+) ([a-z-]+)", line
+        ):
+            events.append(
+                {
+                    "time": int(match[1]),
+                    "node": match[2],
+                    "peer": match[3],
+                    "vlan": int(match[4]),
+                    "reason": match[5],
+                }
+            )
+        elif match := re.fullmatch(
+            r"learned (s\d+) ([0-9a-fA-F-]{17}) ([sh]\d+)(?: vlan (\d+))?", line
+        ):
+            learned.append(
+                {
+                    "switch": match[1],
+                    "mac": match[2],
+                    "peer": match[3],
+                    "vlan": int(match[4] or 1),
+                }
+            )
         elif match := SUMMARY.fullmatch(line):
             stats = {"elapsed_ms": int(match[1]), "frames": int(match[2])}
         elif match := COUNTERS.fullmatch(line):
@@ -126,7 +218,13 @@ def _metrics(output: str) -> dict:
                     "dropped": int(match[5]),
                 }
             )
-    return {**stats, "links": links, "learned": learned}
+    return {
+        **stats,
+        "links": links,
+        "learned": learned,
+        "events": events,
+        "truncated": "trace truncated" in output.splitlines(),
+    }
 
 
 def _run(
@@ -170,6 +268,9 @@ def _run(
                     .removeprefix("Error: ")
                 )
                 allowed = (
+                    "overlapping connected routes",
+                    "invalid VLAN interface",
+                    "gateway must be on the host subnet",
                     "duplicate IPv4 address",
                     "invalid IPv4 prefix",
                     "expected a unicast",
@@ -196,6 +297,9 @@ def _run(
             ):
                 return {"ok": False, "output": "Netlab returned unusable output."}
             metrics = _metrics(output)
+            output = "\n".join(
+                line for line in output.splitlines() if not line.startswith("event ")
+            )
             complete = "elapsed_ms" in metrics and bool(metrics["links"])
             result = {
                 "ok": proc.returncode == 0 and complete,

@@ -105,6 +105,52 @@ const networkView = (() => {
       ? "Cached addresses can be stale or refer to the same device."
       : "No usable neighbor bindings returned. Other devices may still be connected.";
   }
+  function observationPanel(active) {
+    if (!data.observation_point) return;
+    view.insertAdjacentHTML(
+      "beforeend",
+      `<section id="live-sample" class="resultbox">
+    <div class="spread"><h3>${ico("packets")} Ethernet observation · ${esc(data.observation_point)}</h3><button id="observe">Sample for 2 seconds</button></div>
+    <p>Local adapter · Up to 512 frames · Length, EtherType and VLAN only. Raw bytes are discarded.</p>
+    <div id="sample-results" role="status"></div></section>`,
+    );
+    const button = $("#observe"),
+      panel = $("#sample-results");
+    button.onclick = async () => {
+      button.disabled = true;
+      panel.textContent = "Reading local Ethernet headers…";
+      try {
+        const result = await request("/api/observe", "POST");
+        if (version !== active || !panel.isConnected) return;
+        if (result.error) {
+          panel.textContent = result.error;
+          return;
+        }
+        const { stats, frames, elapsed_ms, limited } = result;
+        const summary = stats
+          ? `Provider drops ${stats.dropped} · Interface drop counter ${stats.interface_dropped}`
+          : "Drop counters unavailable";
+        panel.innerHTML = `<p>${frames.length} frames · ${elapsed_ms} ms · ${summary}${limited ? " · Frame limit reached" : ""}</p>`;
+        if (frames.length)
+          panel.insertAdjacentHTML(
+            "beforeend",
+            table(
+              ["Read offset · µs", "Wire bytes", "EtherType", "VLAN"],
+              frames
+                .map(
+                  (f) =>
+                    `<tr><td>${f.us}</td><td>${f.wire}</td><td>${f.ether_type == null ? "Unknown" : "0x" + f.ether_type.toString(16).padStart(4, "0")}</td><td>${f.vlan ?? "—"}</td></tr>`,
+                )
+                .join(""),
+            ),
+          );
+      } catch {
+        panel.textContent = "Observation unavailable. Check the console.";
+      } finally {
+        button.disabled = false;
+      }
+    };
+  }
   function show() {
     const active = version;
     view.innerHTML = heading(
@@ -120,6 +166,7 @@ const networkView = (() => {
       return;
     }
     paused = false;
+    observationPanel(active);
     view.insertAdjacentHTML(
       "beforeend",
       `<div class="workbench"><div class="toolrow">

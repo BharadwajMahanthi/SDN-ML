@@ -76,8 +76,7 @@ There are at most 32 hosts and 32 learning switches. Two or more hosts are
 required. Connect each host to one switch and keep the fabric a single tree.
 IPv4 starts at 10.0.0.N/24 for hN. If that
 address is assigned already, a new host takes the first free lab address.
-Names must be unique. Device IDs are reserved for their own devices. The working datapath has no router. Moving
-a host into another subnet can break connectivity. The graph labels after
+Names must be unique. Device IDs are reserved for their own devices. Different subnets require routing. The graph labels after
 a run count admitted frames on each link, including flooded traffic. Time
 is virtual. Test outcomes come from the Netlab process.
 
@@ -110,9 +109,49 @@ a run. `show interfaces` lists attached port names. Host TCP and UDP commands
 accept an optional destination port from 1 through 65535, default 8080 in
 a fresh design. The selector retains the last chosen port.
 
+### VLANs, gateways and forwarding replay
+
+Choose **VLAN isolation** and ping h4 from h1. Select **Routed VLANs**
+to compare the same devices with routing enabled. Select the switch link
+to set the allowed VLANs at each end. A blank value means untagged VLAN 1.
+A host-facing link has an access VLAN. Configurations are saved in topology
+JSON. The following commands configure the same fields on the switch.
+
+```text
+configure terminal
+interface h1
+switchport access vlan 10
+exit
+interface s2
+switchport trunk allowed vlan 10,20
+exit
+interface vlan 10
+ip address 10.0.10.1/24
+exit
+ip routing
+end
+show vlan brief
+show interfaces trunk
+show ip route
+```
+
+Use `ip default-gateway 10.0.10.1` on a lab host in that subnet in
+configuration mode. Provision each subnet separately and set both ends of
+a trunk. These commands cover connected routes on multilayer switches.
+The command language is a lab subset. No Cisco firmware is loaded.
+
+After an experiment the **Forwarding replay** shows virtual time, the
+device, its peer, the VLAN and the decision. Use the arrow buttons,
+arrow keys or slider. The first explicit fault is selected after failure.
+Normal VLAN flood exclusions are separate from ingress denials.
+A timeout alone does not identify the cause. See the
+[comparison and controls](../netlab/PACKET_TRACER_REVIEW.md).
+
 ### Built-in packets
 
-**Capture host frames** records Netlab transmissions before link drops. Each
+**Capture frames** defaults to host transmissions before link drops.
+Choose a link as the capture point to inspect admitted frames, including
+802.1Q trunk tags and the post-routing IPv4 TTL. Each
 completed capture has a PCAP download. **Packets** opens a user-selected
 PCAP or PCAPNG on this workstation. With `--enable-lab` the browser sends
 the bytes over loopback to a bounded native decoder. No filename, shell command,
@@ -152,6 +191,34 @@ No scans, packet injection, remote name lookups or changes to interfaces occur.
   read. **Pause** freezes the display. **Apply** highlights exact comma- or
   space-separated IPs, numeric ports, TCP or UDP. Other rows remain visible.
   Each source is bounded. More than 512 rows per category triggers a warning.
+
+### Optional local Ethernet samples
+
+The standalone observer uses the system capture provider with promiscuous
+mode disabled. It does not request additional privileges. It requires a
+supported local libpcap provider and OS capture permission. Windows builds
+require the Npcap SDK and a compatible installed driver. No Wireshark
+installation is required. The default Netlab build has no such dependency.
+The observer does not send or replay traffic. From the project root run
+
+```sh
+cargo build --release --locked --features live --manifest-path development/infra/local/netlab/Cargo.toml
+development/infra/local/netlab/target/release/annulon-observe --list
+python3 development/infra/local/console observe ADAPTER
+python3 development/infra/local/console serve --enable-network --enable-lab --observe-interface ADAPTER
+```
+
+Replace ADAPTER with the name of an authorized interface from the list.
+On Windows append .exe to the observer name. Live network offers one sample
+per click on the server-selected adapter. The browser cannot select another
+interface. Each run stops after two seconds or 512 frames. Only Ethernet
+framing is supported. The requested snapshot length is 18 bytes, enough
+for the Ethernet header plus one tag. Output contains a read-time offset,
+wire length, EtherType and VLAN where available. No address or payload
+bytes are returned. Provider counters depend on OS support. Zero counters
+do not establish complete coverage. A provider error is shown separately
+from a successful empty sample. Use only on a trusted single-user machine.
+The live samples are independent of the offline inspector and lab.
 
 ## Access and evidence
 

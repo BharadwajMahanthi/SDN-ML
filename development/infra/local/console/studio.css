@@ -769,3 +769,41 @@
     grid-row: 2;
   }
 }
+
+#replay .steps {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  margin: 12px 0;
+}
+#replay input {
+  width: 100%;
+  accent-color: var(--accent);
+  padding: 0;
+}
+#replay output {
+  font: 13px/1.6 var(--mono);
+  color: var(--aqua);
+}
+.replayed .halo {
+  fill: #5ce0c525;
+  stroke: var(--aqua);
+}
+.wire.replayed .strand {
+  stroke: #74e8e5;
+  stroke-width: 4;
+}
+#live-sample {
+  margin-bottom: 16px;
+}
+#sample-results {
+  max-height: 280px;
+  overflow: auto;
+}
+#sample-results:empty {
+  display: none;
+}
+#sample-results:not(:empty) {
+  margin-top: 12px;
+}

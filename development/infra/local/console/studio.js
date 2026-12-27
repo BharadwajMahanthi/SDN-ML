@@ -22,6 +22,8 @@ const studioView = (() => {
   };
   const presets = {
     "tree,2,2": "Tree",
+    routed: "Routed VLANs",
+    isolated: "VLAN isolation",
     "single,4": "Star",
     "linear,4": "Linear",
     empty: "Blank",
@@ -35,6 +37,23 @@ const studioView = (() => {
       if (to) links.push(wire(id, to));
     };
     if (id === "empty") return { nodes, links };
+    if (id === "routed" || id === "isolated") {
+      const routing = id === "routed";
+      add("s1", 210, 108);
+      add("s2", 590, 108, "s1");
+      nodes[0].routing = routing;
+      nodes[0].svis = { 10: "10.0.10.1/24", 20: "10.0.20.1/24" };
+      links[0].trunks = { s1: [10, 20], s2: [10, 20] };
+      for (let i = 0; i < 4; i++) {
+        const v = i % 2 ? 20 : 10;
+        add("h" + (i + 1), 115 + 190 * i, 330, i < 2 ? "s1" : "s2");
+        const host = nodes.at(-1);
+        host.cidr = `10.0.${v}.${i + 2}/24`;
+        host.gateway = `10.0.${v}.1`;
+        links.at(-1).vlan = v;
+      }
+      return { nodes, links };
+    }
     const tree = id === "tree,2,2",
       line = id === "linear,4";
     if (!line) add("s1", 400, tree ? 65 : 100);
@@ -66,7 +85,8 @@ const studioView = (() => {
     const ids = new Set(),
       edges = new Set();
     return {
-      nodes: nodes.map(({ id, x, y, name, cidr }) => {
+      nodes: nodes.map((item) => {
+        const { id, x, y, name, cidr } = item;
         if (
           !nodeConsole.validId(id) ||
           ids.has(id) ||
@@ -87,9 +107,10 @@ const studioView = (() => {
         )
           throw Error();
         ids.add(id);
-        return { id, x, y, name, cidr };
+        return { id, x, y, name, cidr, ...nodeConsole.deviceSettings(item) };
       }),
-      links: links.map(({ a, b, delay, rate, up, disabled = [] }) => {
+      links: links.map((item) => {
+        const { a, b, delay, rate, up, disabled = [] } = item;
         const key = [a, b].sort().join("-");
         if (
           !ids.has(a) ||
@@ -112,7 +133,15 @@ const studioView = (() => {
         )
           throw Error();
         edges.add(key);
-        return { a, b, delay, rate, up, disabled };
+        return {
+          a,
+          b,
+          delay,
+          rate,
+          up,
+          disabled,
+          ...nodeConsole.linkSettings(item),
+        };
       }),
     };
   }
@@ -126,6 +155,7 @@ const studioView = (() => {
     dst = "h4",
     port = 8080,
     capture = true,
+    tap = "",
     history = [],
     zoom = 1,
     result = null,
@@ -148,6 +178,7 @@ const studioView = (() => {
   }
   function redraw() {
     nodeConsole.reset();
+    tap = "";
     focus = first = "";
     joining = false;
     feedback = "";
@@ -258,11 +289,18 @@ const studioView = (() => {
           a = node(e.a),
           b = node(e.b),
           count = counters(e),
+          config =
+            e.vlan > 1
+              ? "VLAN " + e.vlan
+              : Object.keys(e.trunks || {}).length
+                ? "802.1Q"
+                : "",
           value = count
             ? `${count.admitted} tx${count.dropped ? " / " + count.dropped + " drop" : ""}`
             : !up
               ? "Down"
-              : e.delay + " ms" + (e.rate ? " · " + e.rate + " Mbps" : "");
+              : config ||
+                e.delay + " ms" + (e.rate ? " · " + e.rate + " Mbps" : "");
         const x = (a.x + b.x) / 2,
           y = (a.y + b.y) / 2,
           w = 16 + value.length * 8;
@@ -281,6 +319,17 @@ const studioView = (() => {
     if (!n && !e)
       return `<h3>${ico("target")} Inspector</h3><p>Select a device to open its terminal or a link to adjust speed and delay.</p><div class="keys"><span>${labIcon("h")} Host</span><span>${labIcon("s")} Switch</span></div>`;
     const c = e && counters(e);
+    const membership = !e
+      ? ""
+      : [e.a, e.b].some((id) => id[0] === "h")
+        ? `<label>Access VLAN<input type="number" id="access" min="1" max="4094" value="${e.vlan || 1}"></label>`
+        : [e.a, e.b]
+            .map(
+              (sw) =>
+                `<label>${sw} · Allowed trunk VLANs<input data-trunk="${sw}" placeholder="Untagged VLAN 1" value="${e.trunks?.[sw]?.join(",") || ""}" maxlength="320"></label>`,
+            )
+            .join("");
+
     return (
       `<div class="row spread"><h3>${n ? (n.id[0] === "s" ? "Switch " : "Host ") + focus : focus.replace("-", " ↔ ")}</h3><button data-do="delete" aria-label="Remove ${focus}">${labIcon("clear")}</button></div>` +
       (n
@@ -294,10 +343,11 @@ const studioView = (() => {
               .join("") || "No links"
           }</p><button data-do="terminal">${ico("terminal")} Open terminal</button><button data-do="from">${labIcon("link")} Connect from ${focus}</button>`
         : `<div class="pair"><label>Delay (ms)<input type="number" min="1" max="10" id="delay" value="${e.delay}"></label><label>Rate (Mbps)<input type="number" min="0" max="1000" id="rate" value="${e.rate}"></label></div>
- <small>0 Mbps removes the rate limit.</small><button data-do="toggle">${e.up ? "Disconnect" : "Restore"} link</button>${e.disabled?.length ? "<p>Administratively down at " + e.disabled.join(", ") + ". Use no shutdown there.</p>" : ""}${c ? `<p>${c.admitted} admitted · ${c.dropped} dropped</p>` : ""}`)
+ ${membership}<small>0 Mbps removes the rate limit.</small><button data-do="toggle">${e.up ? "Disconnect" : "Restore"} link</button>${e.disabled?.length ? "<p>Administratively down at " + e.disabled.join(", ") + ". Use no shutdown there.</p>" : ""}${c ? `<p>${c.admitted} admitted · ${c.dropped} dropped</p>` : ""}`)
     );
   }
   function trafficForm() {
+    if (!graph.links.some((e) => key(e) === tap)) tap = "";
     const hs = hosts(),
       fixed = mode === "demo" || mode === "pingall";
     if (fixed || !hs.includes(src)) src = hs[0];
@@ -313,7 +363,8 @@ const studioView = (() => {
     const ready = data.lab.enabled && data.lab.installed;
     return `<h3>${ico("agent", 19)} Traffic generator</h3>${select("Experiment", "mode", modes, mode)}${mode === "pingall" ? "" : `<div class="pair route">${select("From", "src", options, src, fixed)}${ico("arrow", 14)}${select("To", "dst", options, dst, fixed)}</div>`}
  ${["tcp", "udp", "demo"].includes(mode) ? `<label>Destination port<input id="service" type="number" min="1" max="65535" value="${port}"></label>` : ""}
- <label class="checkline"><input type="checkbox" id="capture" ${capture ? "checked" : ""}> Capture host frames</label>
+ <label class="checkline"><input type="checkbox" id="capture" ${capture ? "checked" : ""}> Capture frames</label>
+ ${capture ? select("Capture point", "tap", { "": "Host transmissions", ...Object.fromEntries(graph.links.map((e) => [key(e), "Link " + key(e)])) }, tap) : ""}
  <button class="primary launch" id="run" data-do="run" ${!ready || hs.length < 2 ? "disabled" : ""}>${ico("play")} ${busy ? "Running…" : "Run experiment"}</button>
  ${ready ? "" : `<p>${data.lab.installed ? "Start with --enable-lab to run traffic." : "Build the Netlab release and use a regular account."}</p>`}`;
   }
@@ -323,7 +374,7 @@ const studioView = (() => {
     return `<div role="status" class="resultbox ${result ? "" : "idle"}"><div class="row spread"><h3>${ico("terminal")} Run output</h3><div class="row">
  ${result ? `<b class="${result.ok ? "good" : "warn"}">${result.ok ? "Completed" : done ? "Traffic failed" : "Run failed"}</b>` : ""}
  ${result?.capture ? `<button data-do="pcap">${labIcon("save")} PCAP</button>` : ""}</div></div>
- ${done ? `<div class="rundata"><span>${m.elapsed_ms} virtual ms</span><span>${m.frames} host frames</span><span>${m.links.reduce((sum, l) => sum + l.dropped, 0)} link drops</span></div>` : ""}
+ ${done ? `<div class="rundata"><span>${m.elapsed_ms} virtual ms</span><span>${m.frames} host frames</span><span>Link drops · ${m.links.reduce((sum, l) => sum + l.dropped, 0)}</span></div>` : ""}
  ${result ? `<pre>${esc(result.output)}</pre>${result.capture_error ? `<p>${esc(result.capture_error)}</p>` : ""}` : `<p>${busy ? "Waiting for the native process…" : "Run an experiment to see frame counts and delivery results."}</p>`}</div>`;
   }
 
@@ -362,6 +413,7 @@ const studioView = (() => {
         source: src,
         destination: dst,
         capture,
+        network: nodeConsole.network(graph, capture && tap ? tap : null),
         port,
         addresses: Object.fromEntries(
           hosts().map((id) => [id, nodeConsole.address(node(id))]),
@@ -548,6 +600,71 @@ const studioView = (() => {
     show();
     $("#line")?.focus();
   }
+  function replay(metrics) {
+    const panel = $("#replay"),
+      events = metrics.events;
+    panel.innerHTML = `<div class="spread"><h3>${ico("agent")} Forwarding replay</h3><small>${metrics.truncated ? "First " + events.length + " decisions · truncated" : "Recorded lab decisions"}</small></div>
+    <div class="steps"><button data-step="-1" aria-label="Previous decision">‹</button>
+    <input aria-label="Forwarding decision" type="range" min="1" max="${events.length}" value="1">
+    <button data-step="1" aria-label="Next decision">›</button></div>
+    <output aria-live="polite"></output>`;
+    const range = panel.querySelector("input");
+    // VLAN exclusions during a normal flood are expected. They are not by
+    // themselves proof of the cause of a timeout.
+    const reasons = {
+      "no-route":
+        "The source has no route. Check its subnet and default gateway.",
+      "no-connected-route":
+        "No connected destination network. Check the switch VLAN interfaces.",
+      "ingress-denied":
+        "The receiving port rejected a frame. Compare the two trunk allow-lists and port modes.",
+      "link-down":
+        "The link was down. Check both port states and the link setting.",
+      "ttl-expired": "The IP hop limit was exhausted.",
+      "bad-checksum": "The IPv4 header checksum was invalid.",
+    };
+    const failure = events.findIndex((event) =>
+      Object.hasOwn(reasons, event.reason),
+    );
+    if (failure >= 0 && !result.ok) range.valueAsNumber = failure + 1;
+    const detail = document.createElement("p");
+    panel.append(detail);
+    const paint = () => {
+      const index = range.valueAsNumber - 1;
+      const { node, peer, reason, vlan, time } = events[index];
+      const label = [
+        `${index + 1}/${events.length}`,
+        time + " ms",
+        node + " · " + peer,
+        vlan ? "VLAN " + vlan : "",
+        reason.replaceAll("-", " "),
+      ].filter(Boolean);
+      panel.querySelector("output").textContent = label.join("   /   ");
+      detail.textContent = reasons[reason] || "";
+      detail.hidden = !detail.textContent;
+      for (const button of panel.querySelectorAll("button"))
+        button.disabled =
+          button.dataset.step === "1"
+            ? index === events.length - 1
+            : index === 0;
+      for (const el of document.querySelectorAll("#design [data-pick]")) {
+        const id = el.dataset.pick;
+        el.classList.toggle(
+          "replayed",
+          id === node || id === node + "-" + peer || id === peer + "-" + node,
+        );
+      }
+    };
+    range.oninput = paint;
+    for (const button of panel.querySelectorAll("button")) {
+      button.onclick = (e) => {
+        e.stopPropagation();
+        range.valueAsNumber += Number(button.dataset.step);
+        paint();
+      };
+    }
+    paint();
+  }
   function show() {
     const hs = hosts(),
       count = graph.nodes.length - hs.length;
@@ -583,7 +700,7 @@ const studioView = (() => {
  <div id="hint" role="status" class="${feedback ? "warn" : ""}">${esc(feedback || note)}</div>
  </div>
  <div class="controls"><div>${trafficForm()}</div><div>${inspector()}</div></div>
- ${terminal()}${result?.decode ? '<section class="packets"></section>' : ""}${output()}</fieldset>`;
+ ${terminal()}${result?.metrics?.events?.length ? '<section id="replay" class="resultbox"></section>' : ""}${result?.decode ? '<section class="packets"></section>' : ""}${output()}</fieldset>`;
     $(".desk").onclick = (e) => {
       const button = e.target.closest("button");
       if (!button) return;
@@ -597,6 +714,11 @@ const studioView = (() => {
       remember();
       choice = e.target.value;
       graph = preset(choice);
+      if (["isolated", "routed"].includes(choice)) {
+        src = "h1";
+        dst = "h4";
+        mode = "ping";
+      }
       zoom = 1;
       redraw();
     };
@@ -655,7 +777,46 @@ const studioView = (() => {
           message("Choose a port from 1 to 65535.");
         }
       };
-    $("#capture").onchange = (e) => (capture = e.target.checked);
+    $("#capture").onchange = (e) => {
+      capture = e.target.checked;
+      result = null;
+      show();
+    };
+    if ($("#tap"))
+      $("#tap").onchange = (e) => {
+        tap = e.target.value;
+        result = null;
+        show();
+      };
+    if ($("#access"))
+      $("#access").onchange = (e) => {
+        const input = e.target,
+          link = selected();
+        try {
+          const vlan = nodeConsole.vlanId(input.value);
+          change(() => (link.vlan = vlan), focus);
+        } catch (err) {
+          input.value = link.vlan || 1;
+          message(err.message);
+        }
+      };
+    for (const input of document.querySelectorAll("[data-trunk]")) {
+      input.onchange = () => {
+        const link = selected(),
+          sw = input.dataset.trunk;
+        try {
+          const list = input.value ? nodeConsole.vlanList(input.value) : null;
+          change(() => {
+            link.trunks ??= {};
+            if (list) link.trunks[sw] = list;
+            else delete link.trunks[sw];
+          }, focus);
+        } catch (err) {
+          input.value = link.trunks?.[sw]?.join(",") || "";
+          message(err.message);
+        }
+      };
+    }
     for (const id of ["rate", "delay"]) {
       const input = $("#" + id);
       if (!input) continue;
@@ -668,6 +829,7 @@ const studioView = (() => {
         change(() => (selected()[id] = v), focus);
       };
     }
+    if (result?.metrics?.events?.length) replay(result.metrics);
     if (result?.decode) packetPanel($(".packets"), result.decode);
     gestures($("#design"));
   }

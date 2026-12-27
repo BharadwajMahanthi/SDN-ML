@@ -72,3 +72,58 @@ test("device names and addresses remain unique across design imports and new nod
     term.validateIdentity({ id: "h3", cidr: "10.0.0.9/24" }, nodes),
   );
 });
+
+test("per-port VLANs and host gateways feed the same experiment as the canvas", () => {
+  const { h, s, edge, send } = lab();
+  send(h, "conf t");
+  send(h, "ip default-gateway 10.0.0.254");
+  send(s, "conf t");
+  send(s, "interface h1");
+  for (const value of ["0", "4095", "10,20", "01"])
+    assert.throws(() => send(s, "switchport access vlan " + value));
+  send(s, "switchport access vlan 10");
+  assert.throws(() => send(s, "switchport mode trunk"));
+  send(s, "exit");
+  send(s, "interface vlan 10");
+  send(s, "ip address 10.0.0.254 255.255.255.0");
+  send(s, "end");
+  send(s, "conf t");
+  send(s, "ip routing");
+  const design = { nodes: [h, s], links: [edge] };
+  assert.deepEqual(term.network(design, null), {
+    access: { h1: 10 },
+    trunks: {},
+    svis: { "s1.10": "10.0.0.254/24" },
+    gateways: { h1: "10.0.0.254" },
+    tap: null,
+  });
+  assert.match(send(s, "show vlan brief"), /access vlan 10/);
+  assert.match(send(s, "show ip route"), /Vlan10/);
+  send(s, "no ip routing");
+  assert.deepEqual(term.network(design, null).svis, {});
+  send(h, "no ip default-gateway");
+  assert.deepEqual(term.network(design, null).gateways, {});
+});
+
+test("trunk endpoints are independent and survive design serialization", () => {
+  term.reset();
+  const nodes = [{ id: "s1" }, { id: "s2" }],
+    graph = { nodes, links: [{ a: "s1", b: "s2", up: true }] };
+  const send = (n, text) => term.execute(n, text, { graph, edit: (f) => f() });
+  for (const [i, n] of nodes.entries()) {
+    send(n, "configure terminal");
+    send(n, "interface " + nodes[1 - i].id);
+    send(n, "switchport mode trunk");
+    send(n, "switchport trunk allowed vlan " + (i ? "20" : "20,10"));
+    assert.throws(() => send(n, "switchport access vlan 10"));
+    assert.throws(() => send(n, "switchport trunk allowed vlan 20,20"));
+  }
+  assert.deepEqual(
+    term.network(JSON.parse(JSON.stringify(graph)), null).trunks,
+    { "s1-s2": [10, 20], "s2-s1": [20] },
+  );
+  assert.throws(() =>
+    term.linkSettings({ a: "s1", b: "s2", trunks: { s3: [10] } }),
+  );
+  assert.throws(() => term.deviceSettings({ id: "s1", routing: "false" }));
+});

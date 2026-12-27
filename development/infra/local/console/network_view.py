@@ -291,3 +291,65 @@ def project(interfaces, streams, neighbors, issues):
             for src, sp, dst, dp, n, proto in bounded("Connections", flows)
         ],
     }
+
+
+def observe_adapter(adapter: str) -> dict:
+    """One short operator-selected Ethernet sample. No addresses or raw bytes."""
+    from lab_runner import executable
+
+    observer = executable(observer=True)
+    if not observer:
+        return {"error": "Build the optional observer and use a regular account."}
+    if (
+        not adapter
+        or len(adapter) > 256
+        or not adapter.isprintable()
+        or adapter.startswith("-")
+    ):
+        return {"error": "Invalid local adapter name."}
+    try:
+        result = json.loads(_read(str(observer), adapter))
+        if not _valid_sample(result):
+            return {"error": "Invalid observer result."}
+        return result
+    except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
+        return {
+            "error": "No sample. Check the selected Ethernet adapter, capture provider and OS permissions."
+        }
+
+
+def _valid_sample(result) -> bool:
+    def integer(n, maximum):
+        return type(n) is int and 0 <= n <= maximum
+
+    if type(result) is not dict or result.keys() != {
+        "elapsed_ms",
+        "limited",
+        "frames",
+        "stats",
+    }:
+        return False
+    frames = result["frames"]
+    if (
+        type(frames) is not list
+        or len(frames) > MAX_ROWS
+        or not integer(result["elapsed_ms"], 4000)
+        or result["limited"] is not (len(frames) == MAX_ROWS)
+    ):
+        return False
+    stats = result["stats"]
+    if stats is not None and (
+        type(stats) is not dict
+        or stats.keys() != {"dropped", "interface_dropped"}
+        or not all(integer(v, 2**32 - 1) for v in stats.values())
+    ):
+        return False
+    return all(
+        type(f) is dict
+        and f.keys() == {"us", "wire", "ether_type", "vlan"}
+        and integer(f["wire"], 2**32 - 1)
+        and integer(f["us"], 4_000_000)
+        and (f["ether_type"] is None or integer(f["ether_type"], 65535))
+        and (f["vlan"] is None or integer(f["vlan"], 4095))
+        for f in frames
+    )
