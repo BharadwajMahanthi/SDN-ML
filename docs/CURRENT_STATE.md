@@ -2343,3 +2343,16 @@ saved versus running configuration and multi-router return-path tests.
 The first UX gate on c94de0d was inconclusive during pytest startup.
 An isolated Python environment ran the 19 focused console tests. The
 applicable gate record is for the subsequent clean commit on main.
+
+### Red team on REF-VM (2026-12-27) — containment exercised under attack
+
+The compromised-core red team on Ubuntu: 41/41 `VERIFIED` with the
+KF-143 fix; the pre-fix broker as negative control `REFUTED` on the
+active limit and the kernel/broker count. The KF-132 verifier after the
+KF-145 change: 14/14 `VERIFIED`, containment end to end with the core at
+an unprivileged uid. One verifier defect of mine (it asked a question
+that does not apply, so no run could pass) found by this run and fixed.
+
+**Next.** KF-137: wire the real OS-Ken adapter's packet-in to
+`observe_probe_reply`, hold both adapters to one conformance suite, and
+run a legitimate and a spoofed host move on OVS.

@@ -237,7 +237,7 @@ def test_an_error_only_ever_leads_to_not_run():
 
 
 def test_the_overall_verdict(tmp_path, capsys):
-    names = [f"q{i}" for i in range(15)]
+    names = [f"q{i}" for i in range(14)]
 
     def overall(answers):
         report = {"answers": answers, "notes": [], "measurements": {}}
@@ -246,7 +246,7 @@ def test_the_overall_verdict(tmp_path, capsys):
 
     assert overall(dict.fromkeys(names, "VERIFIED")) == ("VERIFIED", 0)
     # A run that stopped early has fewer answers and is not a pass.
-    assert overall(dict.fromkeys(names[:14], "VERIFIED")) == ("INCONCLUSIVE", 1)
+    assert overall(dict.fromkeys(names[:13], "VERIFIED")) == ("INCONCLUSIVE", 1)
     assert overall({}) == ("INCONCLUSIVE", 1)
     assert overall(dict(dict.fromkeys(names, "VERIFIED"),
                         q3="NOT_RUN")) == ("INCONCLUSIVE", 1)
@@ -292,3 +292,15 @@ class TestAKernelWithoutAttribution:
                                                 "contained_bystander": "OPEN"}])
     def test_no_traffic_reading_measures_nothing(self, bad):
         assert v.judge_fail_safe(False, [], bad) == "NOT_RUN"
+
+
+def test_a_kernel_that_can_attribute_is_never_asked_the_fail_safe_question():
+    """Run 5 on REF-VM: every answer VERIFIED except the fail-safe one,
+    NOT_RUN because it did not apply -- and so the run could not pass.
+    The question is asked only where attribution is impossible."""
+    lines = inspect.getsource(v.main).splitlines()
+    (asked,) = [i for i, line in enumerate(lines)
+                if 'answers["without_attribution_nothing_was_contained"]' in line]
+    assert lines[asked - 1].strip() == "if not attributable:"
+    indent = len(lines[asked]) - len(lines[asked].lstrip())
+    assert indent > len(lines[asked - 1]) - len(lines[asked - 1].lstrip())

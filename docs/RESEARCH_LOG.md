@@ -1111,3 +1111,46 @@ the focused command exited 0 with 19 tests and 27 subtests. Keep the
 same test targets and release the task claim before running the gate.
 The command prefix is
 `uv run --isolated --no-project --python 3.12 --with pytest --with 'cryptography>=42' --with pyyaml python`.
+
+## 2026-12-27 — red team repeated on REF-VM (Ubuntu), with containment end to end
+
+The same scripts, unchanged, on REF-VM (Ubuntu, 6.8.0-147, aarch64;
+initial PID namespace; tracefs `mode=700`). Unlike Docker's kernel this
+one has the process connector, so the agent can attribute and the
+containment chain is exercised under attack, not only the broker.
+
+| Run | Artifact | Verdict |
+|---|---|---|
+| Red team, fixed broker | `rt-02-redteam-compromised-core-refvm.json` | `VERIFIED`, 41/41: kernel 4 rules = broker 4; while contained workload TIMEOUT, bystander and root OPEN; after the deadline with the broker dead, OPEN; broker descriptors 4 → 4 |
+| Red team, pre-fix broker (negative control) | `rt-02-refvm-control-old-code.json` | `REFUTED` on exactly the limit and the count, as on Docker |
+| KF-132 verifier after the KF-145 change | `kf-132-refvm-run5-verifier-asked-both-alternatives.json` | `INCONCLUSIVE` — **a verifier defect, mine**: below |
+| KF-132 verifier, corrected | `kf-132-refvm-separated-chain-after-kf145.json` | `VERIFIED`, 14/14: attribution `CORRELATED` from the connector, liveness `HEALTHY`, 4 restrictions applied, workload and bystander OPEN after recovery |
+
+**A verifier defect introduced and found the same day.** Adding the
+fail-safe question for kernels without attribution, I asked it on every
+kernel. On a kernel that *can* attribute it does not apply and is
+`NOT_RUN`, and one `NOT_RUN` makes the run `INCONCLUSIVE` — so the
+verifier could no longer pass anywhere. Run 5 shows it: every product
+answer `VERIFIED`, overall `INCONCLUSIVE`. Fixed by asking only the
+questions that apply to the kernel at hand; on an attributing kernel
+that is the same 14 the earlier passing runs had. A test pins the guard.
+
+**Regression for KF-145.** The namespace check refuses unless the
+process's PID namespace inode is the kernel's initial one. Here it is
+(4026531836), and the agent ran normally: the check does not stop a
+real host.
+
+**Observed and not a defect.** After both scripts an `annulon` table
+remained with its `policy accept` output chain and no rules. The backend
+creates that on first use and keeps it by design; `remove_own_table` is
+the lab teardown. An accepting chain with no rules has no effect on
+traffic. Both verifiers check that no *drop rule* remains, which holds.
+
+### NETLAB-ROUTERS · 2026-12-27
+
+At 6fba220, topology.rs distinguished hosts and switches, routing.rs
+looked up only directly connected prefixes and terminal.js selected a
+switch interface by peer. ADR-068 records the extension. The acceptance
+test is delivery between hosts with different gateways, removal of only
+the return route, then recovery. Compare captured IPv4 hop limits and
+the native decision stream with the configuration. No host network changes.

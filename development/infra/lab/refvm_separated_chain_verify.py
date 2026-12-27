@@ -723,12 +723,17 @@ def main() -> int:
                 "this kernel gives the agent no process connector, so it "
                 "cannot attribute and must not contain; the containment "
                 "questions are NOT_RUN here")
+        # Only the questions that apply to this kernel are asked. Asking
+        # all three made one of them NOT_RUN on every kernel, so no run
+        # could ever be VERIFIED (found on REF-VM, 2026-12-27; the run is
+        # kept as kf-132-refvm-run5-verifier-asked-both-alternatives).
         answers["the_workload_was_contained_and_released"] = \
             judge_traffic(traffic) if attributable else "NOT_RUN"
         answers["the_unprivileged_core_requested_and_was_granted_containment"] = \
             judge(len(applied) >= 1, ran=bool(turns) and attributable)
-        answers["without_attribution_nothing_was_contained"] = \
-            judge_fail_safe(attributable, applied, traffic)
+        if not attributable:
+            answers["without_attribution_nothing_was_contained"] = \
+                judge_fail_safe(attributable, applied, traffic)
         # F -- HEALTHY is only reachable with loss counters read through
         # the broker on both sides of a probe.
         answers["the_agent_accounted_for_loss_through_the_broker"] = judge(
@@ -882,7 +887,7 @@ def _finish(report: dict, out: Path) -> int:
     report["privilege_separation_exercised"] = all(
         answers.get(k) == "VERIFIED" for k in separation)
     if not answers or any(v == "NOT_RUN" for v in answers.values()) \
-            or len(answers) < 15:
+            or len(answers) < 14:
         verdict = "INCONCLUSIVE"
     elif all(v == "VERIFIED" for v in answers.values()):
         verdict = "VERIFIED"
