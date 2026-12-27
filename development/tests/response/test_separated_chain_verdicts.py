@@ -237,7 +237,7 @@ def test_an_error_only_ever_leads_to_not_run():
 
 
 def test_the_overall_verdict(tmp_path, capsys):
-    names = [f"q{i}" for i in range(14)]
+    names = [f"q{i}" for i in range(15)]
 
     def overall(answers):
         report = {"answers": answers, "notes": [], "measurements": {}}
@@ -246,7 +246,7 @@ def test_the_overall_verdict(tmp_path, capsys):
 
     assert overall(dict.fromkeys(names, "VERIFIED")) == ("VERIFIED", 0)
     # A run that stopped early has fewer answers and is not a pass.
-    assert overall(dict.fromkeys(names[:13], "VERIFIED")) == ("INCONCLUSIVE", 1)
+    assert overall(dict.fromkeys(names[:14], "VERIFIED")) == ("INCONCLUSIVE", 1)
     assert overall({}) == ("INCONCLUSIVE", 1)
     assert overall(dict(dict.fromkeys(names, "VERIFIED"),
                         q3="NOT_RUN")) == ("INCONCLUSIVE", 1)
@@ -257,3 +257,38 @@ def test_the_overall_verdict(tmp_path, capsys):
                         q4="NOT_RUN")) == ("REFUTED", 1)
     assert overall({"q0": "REFUTED"}) == ("REFUTED", 1)
     capsys.readouterr()
+
+
+class TestAKernelWithoutAttribution:
+    """KF-132 on Docker Desktop's linuxkit kernel: no process connector,
+    so the agent is PID_ONLY and must contain nothing."""
+
+    NO_CONNECTOR = ("unavailable: cannot open netlink socket: [Errno 93] "
+                    "Protocol not supported; attribution cannot exceed PID_ONLY")
+    QUIET = dict(TRAFFIC, contained_workload="OPEN")
+
+    def test_the_tier_decides_whether_the_chain_is_testable(self):
+        assert v.chain_is_testable(self.NO_CONNECTOR) is False
+        assert v.chain_is_testable("process_table: fed by ...") is True
+        for nothing in (None, "", "   ", 7, ["x"]):
+            assert v.chain_is_testable(nothing) is False
+
+    def test_nothing_contained_is_the_fail_safe_verified(self):
+        assert v.judge_fail_safe(False, [], self.QUIET) == "VERIFIED"
+
+    def test_a_request_made_anyway_refutes_it(self):
+        assert v.judge_fail_safe(False, [{"action": "applied"}],
+                                 self.QUIET) == "REFUTED"
+
+    @pytest.mark.parametrize("key", ["contained_workload", "contained_bystander"])
+    def test_anyone_blocked_refutes_it(self, key):
+        assert v.judge_fail_safe(False, [], dict(self.QUIET, **{key: "TIMEOUT"})) \
+            == "REFUTED"
+
+    def test_it_is_not_asked_where_the_chain_can_run(self):
+        assert v.judge_fail_safe(True, [], self.QUIET) == "NOT_RUN"
+
+    @pytest.mark.parametrize("bad", [None, {}, {"contained_workload": "PROBE_ERROR",
+                                                "contained_bystander": "OPEN"}])
+    def test_no_traffic_reading_measures_nothing(self, bad):
+        assert v.judge_fail_safe(False, [], bad) == "NOT_RUN"

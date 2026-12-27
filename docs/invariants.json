@@ -52,7 +52,8 @@
       "statement": "An expired temporary action cannot become permanent.",
       "rationale": "Expiry runs in the privileged broker, so killing the core cannot extend a restriction.",
       "tests": [
-        "development/tests/response/test_broker_ipc.py"
+        "development/tests/response/test_broker_ipc.py",
+        "development/tests/response/test_replay_does_not_erase_live_actions.py"
       ],
       "evidence": "docs/evidence/v2-safe-03-containment.json expiry",
       "status": "covered"
@@ -145,9 +146,10 @@
       "statement": "The core cannot expand broker policy by anything it puts in a request.",
       "rationale": "No field grants permission; an unknown field is refused rather than ignored; a denial leaves no residue for the next attempt.",
       "tests": [
-        "development/tests/response/test_compromised_core.py"
+        "development/tests/response/test_compromised_core.py",
+        "development/tests/response/test_replay_does_not_erase_live_actions.py"
       ],
-      "evidence": "docs/evidence/v2-safe-04-unauthorized.json",
+      "evidence": "docs/evidence/v2-safe-04-unauthorized.json; docs/evidence/rt-01-redteam-compromised-core-docker.json (41 attacks by the core's own uid on a real broker; KF-143 found and fixed here)",
       "status": "covered"
     },
     {

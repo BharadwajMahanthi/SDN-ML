@@ -58,13 +58,17 @@ from annulon.collectors.base import SensorUnavailable
 
 __all__ = [
     "TracefsNetworkSensor", "TracefsUnavailable", "RawEvent", "LossCounters",
-    "TRACEFS_ROOT", "INSTANCE_NAME", "BROKER_STREAM", "REQUIRED_EVENTS", "DEFAULT_BUFFER_KB",
+    "TRACEFS_ROOT", "INSTANCE_NAME", "BROKER_STREAM",
+    "INITIAL_PID_NAMESPACE_INODE", "REQUIRED_EVENTS", "DEFAULT_BUFFER_KB",
     "parse_trace_line", "read_kernel_loss",
 ]
 
 TRACEFS_ROOT = Path("/sys/kernel/tracing")
 _DEBUGFS_TRACING = Path("/sys/kernel/debug/tracing")
 INSTANCE_NAME = "annulon_net"
+#: The inode the kernel gives its initial PID namespace (PROC_PID_INIT_INO,
+#: fixed since Linux 3.8). Every nested namespace has a different one.
+INITIAL_PID_NAMESPACE_INODE = 0xEFFFFFFC
 #: The name the broker serves this stream under (ADR-067). Defined here,
 #: on the reading side, so the core never imports the broker's
 #: provisioning module to learn it.
@@ -403,6 +407,22 @@ class TracefsNetworkSensor:
 
     # -- lifecycle --------------------------------------------------------
 
+    @staticmethod
+    def _own_pid_namespace() -> int | None:
+        """The inode of this process's PID namespace, or ``None``.
+
+        Not ``NSpid`` from ``/proc/self/status``. That was the first fix
+        for KF-145 and it could not work where it mattered: inside a
+        container ``/proc`` belongs to the container's namespace, so
+        ``NSpid`` shows one pid and the nesting is invisible. Measured --
+        the agent started in exactly the configuration it was meant to
+        refuse. The namespace inode is the kernel's own answer from any
+        vantage point."""
+        try:
+            return os.stat("/proc/self/ns/pid").st_ino
+        except OSError:
+            return None
+
     @property
     def reads_supplied_descriptor(self) -> bool:
         # Not ``_supplied``: that is cleared once the descriptor is in use.
@@ -442,6 +462,20 @@ class TracefsNetworkSensor:
         self._thread.start()
 
     def start(self) -> None:
+        if self._own_pid_namespace() != INITIAL_PID_NAMESPACE_INODE:
+            # tracefs writes the pid as the kernel's initial PID namespace
+            # numbers it. In a nested namespace every pid in an event names
+            # some other process here -- or a different one that happens
+            # to share the number -- so attribution would be wrong rather
+            # than absent. Measured in a container on Docker Desktop: the
+            # core's probes were pids 41-45 to themselves and 24036 and up
+            # in the events it read (KF-145).
+            raise TracefsUnavailable(
+                "this process is not in the kernel's initial PID namespace "
+                "(or that could not be established): tracefs reports the "
+                "host's pids, which cannot be resolved here, and attributing "
+                "them would name the wrong process. Run the agent in the "
+                "host's PID namespace.")
         if self._kernel_loss is not None:
             self._start_on_supplied_descriptor()
             return
@@ -679,9 +713,10 @@ class TracefsNetworkSensor:
                                      and not self._unparsed),
             "degraded_reasons": reasons,
             "known_limitations": {
-                "pid_namespace": "PIDs are observed in the sensor's namespace; "
-                                 "a containerised workload has a different pid "
-                                 "inside its own namespace",
+                "pid_namespace": "events carry pids from the kernel's initial "
+                                 "PID namespace; the sensor refuses to start "
+                                 "anywhere else (KF-145), and a containerised "
+                                 "workload's own view of its pid differs",
                 "process_start_time": "not available from a tracepoint, so "
                                       "process-instance identity is bound by "
                                       "correlation rather than captured at "

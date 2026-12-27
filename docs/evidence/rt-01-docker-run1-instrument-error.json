@@ -1,0 +1,32 @@
+{
+  "$comment": "The attacker holds the core's own uid. Root verifies every outcome independently.",
+  "answers": {},
+  "environment": {
+    "entry_points": [
+      "annulon.cli.broker"
+    ],
+    "kernel": "6.12.76-linuxkit",
+    "machine": "aarch64",
+    "profile": "REF-DEV/docker-desktop-linuxkit"
+  },
+  "experiment": "redteam_compromised_core",
+  "finished_at": "2026-12-27T07:00:23Z",
+  "ids": {
+    "broker": 0,
+    "bystander": 59002,
+    "core": 59001,
+    "workload": 1000
+  },
+  "measurements": {
+    "baseline": {
+      "bystander": "OPEN",
+      "root": "PROBE_ERROR",
+      "workload": "OPEN"
+    }
+  },
+  "notes": [
+    "the service was not reachable by everyone at baseline; nothing below can be judged"
+  ],
+  "started_at": "2026-12-27T07:00:23Z",
+  "verdict": "INCONCLUSIVE"
+}

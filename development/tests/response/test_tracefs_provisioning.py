@@ -539,3 +539,29 @@ def test_status_is_bounded_and_carries_nothing_from_the_stream(tree):
     (tree.instance() / "trace_pipe").write_text("private-looking event\n")
     text = repr(source.status())
     assert "private-looking" not in text and len(text) < 600
+
+
+# -- KF-144: a tracefs mount anyone can list is said, not hidden -------------
+
+@pytest.mark.parametrize("mode,exposed", [
+    (0o700, False), (0o755, True), (0o750, True), (0o701, True), (0o711, True)])
+def test_a_listable_mount_is_reported(tree, mode, exposed):
+    os.chmod(tree.root, mode)
+    try:
+        source = stream(tree)
+        assert source.start() is True          # reported, not refused
+        said = source.status()["exposure"]
+        assert bool(said) is exposed
+        if exposed:
+            assert f"{mode:o}" in said and "mode=700" in said
+    finally:
+        os.chmod(tree.root, 0o755)
+
+
+def test_nothing_is_reported_before_start(tree):
+    assert stream(tree).status()["exposure"] == ""
+
+
+def test_an_unreadable_mode_is_said(tmp_path):
+    said = TracefsTelemetry._exposure_of(tmp_path / "absent")
+    assert "could not be read" in said and "ENOENT" in said

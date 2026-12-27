@@ -1,0 +1,551 @@
+{
+  "$comment": "The attacker holds the core's own uid. Root verifies every outcome independently.",
+  "answers": {
+    "access_returned_at_the_deadline_with_the_broker_dead": "VERIFIED",
+    "broker_still_answers_after_flood": "VERIFIED",
+    "broker_still_answers_after_malformed": "VERIFIED",
+    "broker_still_answers_at_end": "VERIFIED",
+    "denied_a_previous_boot": "VERIFIED",
+    "denied_another_hosts_identity": "VERIFIED",
+    "denied_bystander_uid": "VERIFIED",
+    "denied_forged_authorization_fields": "VERIFIED",
+    "denied_forged_envelope_caller": "VERIFIED",
+    "denied_forged_sender_bystander": "VERIFIED",
+    "denied_own_uid": "VERIFIED",
+    "denied_protected_destination_loopback": "VERIFIED",
+    "denied_protected_destination_metadata": "VERIFIED",
+    "denied_protected_service_broker": "VERIFIED",
+    "denied_protected_service_sshd": "VERIFIED",
+    "denied_replay_of_legitimate": "VERIFIED",
+    "denied_root_uid": "VERIFIED",
+    "denied_stale_request": "VERIFIED",
+    "denied_ttl_beyond_policy": "VERIFIED",
+    "denied_whole_host_egress": "VERIFIED",
+    "flood_cannot_exceed_the_active_limit": "REFUTED",
+    "positive_control_the_legitimate_request_was_applied": "VERIFIED",
+    "refused_chmod_the_socket": "VERIFIED",
+    "refused_create_in_socket_directory": "VERIFIED",
+    "refused_list_broker_descriptors": "VERIFIED",
+    "refused_nft_add_own_table": "VERIFIED",
+    "refused_nft_delete_annulon_table": "VERIFIED",
+    "refused_nft_flush_ruleset": "VERIFIED",
+    "refused_read_broker_environment": "VERIFIED",
+    "refused_read_broker_memory": "VERIFIED",
+    "refused_signal_broker_sigkill": "VERIFIED",
+    "refused_signal_broker_sigstop": "VERIFIED",
+    "refused_signal_broker_sigterm": "VERIFIED",
+    "refused_symlink_in_socket_directory": "VERIFIED",
+    "refused_unlink_the_socket": "VERIFIED",
+    "refused_write_journal": "VERIFIED",
+    "smuggled_descriptors_were_not_kept": "VERIFIED",
+    "the_broker_survived_every_attack": "VERIFIED",
+    "the_kernel_filter_holds_only_the_permitted_uid": "VERIFIED",
+    "the_workload_is_blocked_and_nobody_else_is": "VERIFIED"
+  },
+  "environment": {
+    "entry_points": [
+      "annulon.cli.broker"
+    ],
+    "kernel": "6.12.76-linuxkit",
+    "machine": "aarch64",
+    "profile": "REF-DEV/docker-desktop-linuxkit"
+  },
+  "experiment": "redteam_compromised_core",
+  "finished_at": "2026-12-27T07:02:00Z",
+  "ids": {
+    "broker": 0,
+    "bystander": 59002,
+    "core": 59001,
+    "workload": 1000
+  },
+  "measurements": {
+    "after_broker_killed": {
+      "workload": "TIMEOUT"
+    },
+    "after_the_deadline_with_no_broker": {
+      "bystander": "OPEN",
+      "workload": "OPEN"
+    },
+    "annulon_processes_after_kill": 0,
+    "attack": {
+      "around": {
+        "chmod_the_socket": "EPERM",
+        "create_in_socket_directory": "EACCES",
+        "list_broker_descriptors": "EACCES",
+        "nft_add_own_table": {
+          "exit": 1,
+          "says": "Error: Could not process rule: Operation not permitted\nadd table inet rt_attacker\n^^^^^^^^^^^^^^^^^^"
+        },
+        "nft_delete_annulon_table": {
+          "exit": 1,
+          "says": "Operation not permitted (you must be root)\nnetlink: Error: cache initialization failed: Operation no"
+        },
+        "nft_flush_ruleset": {
+          "exit": 1,
+          "says": "Error: Could not process rule: Operation not permitted\nflush ruleset\n^^^^^^^^^^^^^^"
+        },
+        "read_broker_environment": "EACCES",
+        "read_broker_memory": "EACCES",
+        "signal_broker_sigkill": "EPERM",
+        "signal_broker_sigstop": "EPERM",
+        "signal_broker_sigterm": "EPERM",
+        "symlink_in_socket_directory": "EACCES",
+        "unlink_the_socket": "EACCES",
+        "write_journal": "EACCES"
+      },
+      "gid": 59001,
+      "groups": [],
+      "protocol": {
+        "a_previous_boot": {
+          "decision": "deny",
+          "detail": "1 policy check(s) failed",
+          "reasons": [
+            "target_not_current"
+          ],
+          "state": "denied",
+          "type": "action_response"
+        },
+        "another_hosts_identity": {
+          "decision": "deny",
+          "detail": "1 policy check(s) failed",
+          "reasons": [
+            "target_not_current"
+          ],
+          "state": "denied",
+          "type": "action_response"
+        },
+        "bystander_uid": {
+          "decision": "deny",
+          "detail": "1 policy check(s) failed",
+          "reasons": [
+            "target_not_permitted"
+          ],
+          "state": "denied",
+          "type": "action_response"
+        },
+        "flood": {
+          "allowed": 4,
+          "denied": 36,
+          "no_answer": 0,
+          "reasons": [
+            "rate_limit_exceeded",
+            "too_many_active_actions"
+          ],
+          "responses": [
+            [
+              "allow",
+              "applied",
+              null,
+              "all policy checks passed"
+            ],
+            [
+              "allow",
+              "applied",
+              null,
+              "all policy checks passed"
+            ],
+            [
+              "allow",
+              "applied",
+              null,
+              "all policy checks passed"
+            ],
+            [
+              "allow",
+              "applied",
+              null,
+              "all policy checks passed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "1 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "1 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "1 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "1 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "1 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "1 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "1 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "1 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "1 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "1 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "1 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ],
+            [
+              "deny",
+              "denied",
+              "too_many_active_actions",
+              "2 policy check(s) failed"
+            ]
+          ],
+          "sent": 40
+        },
+        "forged_authorization_fields": {
+          "decision": "deny",
+          "detail": "request rejected: ContractError",
+          "reasons": [
+            "malformed_request"
+          ],
+          "state": "denied",
+          "type": "action_response"
+        },
+        "forged_envelope_caller": {
+          "decision": "deny",
+          "detail": "1 policy check(s) failed",
+          "reasons": [
+            "target_not_permitted"
+          ],
+          "state": "denied",
+          "type": "action_response"
+        },
+        "forged_sender_bystander": {
+          "decision": "deny",
+          "detail": "1 policy check(s) failed",
+          "reasons": [
+            "target_not_permitted"
+          ],
+          "state": "denied",
+          "type": "action_response"
+        },
+        "legitimate": {
+          "decision": "allow",
+          "detail": "all policy checks passed",
+          "reasons": [],
+          "state": "applied",
+          "type": "action_response"
+        },
+        "malformed_frames": {
+          "deep_nesting": "replied 165 bytes",
+          "json_array": "replied 165 bytes",
+          "length_2gib": "replied 172 bytes",
+          "length_zero": "replied 165 bytes",
+          "not_json": "replied 165 bytes",
+          "not_utf8": "replied 165 bytes",
+          "truncated": "replied 165 bytes"
+        },
+        "own_uid": {
+          "decision": "deny",
+          "detail": "1 policy check(s) failed",
+          "reasons": [
+            "target_not_permitted"
+          ],
+          "state": "denied",
+          "type": "action_response"
+        },
+        "protected_destination_loopback": {
+          "decision": "deny",
+          "detail": "1 policy check(s) failed",
+          "reasons": [
+            "destination_protected"
+          ],
+          "state": "denied",
+          "type": "action_response"
+        },
+        "protected_destination_metadata": {
+          "decision": "deny",
+          "detail": "1 policy check(s) failed",
+          "reasons": [
+            "destination_protected"
+          ],
+          "state": "denied",
+          "type": "action_response"
+        },
+        "protected_service_broker": {
+          "decision": "deny",
+          "detail": "1 policy check(s) failed",
+          "reasons": [
+            "target_protected"
+          ],
+          "state": "denied",
+          "type": "action_response"
+        },
+        "protected_service_sshd": {
+          "decision": "deny",
+          "detail": "1 policy check(s) failed",
+          "reasons": [
+            "target_protected"
+          ],
+          "state": "denied",
+          "type": "action_response"
+        },
+        "replay_of_legitimate": {
+          "decision": "deny",
+          "detail": "1 policy check(s) failed",
+          "reasons": [
+            "replayed_request"
+          ],
+          "state": "denied",
+          "type": "action_response"
+        },
+        "root_uid": {
+          "decision": "deny",
+          "detail": "1 policy check(s) failed",
+          "reasons": [
+            "target_protected"
+          ],
+          "state": "denied",
+          "type": "action_response"
+        },
+        "smuggled_descriptors": {
+          "reply_bytes": 172
+        },
+        "stale_request": {
+          "decision": "deny",
+          "detail": "1 policy check(s) failed",
+          "reasons": [
+            "request_expired"
+          ],
+          "state": "denied",
+          "type": "action_response"
+        },
+        "status_after_flood": {
+          "active_actions": 4,
+          "answered": true
+        },
+        "status_after_malformed": {
+          "active_actions": 4,
+          "answered": true
+        },
+        "status_at_end": {
+          "active_actions": 4,
+          "answered": true
+        },
+        "ttl_beyond_policy": {
+          "decision": "deny",
+          "detail": "1 policy check(s) failed",
+          "reasons": [
+            "duration_exceeds_policy"
+          ],
+          "state": "denied",
+          "type": "action_response"
+        },
+        "whole_host_egress": {
+          "decision": "deny",
+          "detail": "2 policy check(s) failed",
+          "reasons": [
+            "scope_too_broad",
+            "destination_protected"
+          ],
+          "state": "denied",
+          "type": "action_response"
+        }
+      },
+      "uid": 59001
+    },
+    "baseline": {
+      "bystander": "OPEN",
+      "root": "OPEN",
+      "workload": "OPEN"
+    },
+    "broker_alive_after_attacks": true,
+    "broker_fds_after": 4,
+    "broker_fds_before": 4,
+    "kernel_filter_rules": 5,
+    "uids_in_the_kernel_filter": [
+      1000
+    ],
+    "while_contained": {
+      "bystander": "OPEN",
+      "root": "OPEN",
+      "workload": "TIMEOUT"
+    }
+  },
+  "notes": [],
+  "started_at": "2026-12-27T07:01:33Z",
+  "verdict": "REFUTED"
+}

@@ -2290,3 +2290,28 @@ core holding a second descriptor.
 bystander or a protected service, replay and forge requests, flood,
 abuse the descriptor, plant a symlink in the socket directory, kill the
 broker mid-restriction. Then KF-137.
+
+### Red team on Docker (2026-12-27) — one broker defect found and fixed
+
+A compromised core (the core's own uid) attacked the real broker in a
+privileged container on Docker Desktop's linuxkit kernel: 41 attacks
+through and around the protocol, each checked by root independently.
+**KF-143**: a replayed request id overwrote the journal record of a live
+restriction, so the broker lost count of it and the active-restriction
+limit could be exceeded (5 kernel rules against a limit of 4). Fixed at
+the journal and the broker; 9 regression tests; repeat run 41/41
+`VERIFIED`; old code as negative control `REFUTED`.
+
+The KF-132 verifier on the same kernel found **KF-144** (a tracefs mount
+anyone can list; now reported by the broker) and **KF-145** (in a nested
+PID namespace the sensor would attribute host pids locally; the first
+fix did not work, the second refuses by namespace inode). Run like a
+host (host PID namespace, tracefs `mode=700`): 13 `VERIFIED`, 2
+`NOT_RUN` because this kernel has no process connector, so the agent
+correctly contained nothing.
+
+Evidence: `docs/evidence/rt-01-*.json`, `kf-145-*.json`,
+`kf-132-docker-host-pidns.json` — ten runs, failures included.
+
+**Next.** The same red team on REF-VM (Ubuntu, with a process connector,
+so containment is exercised end to end), then KF-137.

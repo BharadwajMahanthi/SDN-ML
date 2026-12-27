@@ -4020,3 +4020,81 @@ comment says it protects. Measured on REF-VM, the connector needs no
 capability (KF-99, and again in the ADR-067 probe). The line is
 removed, the comment now says not to, and a test fails if a capability
 grant reappears in the unit, commented or not.
+
+### KF-143 — a replayed request id erased the broker's record of a live restriction
+
+**Found** 2026-12-27 by the red team
+(`infra/lab/redteam_compromised_core.py`), running as the core's own
+uid against a real broker in a privileged container on Docker Desktop
+(kernel 6.12.76-linuxkit). Not found by the 1,478 offline response
+tests, none of which replayed the id of an action that was *live*.
+
+**What happened.** The attacker applied one permitted restriction,
+replayed its request id (denied, as it should be), then flooded. The
+broker allowed 4 more against a limit of 4 active. Root, independently:
+**5** drop rules in the kernel; the broker's status said **4** active
+(`rt-01-docker-run3-refuted-kf143-with-states.json`).
+
+**Root cause.** The journal keeps one latest record per action id. A
+denial was journalled under the caller-supplied request id. For a
+replay, that id names a live action, so the denial *replaced* its
+record. From then on the broker did not count that restriction against
+the limit, would not have expired it, would not reconcile it after a
+restart, and answered a release with "no owned resource" while the rule
+stood. Only ADR-066's kernel-held deadline still removed it; on the
+backend before ADR-066 the restriction would have stayed until removed
+by hand. A compromised core could repeat apply-and-replay to hold any
+number of restrictions, bypassing `max_active_actions` (INV-014).
+
+**Fix.** Two layers. The journal now refuses a second *first* record
+under an id it holds (`ActionJournal.record`); later states go through
+`transition`. The broker journals a denial whose id is taken under a
+derived id (`<id>:dup-<n>`), with "duplicate of <id>" in the detail, so
+the attempt is still recorded. The journal rule closes the family: any
+path that reuses an id now fails loudly instead of overwriting.
+
+**Evidence.** `tests/response/test_replay_does_not_erase_live_actions.py`,
+9 tests, all failing on the previous code (checked by reverting it).
+On the kernel: after the fix, 41 of 41 `VERIFIED`, kernel rules equal to
+the broker's count (`rt-01-redteam-compromised-core-docker.json`); the
+previous code run the same way, `REFUTED` on the limit and on the count
+(`rt-01-docker-control-old-code.json`).
+
+### KF-144 — a tracefs mount anyone can list exposes instance and event names
+
+**Found** by the KF-132 verifier in a container where the harness
+mounted tracefs itself, without `mode=700`: the core's uid could list
+`/sys/kernel/tracing`, though it could not open the pipe, read stats,
+write an enable or create an instance. Ubuntu mounts tracefs
+`mode=700`; Docker Desktop's VM mounts it 755.
+
+**What changed.** The mount is the host's to configure, so the broker
+reports it: `status()["exposure"]` names the mode and says to mount with
+`mode=700`. Not refused, because what leaks is names, not contents.
+`kf-145-docker-own-pidns-run3-agent-refuses.json` records the run on the
+755 mount, `kf-132-docker-host-pidns.json` the run on `mode=700`.
+
+### KF-145 — in a nested PID namespace the sensor would attribute host pids to local processes
+
+**Found** by running the KF-132 verifier in a container with its own PID
+namespace. tracefs writes each event's pid in the kernel's initial
+namespace. The container's probes were pids 41–45 to themselves; the
+events the core read carried 24036 and up. A sensor resolving those
+numbers locally names whatever local process shares the number. The run
+contained nothing only because the liveness probe failed first
+(`kf-145-docker-own-pidns-run1-refuted.json`). The sensor's own
+description of the limitation ("PIDs are observed in the sensor's
+namespace") was wrong.
+
+**First fix, ineffective.** Read `NSpid` from `/proc/self/status`. The
+repeat run started the agent in the exact configuration meant to be
+refused: inside a container `/proc` is the container's, so `NSpid`
+shows one pid (`…-run2-nspid-fix-ineffective.json`). Caught only
+because the measurement was repeated.
+
+**Fix.** The sensor refuses to start unless `/proc/self/ns/pid` has the
+inode the kernel fixes for its initial namespace (`0xEFFFFFFC`).
+Measured before relying on it: 4026533108 in a container's own
+namespace, 4026531836 with `--pid=host`. The repeat run: the agent exits
+naming the reason (`…-run3-agent-refuses.json`). 16 tests; removing the
+check fails 4 of them.

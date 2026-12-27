@@ -179,6 +179,7 @@ class Broker:
         self._telemetry: TelemetrySource = telemetry or UnavailableTelemetry()
         self._telemetry_recent: dict[str, collections.deque[datetime]] = {}
         self._counters_recent: dict[str, collections.deque[datetime]] = {}
+        self._denial_sequence = 0
         self.telemetry_granted = 0
         self.telemetry_refused = 0
 
@@ -254,12 +255,23 @@ class Broker:
 
         if not decision.allowed:
             # A denial is journalled too. "Something tried and was refused"
-            # is exactly the record an investigation needs.
+            # is exactly the record an investigation needs. The id is the
+            # caller's, so it may already name a live action -- a replay
+            # does exactly that. Recorded under that id, the denial used
+            # to replace the live action's record, and the broker lost
+            # count of a restriction the kernel still held (KF-143, found
+            # by the red team on a real kernel). A reused id gets a
+            # derived one, and the detail says which id was replayed.
+            detail = ",".join(r.value for r in decision.reasons)
+            action_id = request.request_id
+            if self._journal.get(action_id) is not None:
+                detail += f";duplicate of {action_id}"
+                action_id = self._derived_denial_id(action_id)
             self._journal_safely(
-                action_id=request.request_id, action_type=request.action_type,
+                action_id=action_id, action_type=request.action_type,
                 target=request.target, state=ActionState.DENIED,
                 requested_by=caller, requested_at=request.requested_at,
-                detail=",".join(r.value for r in decision.reasons))
+                detail=detail)
             return _response(decision, ActionState.DENIED)
 
         if request.action_type is ActionType.RELEASE_RESTRICTION:
@@ -607,6 +619,19 @@ class Broker:
         self._seen.move_to_end(request_id)
         while len(self._seen) > self._config.max_replay_cache:
             self._seen.popitem(last=False)
+
+    def _derived_denial_id(self, request_id: str) -> str:
+        """An id no record holds, for a denial whose own id is taken.
+
+        Built from the caller's id, which the contract already restricts
+        to ``[A-Za-z0-9._:-]``, cut so the result stays within the
+        contract's 64 characters."""
+        self._denial_sequence += 1
+        while True:
+            candidate = f"{request_id[:44]}:dup-{self._denial_sequence:08d}"
+            if self._journal.get(candidate) is None:
+                return candidate
+            self._denial_sequence += 1
 
     def _journal_safely(self, **kwargs) -> None:
         try:

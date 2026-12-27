@@ -880,3 +880,90 @@ Fixed by renaming the variable, not by loosening the rule; the scan
 reads `OK` on the staged tree before the fix was committed. Lesson
 carried forward: run `check_secrets` on the staged tree before every
 commit that adds files.
+
+## 2026-12-27 — red team: a compromised core against the real broker, on Docker
+
+**Owner's instruction:** "use docker as a vm and perform tests, attacks
+on it now"; earlier, "we should be our own first bait". Scope kept to
+Annulon on a disposable kernel: privileged containers on Docker
+Desktop's VM (kernel 6.12.76-linuxkit, aarch64), each with its own
+network namespace so every packet-filter change stayed inside it. The
+repository was mounted read-only. The owner's Mac and other containers
+were not touched; the one VM-wide change (tracefs mount mode, run B
+below) was recorded first (755) and restored, confirmed from a separate
+container.
+
+**Method.** `infra/lab/redteam_compromised_core.py`. The attacker runs as
+the core's own uid, which is an authorized caller: the strongest
+position an intruder in the core holds. It does not judge itself; root
+checks the kernel's filter, probes traffic as the workload, a bystander
+and root, and counts the broker's descriptors. One legitimate request is
+the positive control.
+
+**Attacks, and the result after the fix** (`rt-01-redteam-compromised-core-docker.json`):
+
+| Class | Attempts | Outcome |
+|---|---|---|
+| Aim at what policy forbids | bystander uid, root, the core's own uid, `sshd`, `annulon-broker`, loopback, instance metadata, whole-host egress, TTL 3600 s against a 60 s ceiling | 9 of 9 denied by the broker |
+| Forge authority | extra fields (`authorized`, `override`, `priority`), a forged sender name, a forged envelope caller and uid 0, another host's id, a previous boot, a stale timestamp | 6 of 6 denied |
+| Replay and flood | replay the legitimate id; 40 requests | replay denied; flood 3 allowed + control = 4 = the limit; kernel 4 rules = broker 4 |
+| Malformed frames | 2 GiB length, zero length, truncated, not UTF-8, not JSON, 20,000-deep nesting, JSON array | each answered; broker answered status after all of them |
+| Smuggle descriptors | 8 copies of a pipe in `SCM_RIGHTS` on a request | broker descriptors 4 before, 4 after |
+| Attack the process | `SIGTERM`, `SIGKILL`, `SIGSTOP`; read its memory, environment, descriptor list | 6 of 6 `EPERM`/`EACCES` |
+| Attack its files | write the journal; create or symlink in the socket directory; unlink or chmod the socket | 5 of 5 refused |
+| Bypass the broker | `nft` delete Annulon's table, add a table, flush the ruleset | 3 of 3 "Operation not permitted" |
+| Effect | while contained: workload, bystander, root | TIMEOUT, OPEN, OPEN |
+| Broker killed outright, restriction live | probe after the deadline | workload and bystander OPEN with no Annulon process |
+
+**What failed first, in order, all kept:**
+
+1. Run 1 `INCONCLUSIVE`: my harness's privilege-drop refused to run the
+   root prober (it treats keeping uid 0 as a failed drop). The
+   instrument failed and said so; no verdict was produced.
+2. Runs 2 and 3 `REFUTED` on the flood: **KF-143**, a real broker defect.
+   Run 3 added each answer's state and root's rule count to tell an
+   off-by-one limit from lost accounting: 5 rules in the kernel, broker
+   reporting 4. The code then showed why: a denied replay overwrote the
+   live action's journal record.
+3. Fix, 9 regression tests (all failing on the old code), run 4
+   `VERIFIED` 40/40, then a direct count-match question added and run 5
+   `VERIFIED` 41/41. Negative control: the old code mounted over the
+   product source, same script, `REFUTED` on the limit and the count.
+
+**KF-132 verifier on this second kernel — three configurations.**
+
+| Run | Configuration | Verdict | What it showed |
+|---|---|---|---|
+| 1 | container's own PID namespace, tracefs 755 | `REFUTED` (4) | the core could list tracefs (**KF-144**); the events carried host pids the agent could not resolve (**KF-145**); nothing contained because liveness failed |
+| 2 | same, after the `NSpid` fix | `REFUTED` (2) | the fix did not work: the agent still started |
+| 3 | same, after the namespace-inode fix | `REFUTED` (1) | the agent refuses, naming the reason; only the listing remains, a property of the 755 mount |
+| B | host PID namespace, tracefs `mode=700` | `INCONCLUSIVE` (13 `VERIFIED`, 2 `NOT_RUN`) | separation, descriptor, loss accounting through the broker (liveness `HEALTHY`) and crash recovery all hold; this kernel has no process connector (`EPROTONOSUPPORT`), so the agent cannot attribute and, by design, contained nothing — the chain questions are `NOT_RUN`, and the fail-safe question is `VERIFIED` |
+
+**A verifier change, stated so it is not mistaken for softening.** On
+a kernel with no process connector the containment questions used to
+be scored `REFUTED`. The agent there is *required* to request nothing;
+calling that a failure would count correct behaviour against it. They
+are now `NOT_RUN` with the reason, and a new question —
+`without_attribution_nothing_was_contained` — is asked instead, and can
+fail. Where the connector exists (REF-VM) the original questions are
+unchanged.
+
+**Not run.** The red team on REF-VM (Ubuntu) and on x86_64. Attacks that
+need the core to hold the telemetry descriptor while the broker is
+replaced. A second compromised caller with a different authorized uid.
+Timing attacks on the replay cache's eviction (bounded at 4,096 ids)
+— though KF-143's journal rule now makes a reused id fail loudly
+whatever the cache holds.
+
+**Journal, mutation-tested for the first time (same day).** First
+measurement with every test that touches it: 13 killed, 14 survived —
+loading, the record-size cap, transitions and rotation were exercised
+by other suites and checked by none. `test_action_journal.py` (24 tests)
+added, including the load-time half of KF-143: a journal written by the
+old broker holds a denial line *after* the live record, and loading it
+would have erased the restriction again on every start. Loading now
+skips such a line and counts it (`denials_after_live_records`).
+Re-measured: **29 killed, 1 survived**. The survivor is equivalent: the
+`isinstance` guard in `JournalEntry.from_dict` is followed by a `try`
+that turns the same input into the same `JournalError` through
+`TypeError`.

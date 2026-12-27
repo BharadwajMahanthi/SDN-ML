@@ -164,6 +164,11 @@ class ActionJournal:
         #: Lines that could not be parsed on load. Surfaced, never hidden: a
         #: corrupt journal is itself a finding about the host.
         self.corrupt_records: int = 0
+        #: Denials found after a live record for the same id on load. Only
+        #: a journal written before KF-143 was fixed can hold one; each is
+        #: the trace of a replayed id, kept out of the live state and
+        #: counted so the operator can see it happened.
+        self.denials_after_live_records: int = 0
         self._path.parent.mkdir(parents=True, mode=0o750, exist_ok=True)
         self._load()
 
@@ -185,6 +190,16 @@ class ActionJournal:
                 # A truncated final line is the expected shape of a power
                 # loss. Counted and reported; never treated as absence.
                 self.corrupt_records += 1
+                continue
+            current = self._latest.get(entry.action_id)
+            if entry.state is ActionState.DENIED and current is not None \
+                    and current.state.holds_os_state:
+                # A denial is only ever an action's first state. After a
+                # live record it is a replay's denial written under the
+                # live id by a broker before KF-143's fix; applying it
+                # would erase the live restriction again on every start.
+                self.denials_after_live_records += 1
+                self._sequence = max(self._sequence, entry.sequence)
                 continue
             self._latest[entry.action_id] = entry
             self._sequence = max(self._sequence, entry.sequence)
@@ -248,6 +263,16 @@ class ActionJournal:
                expires_at: datetime | None = None,
                owned_resource: OwnedResource | None = None,
                detail: str = "") -> JournalEntry:
+        """Record a *new* action. An id the journal already holds is
+        refused: the journal keeps one latest record per id, so a second
+        "first" record would silently replace the first -- and a live
+        restriction replaced by a denial stops being counted, expired,
+        reconciled or releasable by the broker (KF-143). Later states of
+        an existing action go through :meth:`transition`."""
+        if action_id in self._latest:
+            raise JournalError(
+                f"action id {action_id!r} is already journalled; a new "
+                f"record would replace it")
         return self.append(JournalEntry(
             action_id=action_id, action_type=action_type, target=target,
             state=state, policy_version=policy_version, requested_by=requested_by,

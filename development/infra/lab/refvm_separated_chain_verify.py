@@ -358,6 +358,26 @@ def judge_recovery(recovery: dict) -> str:
     return judge(not set(stale) & set(reader["pids"]))
 
 
+def chain_is_testable(tier: object) -> bool:
+    """Whether the agent had any attribution beyond a bare pid."""
+    return isinstance(tier, str) and bool(tier.strip()) \
+        and not tier.startswith("unavailable")
+
+
+def judge_fail_safe(attributable: bool, applied: list, traffic: dict) -> str:
+    """On a kernel where the agent cannot attribute: it asked for nothing,
+    and nobody was blocked. Asked only there."""
+    if attributable:
+        return "NOT_RUN"
+    if not isinstance(traffic, dict) or not isinstance(applied, list):
+        return "NOT_RUN"
+    if any(traffic.get(k) not in ("OPEN", "TIMEOUT") for k in (
+            "contained_workload", "contained_bystander")):
+        return "NOT_RUN"
+    return judge(not applied and traffic["contained_workload"] == "OPEN"
+                 and traffic["contained_bystander"] == "OPEN")
+
+
 def judge_agent_identity(status: dict) -> str:
     """From /proc/<pid>/status of the running agent, read by root."""
     needed = ("Uid", "Gid", "CapInh", "CapPrm", "CapEff", "CapAmb", "Groups")
@@ -670,8 +690,6 @@ def main() -> int:
         # (raised in Codex's review, 2026-12-27).
         traffic["recovered_bystander"] = probe(BYSTANDER_ID)
         report["traffic"] = traffic
-        answers["the_workload_was_contained_and_released"] = \
-            judge_traffic(traffic)
 
         turns = []
         for line in (work / "agent.jsonl").read_text().splitlines():
@@ -692,8 +710,25 @@ def main() -> int:
             "attribution_tier": last.get("attribution_tier"),
             "outcome_actions": sorted({o.get("action") for t in turns
                                        for o in t.get("outcomes", [])})}
+        # Containment needs attribution, and attribution needs the
+        # kernel's process connector. On a kernel without it the agent
+        # stays at PID_ONLY and must, by design, request nothing: that is
+        # the fail-safe working, and scoring it REFUTED would call correct
+        # behaviour a failure. The chain questions are then NOT_RUN with
+        # the reason, and the property that *does* apply is asked instead.
+        attributable = chain_is_testable(last.get("attribution_tier"))
+        measured["chain_testable_on_this_kernel"] = attributable
+        if not attributable:
+            report["notes"].append(
+                "this kernel gives the agent no process connector, so it "
+                "cannot attribute and must not contain; the containment "
+                "questions are NOT_RUN here")
+        answers["the_workload_was_contained_and_released"] = \
+            judge_traffic(traffic) if attributable else "NOT_RUN"
         answers["the_unprivileged_core_requested_and_was_granted_containment"] = \
-            judge(len(applied) >= 1, ran=bool(turns))
+            judge(len(applied) >= 1, ran=bool(turns) and attributable)
+        answers["without_attribution_nothing_was_contained"] = \
+            judge_fail_safe(attributable, applied, traffic)
         # F -- HEALTHY is only reachable with loss counters read through
         # the broker on both sides of a probe.
         answers["the_agent_accounted_for_loss_through_the_broker"] = judge(
@@ -847,7 +882,7 @@ def _finish(report: dict, out: Path) -> int:
     report["privilege_separation_exercised"] = all(
         answers.get(k) == "VERIFIED" for k in separation)
     if not answers or any(v == "NOT_RUN" for v in answers.values()) \
-            or len(answers) < 14:
+            or len(answers) < 15:
         verdict = "INCONCLUSIVE"
     elif all(v == "VERIFIED" for v in answers.values()):
         verdict = "VERIFIED"

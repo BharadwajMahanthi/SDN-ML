@@ -74,6 +74,7 @@ class TracefsTelemetry:
         self.descriptors_opened = 0
         self.repairs = 0
         self.not_removed: tuple[str, ...] = ()
+        self._exposure = ""
 
     # -- helpers ----------------------------------------------------------
 
@@ -140,6 +141,7 @@ class TracefsTelemetry:
         if root is None:
             self._detail = "tracefs is not mounted"
             return False
+        self._exposure = self._exposure_of(root)
         try:
             missing = [e for e in self._events
                        if not (root / "events" / e).is_dir()]
@@ -200,6 +202,25 @@ class TracefsTelemetry:
         self._detail = ("trace instance adopted and reset" if self._adopted
                         else "trace instance provisioned")
         return True
+
+    @staticmethod
+    def _exposure_of(root: Path) -> str:
+        """What the mount lets every user see, said rather than fixed.
+
+        Ubuntu mounts tracefs ``mode=700``. A mount without it is
+        listable by anyone: the core's uid could enumerate trace
+        instances and events -- names, not contents (KF-144, measured in
+        a container where the harness mounted tracefs itself). The
+        mount is the host's to configure, so this is reported."""
+        try:
+            mode = stat.S_IMODE(os.stat(root).st_mode)
+        except OSError as exc:
+            return f"the tracefs root's mode could not be read: {_why(exc)}"
+        if mode & 0o077:
+            return (f"tracefs is mounted mode {mode:o}: users other than "
+                    f"root can list trace instances and events; mount it "
+                    f"with mode=700")
+        return ""
 
     def _not_enabled(self) -> list[str]:
         wrong = []
@@ -295,4 +316,5 @@ class TracefsTelemetry:
                 "events": len(self._events), "buffer_kb": self._buffer_kb,
                 "descriptors_opened": self.descriptors_opened,
                 "repairs": self.repairs,
-                "not_removed": list(self.not_removed)}
+                "not_removed": list(self.not_removed),
+                "exposure": self._exposure}
