@@ -1101,3 +1101,13 @@ No physical interface was sampled for UX testing.
   `python3 -B -m unittest discover -q` in the console passed 19.
   Node syntax and offline Prettier checks passed. Browser engine parity,
   touch hardware, physical capture and privileged enforcement were NOT_RUN.
+
+**Gate preflight and correction.** At c94de0d the staged tracked-file
+scanner returned OK. The first gate exited 1. Ownership was still held,
+and all four test checks were INCONCLUSIVE with no JUnit output. Repeating
+the focused pytest invocation exposed an unrelated Homebrew httpx import
+with a missing idna module during pytest startup. In an isolated environment
+the focused command exited 0 with 19 tests and 27 subtests. Keep the
+same test targets and release the task claim before running the gate.
+The command prefix is
+`uv run --isolated --no-project --python 3.12 --with pytest --with 'cryptography>=42' --with pyyaml python`.

@@ -2339,3 +2339,7 @@ disconnect/restore control (12/12, 2/12, 12/12 replies). Native palette
 drag and separate OS/browser combinations are NOT_RUN. The Mac physical
 capture limitation is unchanged. Next for Netlab is stable port identity,
 saved versus running configuration and multi-router return-path tests.
+
+The first UX gate on c94de0d was inconclusive during pytest startup.
+An isolated Python environment ran the 19 focused console tests. The
+applicable gate record is for the subsequent clean commit on main.
