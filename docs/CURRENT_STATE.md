@@ -2315,3 +2315,14 @@ Evidence: `docs/evidence/rt-01-*.json`, `kf-145-*.json`,
 
 **Next.** The same red team on REF-VM (Ubuntu, with a process connector,
 so containment is exercised end to end), then KF-137.
+
+### Netlab (Codex, 2026-12-27) — userspace lab only
+
+`a71491b` adds tagged VLANs, connected routing and forwarding replay to
+the userspace network lab; `3e14366` added per-device editing and packet
+inspection. Codex's notes are in the research log; I reproduced its test
+counts (Rust 20, console Python 19, JS 5) and its arithmetic. These are
+results about simulated stacks on a virtual clock, not about any kernel
+or switch, and nothing in `capabilities.json` rests on them. Physical
+capture on the Mac is `BLOCKED` (the OS denied BPF on en0) and was not
+worked around.

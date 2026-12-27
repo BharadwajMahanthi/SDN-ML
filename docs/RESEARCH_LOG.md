@@ -967,3 +967,63 @@ Re-measured: **29 killed, 1 survived**. The survivor is equivalent: the
 `isinstance` guard in `JournalEntry.from_dict` is followed by a `try`
 that turns the same input into the same `JournalError` through
 `TypeError`.
+
+## 2026-12-27 — Netlab: editor, packet inspection, VLANs and connected routing (Codex)
+
+**Provenance.** Written by Codex in `build/reviews/NETLAB-research-note.md`
+(covering `3e14366`) and `build/reviews/NETLAB-L3-research-note.md`
+(covering `a71491b`), git-ignored paths, because the docs claim was
+mine. Taken in here after checking. **Every result below is about the
+userspace lab** (`development/infra/local/netlab`): simulated stacks on
+a virtual clock. None of it is evidence about a kernel, a switch or a
+host, and no capability is claimed on it (AGENTS.md, "Real systems
+only").
+
+**Re-checked by me, 2026-12-27, on the committed tip `a71491b`.**
+
+| Claim | Re-run or re-read | Result |
+|---|---|---|
+| Rust tests 6 + 1 + 4 + 9 = 20 | `cargo test --all-features --locked` in `netlab/` | 20 passed |
+| Console Python tests: 19 | `python3 -B -m unittest discover -q` in `console/` | 19, OK |
+| Console JS tests: 5 | `node --test terminal.test.cjs` | 5 pass |
+| `PACKET_TRACER_REVIEW.md` and the console README exist | read | present |
+| Arithmetic: TTL 64 − 1 = 63; 56 + 4 = 60 bytes tagged; 13 + 4 + 32 = 49 ms; 4094 assignable VLAN ids; 39 − 36 = 3 rows; 2 ARP + 2 ICMP = 4 frames | recomputed | all hold |
+
+Not re-checked: the browser interactions (zoom overlap, tablet layout,
+keyboard sequence), the cross-target `cargo check`, and the live-socket
+snapshot counts (36 of 39), which describe the Mac at one moment and
+cannot be reproduced.
+
+**What Codex reports, userspace only** (virtual milliseconds):
+
+- *Editor (3e14366).* On a Tree topology, a UDP send from h1 to h4
+  delivered in 13 virtual ms with 3 of 3 host frames and no link drops;
+  a disabled link dropped 2 frames, and restoring it gave a ping in
+  13 virtual ms. A regression test for address collisions between a
+  manually assigned address and a later device, and for ambiguous
+  hostnames in saved designs, failed before the validation was shared
+  between import, creation and terminal editing, then passed.
+- *VLANs and connected routing (a71491b).* Same hosts with routing
+  off, on, one allowed VLAN removed at s2, then restored. ICMP delivered
+  in 13 virtual ms, 38 replay events, 5 trunk frames; request TTL 63
+  after one routed hop; a tagged frame 4 bytes longer than untagged.
+  Negative control: removing VLAN 20 from s2's trunk gave one ingress
+  drop at s2 after 4 virtual ms, and none after restoring it. Tag
+  round-trip checked across all 4,094 assignable ids.
+- *Problems met and fixed by Codex:* a node/ID comparison that rejected
+  connected graphs; an unsupported `Path.open` opener argument in the
+  offline export (now exclusive creation); a non-exhaustive ARP match;
+  an early exit on a missing source route that broke an existing timeout
+  test, fixed without changing that test; and the committed-secrets scan
+  rejecting two public course URL slugs, replaced by activity ids and
+  page references.
+
+**BLOCKED, and the alternative kept separate.** Physical capture:
+`annulon-observe en0` exited 1, the OS denied BPF. Codex did not elevate
+the console, grant broad BPF access, or record the absence as zero
+traffic — each of which would cross the privilege or evidence boundary.
+The OS socket snapshot it kept instead does not measure link traffic.
+A positive control needs a host where capture is already authorised.
+
+**NOT_RUN.** Native Windows, Linux or Intel Mac execution of the lab;
+real switching hardware; load; a full accessibility audit.
