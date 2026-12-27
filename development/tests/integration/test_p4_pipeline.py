@@ -63,8 +63,6 @@ class Pipeline:
             if action.kind is ActionKind.ISSUE_PROBE and action.port is not None:
                 probe = self.probes.issue(VICTIM, action.port)
                 self.movement.on_probe_issued(MAC, probe)
-            elif action.kind is ActionKind.CANCEL_PROBE:
-                self.probes.cancel(MAC, "re-observed at current port")
         self.last_result = result
 
     def port_down(self, port: PortIdentity) -> None:

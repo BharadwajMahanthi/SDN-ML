@@ -23,6 +23,7 @@ from datetime import datetime, timedelta
 from sdnguard.adapter.contract import (
     LinkObserved,
     PortChanged,
+    ProbeReplyObserved,
     PortStatus,
     SendOutcome,
     SwitchCommands,
@@ -36,7 +37,7 @@ from sdnguard.detection.deterministic import (
     LinkFabricationDetector,
 )
 from sdnguard.domain.events import ProbeOutcome, ProbeResult, SecurityFinding
-from sdnguard.domain.host import HostObservation
+from sdnguard.domain.host import HostIdentity, HostObservation
 from sdnguard.domain.identity import DatapathId, PortIdentity
 from sdnguard.hosts.movement import ActionKind, MovementStateMachine
 from sdnguard.hosts.table import HostTable
@@ -59,6 +60,9 @@ class ControllerStats:
     findings: int = 0
     enforcements: int = 0
     dropped_events: int = 0
+    probe_replies: int = 0
+    probe_replies_unmatched: int = 0
+    probes_without_address: int = 0
 
     def as_dict(self) -> dict[str, int]:
         return {
@@ -69,6 +73,9 @@ class ControllerStats:
             "findings": self.findings,
             "enforcements": self.enforcements,
             "dropped_events": self.dropped_events,
+            "probe_replies": self.probe_replies,
+            "probe_replies_unmatched": self.probe_replies_unmatched,
+            "probes_without_address": self.probes_without_address,
         }
 
 
@@ -143,10 +150,21 @@ class SecurityController:
                 conflict, observation.identity, observation.port,
                 observation.observed_at))
 
+        # The address the host held *before* this frame. The table takes
+        # each frame's IP as the host's latest, so after ``observe`` it is
+        # whatever the frame that triggered a move claimed -- and that
+        # frame may be the impostor's. A probe asking for the impostor's
+        # chosen address is one the real host never answers (KF-147,
+        # measured on OVS: the victim received the probe and stayed silent).
+        # Not the host table's IP: that takes every frame's claim, including
+        # an impostor's (KF-148). The movement state's identity changes only
+        # on an uncontested sighting at the host's own location.
+        prior = self.movement.get(observation.mac)
+        prior_ip = prior.identity.ip if prior is not None else None
         self.hosts.observe(observation)
         state, actions = self.movement.on_observation(
             observation.identity, observation.to_location(), generation)
-        self._perform(actions, observation, generation)
+        self._perform(actions, observation, generation, prior_ip)
 
     def on_link_observed(self, event: LinkObserved) -> None:
         conflict = self.ports.observe_lldp(event.receiving_port)
@@ -163,23 +181,21 @@ class SecurityController:
     # -- outbound and resolution ----------------------------------------
 
     def _perform(self, actions: list, observation: HostObservation,
-                 generation: int) -> None:
+                 generation: int, prior_ip=None) -> None:
         for action in actions:
             if action.kind is ActionKind.ISSUE_PROBE and action.port is not None:
                 self.stats.movements += 1
-                self._issue_probe(observation, action.port, generation)
-            elif action.kind is ActionKind.CANCEL_PROBE:
-                result = self.probes.cancel(observation.mac,
-                                            "host re-observed at current port")
-                if result is not None:
-                    # The host is demonstrably where we thought; there is
-                    # nothing left to validate, so no finding is produced.
-                    pass
+                self._issue_probe(observation, action.port, generation,
+                                  prior_ip)
 
     def _issue_probe(self, observation: HostObservation,
-                     target: PortIdentity, generation: int) -> None:
+                     target: PortIdentity, generation: int,
+                     prior_ip=None) -> None:
+        # Ask for the address the host had at ``target``, never one taken
+        # from the frame that raised the question.
+        identity = HostIdentity(observation.mac, prior_ip)
         try:
-            probe = self.probes.issue(observation.identity, target,
+            probe = self.probes.issue(identity, target,
                                       generation=generation,
                                       timeout=self.probe_timeout)
         except (ProbeRejected, ProbeManagerFull):
@@ -187,6 +203,21 @@ class SecurityController:
             return
         self.movement.on_probe_issued(observation.mac, probe)
         self.stats.probes_issued += 1
+
+        if prior_ip is None:
+            # An ARP probe with no target address cannot be answered, so its
+            # silence would be read as "the host left" -- a conclusion from
+            # missing evidence. Resolved as undeliverable: inconclusive,
+            # never accepted (KF-147; on OVS such probes went out asking
+            # for nothing).
+            self.stats.probes_without_address += 1
+            undeliverable = self.probes.mark_undeliverable(
+                probe.correlation_id,
+                "no address is known for the previous location; an ARP "
+                "probe could not be answered")
+            if undeliverable is not None:
+                self._resolve_probe(undeliverable)
+            return
 
         result = self.commands.send_probe(probe, generation=generation)
         if not result.sent:
@@ -228,6 +259,21 @@ class SecurityController:
             if probe_id == correlation_id:
                 return mac
         return None
+
+    def on_probe_reply(self, event: ProbeReplyObserved) -> None:
+        """A frame answering one of our probes (KF-137). The reply carries
+        no correlation id, so it is matched to the one outstanding probe
+        for the replier's MAC; the probe manager then requires the port it
+        arrived on to be the port that was probed."""
+        self.stats.probe_replies += 1
+        entry = self.probes.outstanding_for(event.replier)
+        # A reply on a later connection than the probe's is not an answer
+        # to it: the port number may now be a different physical link.
+        if entry is None or entry.generation != event.generation \
+                or not self.observe_probe_reply(
+                    entry.correlation_id, source_port=event.receiving_port,
+                    mac=event.replier):
+            self.stats.probe_replies_unmatched += 1
 
     def observe_probe_reply(self, correlation_id: str, *,
                             source_port: PortIdentity, mac) -> bool:

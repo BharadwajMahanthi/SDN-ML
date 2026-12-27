@@ -93,15 +93,41 @@ def test_benign_wifi_roam_with_no_port_down_is_accepted_but_reported():
     assert "host_location_hijack" not in details
 
 
-def test_benign_flap_back_to_the_original_port_cancels_validation():
+def test_a_second_frame_at_the_new_port_does_not_cancel_validation():
+    """KF-146. This test used to be named "benign flap back to the
+    original port cancels validation", re-observed the host at the *new*
+    port, and asserted the probe was cancelled and the move accepted.
+    That was the bypass: any impostor sends more than one frame. Measured
+    on OVS: the second frame cancelled the probe and no finding was made.
+    """
     m = MovementStateMachine()
     m.on_observation(VICTIM, at(VICTIM_PORT, 0))
     m.on_observation(VICTIM, at(NEW_DESK_PORT, 1))
     probe = ProbeRequest.create(VICTIM, VICTIM_PORT, T0, timedelta(seconds=3))
     m.on_probe_issued(MAC, probe)
     state, actions = m.on_observation(VICTIM, at(NEW_DESK_PORT, 2))
-    assert state.state is MovementState.LEARNED
-    assert [a.kind for a in actions] == [ActionKind.CANCEL_PROBE]
+    assert state.state is MovementState.VALIDATING
+    assert actions == []
+    assert state.probe_id == probe.correlation_id
+    assert state.current.port == NEW_DESK_PORT
+
+
+def test_a_real_flap_back_to_the_original_port_is_settled_by_the_probe():
+    """The case the old name described. Seen back at its original port
+    while validating, the host is left to answer the probe there; the
+    controller cannot tell this from an impostor's one frame at the new
+    port, and it does not try to. ``current`` stays the port under
+    question, so any finding names that port, not the host's own."""
+    m = MovementStateMachine()
+    m.on_observation(VICTIM, at(VICTIM_PORT, 0))
+    m.on_observation(VICTIM, at(NEW_DESK_PORT, 1))
+    probe = ProbeRequest.create(VICTIM, VICTIM_PORT, T0, timedelta(seconds=3))
+    m.on_probe_issued(MAC, probe)
+    state, actions = m.on_observation(VICTIM, at(VICTIM_PORT, 2))
+    assert state.state is MovementState.VALIDATING and actions == []
+    assert state.current.port == NEW_DESK_PORT
+    assert any(f"seen at {VICTIM_PORT} while validating" in e
+               for e in state.evidence)
 
 
 # -- adversarial scenarios -------------------------------------------------

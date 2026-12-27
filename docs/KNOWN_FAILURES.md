@@ -4098,3 +4098,93 @@ Measured before relying on it: 4026533108 in a container's own
 namespace, 4026531836 with `--pid=host`. The repeat run: the agent exits
 naming the reason (`…-run3-agent-refuses.json`). 16 tests; removing the
 check fails 4 of them.
+
+### KF-137 — resolution (2026-12-27): the reply path is built, and three more defects were behind it
+
+**Root cause, wider than reported.** Not only did the real adapter never
+deliver a probe reply: the adapter *contract* had no inbound event for
+one. `SecurityCore` covered switches, ports, host sightings and LLDP;
+`observe_probe_reply` existed only on the controller and was reached only
+by tests calling it directly. The real adapter would have turned the
+victim's reply into an ordinary host sighting.
+
+**Fix.** `ProbeReplyObserved` and `SecurityCore.on_probe_reply`. The OS-Ken
+adapter recognises an ARP reply sent to the probe address
+(`normalize.is_probe_reply`, shared with the tests) and emits it as a
+reply, not a sighting. The controller matches it to the one outstanding
+probe for that MAC, on the same connection generation, at the probed port.
+
+**On a real switch** (REF-VM, Open vSwitch 3.3.9, OpenFlow 1.3, OS-Ken
+4.2.2, the product's own launcher): `kf-137-ovs-hijack-detected.json` and
+`…-run2.json`, both 11/11 `VERIFIED`. The victim's own capture shows the
+probe arriving asking for its address and its reply leaving; the
+controller journals the reply on the probed port; one hijack finding
+names the impostor's port; nothing names the victim's; a legitimate move
+raises nothing. Negative control, the pre-fix controller through the same
+script: `kf-137-ovs-control-pre-fix-controller.json`, `REFUTED`.
+
+Building it exposed KF-146, KF-147 and KF-148. With any one of them
+present, the reply path alone would not have produced a correct finding.
+
+### KF-146 — a second frame from the impostor cancelled the validation probe
+
+**What happened.** On a move, the movement machine set `current` to the
+new port, then probed the old one. A further frame at the new port took
+the "same port: the host is where we thought" branch, cancelled the probe
+and accepted the move. Any impostor sends more than one frame.
+Reproduced through the controller: state `validating` → `learned`, probe
+gone, the victim's reply no longer correlated, no finding.
+
+**Tests that encoded it.** `test_benign_flap_back_to_the_original_port_cancels_validation`
+re-observed the host at the *new* port (not the original, as its name
+said) and asserted the cancel; `test_re_observation_at_the_current_port_clears_a_pending_probe`
+asserted it directly. Both rewritten to the corrected behaviour with the
+reason in their docstrings; this is the bug, not a requirement.
+
+**Fix.** While validating, nothing but the probe's reply or deadline
+settles the question. Frames are recorded as evidence once per port; the
+location under question is not replaced. Evidence per host is now capped
+at 32 lines (it was unbounded, and an attacker chooses how many frames
+arrive).
+
+### KF-147 — the probe asked for an address the impostor chose
+
+**What happened.** The probe is an ARP request for the host's address at
+its old port, and a host answers only for its own address. The address
+was taken from the frame that triggered the move — the impostor's. On
+OVS the victim received a probe asking for 10.10.0.4 and stayed silent
+(`kf-137-ovs-baseline-before-fix.json`, independent capture). Two other
+probes asked for no address at all: the move had been triggered by an
+IPv6 frame.
+
+**Fix.** The probe asks for the address the host held at its previous
+location. With none known, it is not sent: resolved inconclusive, never
+read as "the host left" (`probes_without_address`).
+
+### KF-148 — after a correct detection, the victim's own port was accused
+
+**Found** by the first real-switch run after KF-137/146/147 were fixed
+(`kf-148-ovs-run-after-first-fix-refuted.json`): the first finding was
+right, then the victim kept talking on its real port. The controller,
+still believing the host was at the impostor's port, read that as a move
+back, probed the impostor's port asking for the impostor's address
+(which the host table had adopted from the spoofed frames), got the
+impostor's answer, and raised a hijack finding naming **the victim's
+port**. Enforcing, that is a quarantine of the victim. The pre-fix
+controller, by a different route, did the same: its only finding named
+the victim's port.
+
+**Root causes.** (1) After a reply, `current` stayed the questioned port.
+(2) Findings took their port from `current` rather than from the action
+that raised them. (3) Any frame could change the address a future probe
+would ask for.
+
+**Fix.** A reply attests the host where it answered: that becomes
+`current`, the questioned port becomes `suspect`, and the finding names
+the action's port. While contested, frames at the suspect port are the
+same incident (recorded once, no new probe) and frames at the attested
+port do not clear it. The probe address lives in the movement state and
+changes only on an uncontested sighting at the host's own port.
+
+**Evidence.** 11/11 `VERIFIED` twice on OVS, with "no finding names the
+victim's own port" as an explicit question; 2 probes instead of 4.

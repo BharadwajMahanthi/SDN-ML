@@ -142,6 +142,24 @@
       ]
     },
     {
+      "id": "SDN_HOST_HIJACK_DETECTION",
+      "pack": "sdn",
+      "status": "SUPPORTED",
+      "profiles": [
+        "REF-VM"
+      ],
+      "evidence": "docs/evidence/kf-137-ovs-hijack-detected.json, kf-137-ovs-hijack-detected-run2.json, kf-137-ovs-control-pre-fix-controller.json",
+      "$comment": "Added 2026-12-27, narrower than SDN_TOPOLOGY_DETECTION and not a promotion of it. A host spoofing another's MAC from a different port is detected on a real Open vSwitch by probing the victim's previous port and receiving its reply (KF-137, KF-146, KF-147, KF-148). Two runs 11/11 VERIFIED; the pre-fix controller through the same script REFUTED.",
+      "limitations": [
+        "one OVS bridge, one switch, OpenFlow 1.3, Open vSwitch 3.3.9 and OS-Ken 4.2.2 on one aarch64 Ubuntu VM; hosts are network namespaces, not physical machines",
+        "two runs; a detection rate is not claimed",
+        "IPv4 ARP probes only: a host with no known IPv4 address cannot be validated, and its move is reported inconclusive rather than accepted",
+        "observe mode only: the SDN pack has no enforcement path (SDN_FABRIC_CONTAINMENT is NOT_RUN)",
+        "silence is weak evidence: if the victim is down, or does not answer ARP, when the probe arrives, the move is accepted (with a host_moved_without_port_down finding when no port-down was seen); only a reply proves the host never left",
+        "link fabrication (LLDP) detection is not covered by this evidence; it remains REPORTED under SDN_TOPOLOGY_DETECTION"
+      ]
+    },
+    {
       "id": "SDN_FABRIC_CONTAINMENT",
       "pack": "sdn",
       "status": "NOT_RUN",

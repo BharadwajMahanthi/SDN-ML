@@ -70,14 +70,19 @@ class HostHijackDetector:
         transition that caused it.
         """
         findings: list[SecurityFinding] = []
-        port = state.current.port if state.current else None
+        emits = [a for a in actions if a.kind is ActionKind.EMIT_FINDING]
+        # Each finding names the port its action names. Reading
+        # ``state.current`` instead was right only while ``current`` was
+        # the questioned port; after a reply it is the host's attested
+        # location, and naming it would accuse the victim (KF-148).
+        port = next((a.port for a in emits if a.port is not None), None) \
+            or (state.current.port if state.current else None)
         if port is None:
             return findings
 
-        for action in actions:
-            if action.kind is not ActionKind.EMIT_FINDING:
-                continue
-            findings.append(self._build(action.detail, state, port, detected_at))
+        for action in emits:
+            findings.append(self._build(action.detail, state,
+                                        action.port or port, detected_at))
 
         # Multi-location is reported when validation did NOT establish that
         # the host left. If the probe expired, the old location was silent,

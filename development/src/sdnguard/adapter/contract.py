@@ -24,7 +24,7 @@ from datetime import datetime
 from typing import Protocol, runtime_checkable
 
 from sdnguard.domain.events import ProbeRequest
-from sdnguard.domain.host import HostObservation
+from sdnguard.domain.host import HostObservation, MacAddress
 from sdnguard.domain.identity import DatapathId, PortIdentity, _ValueObject
 
 __all__ = [
@@ -33,6 +33,7 @@ __all__ = [
     "SwitchDisconnected",
     "PortChanged",
     "LinkObserved",
+    "ProbeReplyObserved",
     "SendOutcome",
     "SendResult",
     "SwitchCommands",
@@ -86,6 +87,25 @@ class LinkObserved(_ValueObject):
     __slots__ = ("receiving_port", "claimed_source", "at", "generation")
     receiving_port: PortIdentity
     claimed_source: PortIdentity | None
+    at: datetime
+    generation: int
+
+
+@dataclass(frozen=True)
+class ProbeReplyObserved(_ValueObject):
+    """A frame addressed to the controller's probe address arrived on
+    ``receiving_port`` from ``replier`` (KF-137).
+
+    The port is the switch's statement of where the frame entered, which
+    a host elsewhere cannot forge; that is what makes a reply evidence
+    that the replier is still at the port it was probed on. The frame
+    carries no correlation id (an ARP reply has nowhere to put one), so
+    the core matches it to the one outstanding probe for that MAC.
+    """
+
+    __slots__ = ("receiving_port", "replier", "at", "generation")
+    receiving_port: PortIdentity
+    replier: MacAddress
     at: datetime
     generation: int
 
@@ -147,6 +167,7 @@ class SecurityCore(Protocol):
     def on_host_observation(self, observation: HostObservation,
                             generation: int) -> None: ...
     def on_link_observed(self, event: LinkObserved) -> None: ...
+    def on_probe_reply(self, event: ProbeReplyObserved) -> None: ...
 
 
 @runtime_checkable

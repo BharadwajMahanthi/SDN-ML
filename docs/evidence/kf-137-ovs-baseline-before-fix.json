@@ -1,0 +1,100 @@
+{
+  "answers": {
+    "a_hijack_finding_names_the_victim": "REFUTED",
+    "a_probe_went_to_the_victims_previous_port": "VERIFIED",
+    "control_the_impostor_was_observed_at_its_port": "VERIFIED",
+    "control_the_legitimate_mover_was_observed_at_its_new_port": "VERIFIED",
+    "control_the_switch_connected": "VERIFIED",
+    "independently_the_victim_answered": "REFUTED",
+    "independently_the_victim_received_the_probe": "VERIFIED",
+    "the_answer_reached_the_controller_as_a_probe_reply": "NOT_RUN",
+    "the_legitimate_move_raised_no_hijack_finding": "VERIFIED",
+    "the_probe_asked_for_the_victims_own_address": "REFUTED"
+  },
+  "control": null,
+  "environment": {
+    "entry_points": [
+      "development/infra/lab/run_controller.py",
+      "sdnguard.adapter.osken"
+    ],
+    "kernel": "6.8.0-147-generic",
+    "machine": "aarch64",
+    "os_ken": "see venv",
+    "ovs": "ovs-vsctl (Open vSwitch) 3.3.9",
+    "profile": "REF-VM/ubuntu-lima-aarch64"
+  },
+  "experiment": "refvm_sdn_hijack_verify",
+  "finished_at": "2026-12-27T14:33:25Z",
+  "measurements": {
+    "controller_health": {
+      "dropped_events": 0,
+      "enforcement_disabled": false,
+      "enforcements": 0,
+      "findings": 0,
+      "findings_recorded": 0,
+      "hosts_tracked": 3,
+      "movements": 3,
+      "observations": 37,
+      "ports_tracked": 4,
+      "probes_issued": 3,
+      "probes_outstanding": 0,
+      "probes_undeliverable": 0,
+      "switches_connected": 1
+    },
+    "controller_log_errors": [],
+    "findings": [],
+    "observations": 37,
+    "probe_replies": [],
+    "probes": [
+      {
+        "asked_ip": null,
+        "correlation": "8018f9a9",
+        "generation": 1,
+        "kind": "probe_sent",
+        "mac": "02:00:00:00:00:02",
+        "outcome": "sent",
+        "received_utc": "2026-12-27T14:33:08.453036+00:00",
+        "sequence": 24,
+        "target_port": "00:00:aa:bb:cc:dd:ee:01/2"
+      },
+      {
+        "asked_ip": "10.10.0.4",
+        "correlation": "7fb55edf",
+        "generation": 1,
+        "kind": "probe_sent",
+        "mac": "02:00:00:00:00:01",
+        "outcome": "sent",
+        "received_utc": "2026-12-27T14:33:16.763622+00:00",
+        "sequence": 37,
+        "target_port": "00:00:aa:bb:cc:dd:ee:01/1"
+      },
+      {
+        "asked_ip": null,
+        "correlation": "e7a4178a",
+        "generation": 1,
+        "kind": "probe_sent",
+        "mac": "02:00:00:00:00:01",
+        "outcome": "sent",
+        "received_utc": "2026-12-27T14:33:17.287119+00:00",
+        "sequence": 40,
+        "target_port": "00:00:aa:bb:cc:dd:ee:01/4"
+      }
+    ],
+    "victim_arp": [
+      {
+        "direction": "in",
+        "eth_dst": "02:00:00:00:00:01",
+        "eth_src": "02:ff:ff:ff:ff:fe",
+        "op": 1,
+        "sha": "02:ff:ff:ff:ff:fe",
+        "spa": "0.0.0.0",
+        "t": 272.855,
+        "tha": "02:00:00:00:00:01",
+        "tpa": "10.10.0.4"
+      }
+    ]
+  },
+  "notes": [],
+  "started_at": "2026-12-27T14:33:04Z",
+  "verdict": "REFUTED"
+}

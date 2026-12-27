@@ -1,0 +1,129 @@
+{
+  "answers": {
+    "a_hijack_finding_names_the_victim": "REFUTED",
+    "a_probe_went_to_the_victims_previous_port": "VERIFIED",
+    "control_the_impostor_was_observed_at_its_port": "VERIFIED",
+    "control_the_legitimate_mover_was_observed_at_its_new_port": "VERIFIED",
+    "control_the_switch_connected": "VERIFIED",
+    "independently_the_victim_answered": "REFUTED",
+    "independently_the_victim_received_the_probe": "VERIFIED",
+    "no_finding_names_the_victims_own_port": "REFUTED",
+    "the_answer_reached_the_controller_as_a_probe_reply": "NOT_RUN",
+    "the_legitimate_move_raised_no_hijack_finding": "VERIFIED",
+    "the_probe_asked_for_the_victims_own_address": "REFUTED"
+  },
+  "control": "pre_fix_controller",
+  "environment": {
+    "entry_points": [
+      "development/infra/lab/run_controller.py",
+      "sdnguard.adapter.osken"
+    ],
+    "kernel": "6.8.0-147-generic",
+    "machine": "aarch64",
+    "os_ken": "see venv",
+    "ovs": "ovs-vsctl (Open vSwitch) 3.3.9",
+    "profile": "REF-VM/ubuntu-lima-aarch64"
+  },
+  "experiment": "refvm_sdn_hijack_verify",
+  "finished_at": "2026-12-27T14:42:55Z",
+  "measurements": {
+    "controller_health": {
+      "dropped_events": 0,
+      "enforcement_disabled": false,
+      "enforcements": 0,
+      "findings": 1,
+      "findings_recorded": 1,
+      "hosts_tracked": 3,
+      "movements": 3,
+      "observations": 37,
+      "ports_tracked": 4,
+      "probes_issued": 3,
+      "probes_outstanding": 0,
+      "probes_undeliverable": 0,
+      "switches_connected": 1
+    },
+    "controller_log_errors": [],
+    "findings": [
+      {
+        "evidence": [
+          "moved 00:00:aa:bb:cc:dd:ee:01/1 -> 00:00:aa:bb:cc:dd:ee:01/4",
+          "no port-down signal was observed at the previous port",
+          "probe f819f47c issued to 00:00:aa:bb:cc:dd:ee:01/1",
+          "moved 00:00:aa:bb:cc:dd:ee:01/4 -> 00:00:aa:bb:cc:dd:ee:01/1",
+          "no port-down signal was observed at the previous port",
+          "probe 95054e4f issued to 00:00:aa:bb:cc:dd:ee:01/4",
+          "no reply at the previous location before the deadline (weak evidence: equally consistent with packet loss)"
+        ],
+        "ip": null,
+        "kind": "host_moved_without_port_down",
+        "mac": "02:00:00:00:00:01",
+        "port": "00:00:aa:bb:cc:dd:ee:01/1",
+        "verdict": "suspicious"
+      }
+    ],
+    "observations": 37,
+    "probe_replies": [],
+    "probes": [
+      {
+        "asked_ip": null,
+        "correlation": "5a0dbcfd",
+        "generation": 1,
+        "kind": "probe_sent",
+        "mac": "02:00:00:00:00:02",
+        "outcome": "sent",
+        "received_utc": "2026-12-27T14:42:39.046594+00:00",
+        "sequence": 24,
+        "target_port": "00:00:aa:bb:cc:dd:ee:01/2"
+      },
+      {
+        "asked_ip": "10.10.0.4",
+        "correlation": "f819f47c",
+        "generation": 1,
+        "kind": "probe_sent",
+        "mac": "02:00:00:00:00:01",
+        "outcome": "sent",
+        "received_utc": "2026-12-27T14:42:47.327291+00:00",
+        "sequence": 37,
+        "target_port": "00:00:aa:bb:cc:dd:ee:01/1"
+      },
+      {
+        "asked_ip": null,
+        "correlation": "95054e4f",
+        "generation": 1,
+        "kind": "probe_sent",
+        "mac": "02:00:00:00:00:01",
+        "outcome": "sent",
+        "received_utc": "2026-12-27T14:42:49.737826+00:00",
+        "sequence": 44,
+        "target_port": "00:00:aa:bb:cc:dd:ee:01/4"
+      }
+    ],
+    "victim_arp": [
+      {
+        "direction": "out",
+        "eth_dst": "ff:ff:ff:ff:ff:ff",
+        "eth_src": "02:00:00:00:00:01",
+        "op": 1,
+        "sha": "02:00:00:00:00:01",
+        "spa": "10.10.0.1",
+        "t": 831.723,
+        "tha": "00:00:00:00:00:00",
+        "tpa": "10.10.0.200"
+      },
+      {
+        "direction": "in",
+        "eth_dst": "02:00:00:00:00:01",
+        "eth_src": "02:ff:ff:ff:ff:fe",
+        "op": 1,
+        "sha": "02:ff:ff:ff:ff:fe",
+        "spa": "0.0.0.0",
+        "t": 843.419,
+        "tha": "02:00:00:00:00:01",
+        "tpa": "10.10.0.4"
+      }
+    ]
+  },
+  "notes": [],
+  "started_at": "2026-12-27T14:42:35Z",
+  "verdict": "REFUTED"
+}

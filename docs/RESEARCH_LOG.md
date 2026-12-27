@@ -1322,3 +1322,105 @@ ends = 12 possible). Compact mode deliberately omits labels. The link
 inspector retains the names. NOT_RUN on Windows or Linux for this
 revision, on physical equipment or with vendor firmware. No claims
 about physical packet delivery, dynamic routing or security enforcement.
+
+## 2026-12-27 — host-hijack detection on a real Open vSwitch (KF-137, 146, 147, 148)
+
+**Question.** Codex's static review found the SDN pack's hijack check
+reachable only from a test double, and the retained OpenFlow run had 0
+probes and 0 findings. Can the product detect a host-location hijack on a
+real switch, and what stood in the way?
+
+**Environment.** REF-VM (Ubuntu, 6.8.0-147, aarch64). Installed into the
+VM only, pinned to the versions of the earlier verified OVS run: Open
+vSwitch 3.3.9 (Ubuntu archive) and OS-Ken 4.2.2 with eventlet 0.41.2 in
+`/opt/sdnlab-venv`. One bridge, OpenFlow 1.3, secure fail mode, no
+uplink; hosts are network namespaces on veth pairs, 10.10.0.0/24. The
+controller is the product's launcher (`run_controller.py`) with the real
+OS-Ken adapter.
+
+**Method.** `infra/lab/refvm_sdn_hijack_verify.py`. A legitimate move (h2:
+port down, reappears on port 5, same MAC and IP) and a spoofed move (h4
+takes h1's MAC, keeps its own IP, sends five frames while h1 stays put).
+The controller's journal gives its view; an ARP capture inside h1's
+namespace independently records whether the probe arrived and whether h1
+answered. The launcher now journals every probe (port, address asked,
+send outcome) and every probe reply, so a missing finding can be traced
+to the step that failed.
+
+**Before any change: four defects, found in this order.**
+
+1. Reading the code: the adapter contract had no event for a probe reply
+   at all (KF-137, wider than reported).
+2. Reading the movement machine, then reproducing through the controller:
+   the impostor's second frame cancels the probe and accepts the move
+   (KF-146).
+3. Reproducing through the controller: the probe asks for the impostor's
+   chosen address (KF-147).
+4. On the switch, pre-fix (`kf-137-ovs-baseline-before-fix.json`): the
+   victim *received* the probe — asking for 10.10.0.4 — and correctly
+   stayed silent. Two probes asked for no address (triggered by IPv6
+   frames). No finding.
+5. On the switch after fixing 1–3 (`kf-148-ovs-run-after-first-fix-refuted.json`):
+   the first finding was right, then the victim's own traffic was read as
+   a move back, the impostor answered a probe of its own port, and a
+   second finding accused the **victim's** port (KF-148).
+
+**Instrument problems, both mine, both caught by the verifier refusing to
+pass.** The first capture was stopped with `SIGTERM` before it could
+print, so its questions were `NOT_RUN`. The second bound to `ETH_P_ARP`,
+which on Linux delivers only incoming frames, so the victim's reply was
+invisible to it while the controller had received it. Fixed by handling
+the signal and binding `ETH_P_ALL` with an ARP filter.
+
+**Result after all fixes** (`kf-137-ovs-hijack-detected.json`, `…-run2.json`):
+11 of 11 `VERIFIED`, twice.
+
+| Step | Recorded |
+|---|---|
+| probes sent | 2 (h2's legitimate move; h1's hijack) — 4 before KF-148's fix |
+| h1's probe | out port 1, asking for 10.10.0.1 |
+| victim capture | in: ARP request from 02:ff:ff:ff:ff:fe asking 10.10.0.1; out: ARP reply to 02:ff:ff:ff:ff:fe |
+| controller | 1 probe reply from h1's MAC on port 1; 0 unmatched |
+| findings | `host_location_hijack` and `host_multi_location`, both naming port 4 |
+| victim's port named by any finding | never |
+| legitimate move | probe asked 10.10.0.2 at port 2, unanswered; no finding |
+
+**Negative control** (`kf-137-ovs-control-pre-fix-controller.json`): the
+committed pre-fix SDN code, run through the same verifier and capture:
+`REFUTED` — probe asked 10.10.0.4, victim silent, no hijack finding, and
+its one finding, `host_moved_without_port_down`, named the victim's port.
+
+**Tests.** `tests/adapter/test_probe_reply_path.py` (29) drives every case
+through the fake adapter's events — the same events the real adapter
+emits — and never calls into the controller directly. Three older tests
+encoded KF-146 as expected behaviour and were rewritten, with the reason
+in their docstrings. 4,666 development tests pass.
+
+**Register.** A new, narrow capability, `SDN_HOST_HIJACK_DETECTION`,
+`SUPPORTED` on REF-VM with six stated limitations.
+`SDN_TOPOLOGY_DETECTION` is unchanged at `REPORTED`: link fabrication was
+not exercised.
+
+**Not run.** Physical hosts or switches; more than one switch; LLDP link
+fabrication; IPv6 hosts; an enforcing policy on the switch (no SDN
+enforcement path exists); a victim that is down when probed; load.
+
+**Mutation testing of the SDN modules touched** (all four measured for
+the first time; the first pass was discarded because I added tests to
+its selection while it ran, so its baseline no longer matched):
+
+| Module | Killed / survived | Survivors in today's code | Survivors in older code |
+|---|---|---|---|
+| `hosts/movement.py` | 50 / 5 | none | `has_outstanding_probe` (equivalent), an error-message `or`, and `forget` / `to_event` — no caller in the product |
+| `controller/app.py` | 29 / 8 | none | port-up and port-removed branches, the host-at-switch-port conflict check, three resolution guards |
+| `detection/deterministic.py` | 24 / 3 | 2: the no-port guard (test added, mutant then killed by hand) and `action.port or port` (equivalent: no transition emits two findings with different ports) | multi-location under `SUSPICIOUS_MOVE` |
+| `adapter/normalize.py` | 45 / 10 | none (`is_probe_reply` killed) | truncation boundaries (`<` vs `<=`) in VLAN, ARP and IPv4 parsing; observation-source labels |
+
+The older survivors are named gaps, not fixed here. The parser's
+truncation boundaries are the ones worth closing next: malformed frames
+are attacker input.
+
+**Dead code removed.** With validation no longer cancellable by a frame
+(KF-146), nothing emitted `CANCEL_PROBE`. The action, the controller's
+branch for it, and the integration harness's copy of that branch are
+gone.

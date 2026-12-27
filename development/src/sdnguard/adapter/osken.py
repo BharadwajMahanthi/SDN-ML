@@ -37,6 +37,7 @@ from os_ken.ofproto import ofproto_v1_3
 from sdnguard.adapter.contract import (
     LinkObserved,
     PortChanged,
+    ProbeReplyObserved,
     PortStatus,
     SecurityCore,
     SendOutcome,
@@ -44,8 +45,11 @@ from sdnguard.adapter.contract import (
     SwitchConnected,
     SwitchDisconnected,
 )
-from sdnguard.adapter.normalize import parse_ethernet, to_observation
+from sdnguard.adapter.normalize import (
+    is_probe_reply, parse_ethernet, to_observation,
+)
 from sdnguard.domain.events import ProbeRequest
+from sdnguard.domain.host import MacAddress
 from sdnguard.domain.identity import DatapathId, PortIdentity, PortNumber
 
 __all__ = ["OsKenAdapter", "build_probe_frame"]
@@ -223,6 +227,18 @@ class OsKenAdapter(app_manager.OSKenApp):
         if frame.is_lldp:
             self._emit("on_link_observed",
                        LinkObserved(port, None, moment, generation))
+            return
+
+        if is_probe_reply(frame, MacAddress.from_bytes(self.probe_source_mac)):
+            # An answer to one of our probes. Delivered as a probe reply
+            # and *not* as a host sighting: it is traffic the controller
+            # solicited, and reading it as the host appearing would feed
+            # the movement machine an event the host did not choose to
+            # send (KF-137). Before this, nothing reached the core's
+            # reply path at all.
+            self._emit("on_probe_reply",
+                       ProbeReplyObserved(port, frame.source_mac, moment,
+                                          generation))
             return
 
         observation = to_observation(frame, port, moment)

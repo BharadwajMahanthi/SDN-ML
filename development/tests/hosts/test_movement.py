@@ -156,13 +156,20 @@ def test_move_without_port_down_is_recorded_as_evidence(machine):
 # -- re-observation and repeated movement ---------------------------------
 
 
-def test_re_observation_at_the_current_port_clears_a_pending_probe(machine):
+def test_re_observation_at_the_claimed_port_does_not_clear_the_probe(machine):
+    """KF-146: this asserted the opposite -- that a second frame at the
+    port under validation cancels the probe. That let an impostor accept
+    its own move by sending twice. Only the probe's answer or deadline
+    settles validation now."""
     probe = drive_to_validating(machine)
-    state, actions = machine.on_observation(IDENT, loc(P2, 5))
-    assert state.state is MovementState.LEARNED
-    assert kinds(actions) == [ActionKind.CANCEL_PROBE]
-    assert actions[0].detail == probe.correlation_id
-    assert not state.has_outstanding_probe
+    for moment in (5, 6, 7):
+        state, actions = machine.on_observation(IDENT, loc(P2, moment))
+        assert state.state is MovementState.VALIDATING
+        assert actions == []
+        assert state.probe_id == probe.correlation_id
+    assert len(machine.outstanding_probes()) == 1
+    # Recorded once, however many frames arrive.
+    assert sum("while validating" in e for e in state.evidence) == 1
 
 
 def test_further_movement_while_validating_does_not_start_a_second_probe(machine):
@@ -172,7 +179,10 @@ def test_further_movement_while_validating_does_not_start_a_second_probe(machine
     assert state.state is MovementState.VALIDATING
     assert actions == []
     assert len(machine.outstanding_probes()) == 1
-    assert any("further movement" in e for e in state.evidence)
+    assert any(f"seen at {P3} while validating" in e for e in state.evidence)
+    # The location under validation is not replaced by the latest frame:
+    # a finding must name the port that was questioned.
+    assert state.current.port == P2
 
 
 def test_repeated_moves_after_resolution_start_a_fresh_validation(machine):

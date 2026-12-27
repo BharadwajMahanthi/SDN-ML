@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from sdnguard.adapter.contract import (
     LinkObserved,
     PortChanged,
+    ProbeReplyObserved,
     PortStatus,
     SecurityCore,
     SendOutcome,
@@ -124,6 +125,15 @@ class FakeAdapter:
         generation = switch.generation if switch else 0
         self._emit("on_link_observed",
                    LinkObserved(receiving_port, claimed_source, self._now, generation))
+
+    def probe_reply(self, port: PortIdentity, replier) -> None:
+        """A reply to one of our probes arrived on ``port``. The same
+        event the real adapter emits for an ARP reply addressed to the
+        probe address; no shortcut into the controller."""
+        switch = self._switches.get(port.datapath_id)
+        generation = switch.generation if switch else 0
+        self._emit("on_probe_reply",
+                   ProbeReplyObserved(port, replier, self._now, generation))
 
     # -- SwitchCommands --------------------------------------------------
 

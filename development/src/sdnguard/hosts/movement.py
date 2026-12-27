@@ -49,6 +49,8 @@ from sdnguard.domain.host import HostIdentity, HostLocation, MacAddress
 from sdnguard.domain.identity import DatapathId, InvalidIdentity, PortIdentity, _ValueObject
 
 __all__ = [
+    "MAX_EVIDENCE",
+    "EVIDENCE_TRUNCATED",
     "MovementState",
     "ActionKind",
     "Action",
@@ -56,6 +58,12 @@ __all__ = [
     "MovementStateMachine",
     "IllegalTransition",
 ]
+
+
+#: Evidence lines kept per host. Evidence is copied into findings, and an
+#: attacker chooses how many frames arrive.
+MAX_EVIDENCE = 32
+EVIDENCE_TRUNCATED = "further evidence omitted (limit reached)"
 
 
 class MovementState(enum.Enum):
@@ -72,7 +80,6 @@ class ActionKind(enum.Enum):
     """What the caller should do. The machine never does these itself."""
 
     ISSUE_PROBE = "issue_probe"
-    CANCEL_PROBE = "cancel_probe"
     EMIT_FINDING = "emit_finding"
     ACCEPT_LOCATION = "accept_location"
 
@@ -107,20 +114,28 @@ class HostMovementState(_ValueObject):
     """Per-host state. Immutable; every transition produces a new value."""
 
     __slots__ = ("identity", "state", "current", "pending_from",
-                 "probe_id", "port_down_seen", "evidence", "generation")
+                 "probe_id", "port_down_seen", "evidence", "generation",
+                 "suspect")
+    #: The host as last seen *uncontested* at its current location. Its IP
+    #: is what a probe asks for, so only such a sighting may change it: a
+    #: frame from anywhere else is exactly what an impostor sends (KF-148).
     identity: HostIdentity
     state: MovementState
+    #: Where the host is believed to be. After a probe is answered this is
+    #: the location that answered, never the one that was questioned.
     current: HostLocation | None
     pending_from: HostLocation | None
     probe_id: str | None
     port_down_seen: bool
     evidence: tuple[str, ...]
     generation: int
+    #: The port a hijack was found at, while the host is contested there.
+    suspect: PortIdentity | None
 
     @classmethod
     def unknown(cls, identity: HostIdentity) -> "HostMovementState":
         return cls(identity, MovementState.UNKNOWN, None, None, None,
-                   False, (), 0)
+                   False, (), 0, None)
 
     @property
     def mac(self) -> MacAddress:
@@ -137,7 +152,12 @@ class HostMovementState(_ValueObject):
         return self.state is MovementState.VALIDATING and self.probe_id is not None
 
     def with_evidence(self, *items: str) -> "HostMovementState":
-        return replace(self, evidence=self.evidence + tuple(items))
+        """Bounded. Evidence travels into findings, and an attacker decides
+        how many frames arrive; past the cap one marker says so."""
+        combined = self.evidence + tuple(items)
+        if len(combined) > MAX_EVIDENCE:
+            combined = combined[:MAX_EVIDENCE - 1] + (EVIDENCE_TRUNCATED,)
+        return replace(self, evidence=combined)
 
     def __str__(self) -> str:
         return f"{self.mac} {self.state.value}"
@@ -184,23 +204,48 @@ class MovementStateMachine:
                 Action.of(ActionKind.ACCEPT_LOCATION, str(location.port),
                           port=location.port, reason="first sighting")]
 
-        if entry.current is not None and entry.current.port == location.port:
-            # Same port. Any pending validation is now moot: the host is
-            # demonstrably here, which is where we already thought it was.
-            actions: list[Action] = []
-            if entry.has_outstanding_probe:
-                actions.append(Action.of(ActionKind.CANCEL_PROBE, entry.probe_id,
-                                         reason="host re-observed at current port"))
-            entry = replace(entry, state=MovementState.LEARNED, current=location,
-                            pending_from=None, probe_id=None)
-            return self._store(entry), actions
-
         if entry.state is MovementState.VALIDATING:
-            # Movement while a probe is outstanding. Do not start a second
-            # one; invariant (2) is exactly one outstanding probe per host.
-            entry = entry.with_evidence(
-                f"further movement to {location.port} while validating")
-            return self._store(replace(entry, current=location)), []
+            # A probe is outstanding, and only its answer -- or its
+            # deadline -- settles the question. A frame seen meanwhile is
+            # not evidence either way: at the claimed new location it is
+            # exactly what an impostor sends, and it used to cancel the
+            # probe and accept the move (KF-146, a second frame was enough).
+            # ``current`` stays the location under validation, so a finding
+            # names the suspect port rather than wherever a frame came from
+            # last. Recorded once per port: the switch attests the port, so
+            # this is bounded by the ports the MAC really appears on.
+            line = f"seen at {location.port} while validating"
+            if line not in entry.evidence:
+                entry = entry.with_evidence(line)
+            return self._store(entry), []
+
+        if entry.state is MovementState.SUSPICIOUS_MOVE \
+                and entry.suspect is not None:
+            if location.port == entry.suspect:
+                # The impostor again. Same incident: recorded once, and no
+                # new probe -- re-validating on every frame turned one
+                # hijack into a finding per round trip, and the next one
+                # probed the impostor's port and accused the victim's
+                # (KF-148, measured on OVS).
+                line = f"seen again at suspect port {location.port}"
+                if line not in entry.evidence:
+                    entry = entry.with_evidence(line)
+                return self._store(entry), []
+            if entry.current is not None and entry.current.port == location.port:
+                # The host at its attested location: expected, and it does
+                # not clear the incident or relearn its address.
+                return self._store(replace(entry, current=location)), []
+
+        if entry.current is not None and entry.current.port == location.port:
+            # Same port, nothing contested: the host is where we thought.
+            # This is the only sighting allowed to set the address a future
+            # probe will ask for (KF-148: a frame from anywhere else set it
+            # to the impostor's, and the next probe asked the wrong host).
+            refreshed = identity if identity.ip is not None else entry.identity
+            entry = replace(entry, identity=refreshed,
+                            state=MovementState.LEARNED, current=location,
+                            pending_from=None, probe_id=None, suspect=None)
+            return self._store(entry), []
 
         previous = entry.current
         entry = replace(entry, state=MovementState.MOVE_OBSERVED,
@@ -260,12 +305,18 @@ class MovementStateMachine:
                 f"outstanding probe {(entry.probe_id or '')[:8]} for {mac}")
 
         if result.outcome is ProbeOutcome.REPLIED:
+            # The reply attests the host is at the port it was probed on, so
+            # that is where it is believed to be; the questioned port is the
+            # suspect, and the finding names it explicitly (KF-148).
+            suspect = entry.current.port if entry.current else None
             entry = replace(entry, state=MovementState.SUSPICIOUS_MOVE,
-                            probe_id=None).with_evidence(
+                            probe_id=None, suspect=suspect,
+                            current=entry.pending_from or entry.current,
+                            pending_from=None).with_evidence(
                 "host replied at its previous location after moving")
             return self._store(entry), [
                 Action.of(ActionKind.EMIT_FINDING, "host_location_hijack",
-                          port=entry.current.port if entry.current else None,
+                          port=suspect,
                           reason="the host never left its old location")]
 
         if result.outcome is ProbeOutcome.EXPIRED:

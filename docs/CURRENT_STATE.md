@@ -2392,3 +2392,17 @@ middle router's reverse route caused a timeout. Reloading its startup
 configuration restored delivery. TCP, UDP and pingall remain host tests.
 Static IPv4 tree designs only. Next Netlab check is the same saved
 topology on native Windows and Linux, including the return-route control.
+
+### Host-hijack detection works on a real Open vSwitch (2026-12-27)
+
+KF-137 closed, and three defects behind it found and fixed: an impostor's
+second frame cancelled validation (KF-146), the probe asked for an
+address the impostor chose (KF-147), and after a correct detection the
+victim's own port was accused (KF-148). On REF-VM with OVS 3.3.9 and the
+product's OS-Ken controller: 11/11 `VERIFIED` twice, the victim's own
+capture confirming the probe and its reply; the pre-fix controller
+through the same script `REFUTED`, its only finding naming the victim.
+New capability `SDN_HOST_HIJACK_DETECTION`, `SUPPORTED` on REF-VM only.
+
+**Not run.** Physical hardware, multiple switches, LLDP fabrication,
+IPv6, enforcement on the switch.

@@ -38,6 +38,7 @@ __all__ = [
     "MalformedFrame",
     "ParsedFrame",
     "parse_ethernet",
+    "is_probe_reply",
     "to_observation",
     "LLDP_MULTICAST",
 ]
@@ -89,6 +90,10 @@ class ParsedFrame:
     @property
     def is_arp(self) -> bool:
         return self.ethertype == EtherType.ARP
+
+    @property
+    def is_arp_reply(self) -> bool:
+        return self.is_arp and self.arp_opcode == 2
 
     @property
     def is_broadcast(self) -> bool:
@@ -205,6 +210,19 @@ def _parse_ipv4(body: bytes, common: dict) -> ParsedFrame:
         return ParsedFrame(icmp_type=payload[0], icmp_code=payload[1],
                            payload=payload, **frame)
     return ParsedFrame(payload=payload, **frame)
+
+
+def is_probe_reply(frame: ParsedFrame, probe_mac: MacAddress) -> bool:
+    """Whether ``frame`` answers one of the controller's probes.
+
+    An ARP reply, sent to the probe address at the Ethernet layer. The
+    probe is an ARP request from that address (``build_probe_frame``),
+    and a host answers to the requester. Nothing else qualifies: not an
+    ARP request from a host that happens to target the probe address,
+    not a reply to anyone else, not a broadcast. Who sent it and on which
+    port is for the core to judge, not this function (KF-137)."""
+    return (frame.is_arp_reply and not frame.is_broadcast
+            and frame.destination_mac == probe_mac)
 
 
 def to_observation(frame: ParsedFrame, port: PortIdentity,

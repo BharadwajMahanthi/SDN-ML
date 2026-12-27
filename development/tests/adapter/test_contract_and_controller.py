@@ -26,7 +26,7 @@ from sdnguard.domain.events import (
     ProbeRequest,
     Verdict,
 )
-from sdnguard.domain.host import HostIdentity, MacAddress
+from sdnguard.domain.host import HostIdentity, IPAddress, MacAddress
 from sdnguard.domain.identity import DatapathId, PortIdentity
 from sdnguard.policy.engine import PolicyEngine, PolicyMode
 
@@ -35,7 +35,10 @@ OTHER = DatapathId(0x1122334455667788)
 P1 = PortIdentity.of(DPID.value, 1)
 P2 = PortIdentity.of(DPID.value, 2)
 P4 = PortIdentity.of(DPID.value, 4)
-VICTIM = HostIdentity.of(MacAddress.parse("aa:bb:cc:dd:ee:01"))
+# With an address: a probe for a host whose address is unknown cannot be
+# answered, so it is resolved inconclusive instead of sent (KF-147).
+VICTIM = HostIdentity.of(MacAddress.parse("aa:bb:cc:dd:ee:01"),
+                         IPAddress.parse("10.0.0.1"))
 MAC = VICTIM.mac
 
 

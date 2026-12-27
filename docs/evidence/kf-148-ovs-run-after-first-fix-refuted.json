@@ -1,0 +1,226 @@
+{
+  "answers": {
+    "a_hijack_finding_names_the_victim": "VERIFIED",
+    "a_probe_went_to_the_victims_previous_port": "VERIFIED",
+    "control_the_impostor_was_observed_at_its_port": "VERIFIED",
+    "control_the_legitimate_mover_was_observed_at_its_new_port": "VERIFIED",
+    "control_the_switch_connected": "VERIFIED",
+    "independently_the_victim_answered": "REFUTED",
+    "independently_the_victim_received_the_probe": "VERIFIED",
+    "the_answer_reached_the_controller_as_a_probe_reply": "NOT_RUN",
+    "the_legitimate_move_raised_no_hijack_finding": "VERIFIED",
+    "the_probe_asked_for_the_victims_own_address": "REFUTED"
+  },
+  "control": null,
+  "environment": {
+    "entry_points": [
+      "development/infra/lab/run_controller.py",
+      "sdnguard.adapter.osken"
+    ],
+    "kernel": "6.8.0-147-generic",
+    "machine": "aarch64",
+    "os_ken": "see venv",
+    "ovs": "ovs-vsctl (Open vSwitch) 3.3.9",
+    "profile": "REF-VM/ubuntu-lima-aarch64"
+  },
+  "experiment": "refvm_sdn_hijack_verify",
+  "finished_at": "2026-12-27T14:39:12Z",
+  "measurements": {
+    "controller_health": {
+      "dropped_events": 0,
+      "enforcement_disabled": false,
+      "enforcements": 0,
+      "findings": 5,
+      "findings_recorded": 5,
+      "hosts_tracked": 3,
+      "movements": 4,
+      "observations": 36,
+      "ports_tracked": 4,
+      "probe_replies": 2,
+      "probe_replies_unmatched": 0,
+      "probes_issued": 4,
+      "probes_outstanding": 0,
+      "probes_undeliverable": 0,
+      "probes_without_address": 0,
+      "switches_connected": 1
+    },
+    "controller_log_errors": [],
+    "findings": [
+      {
+        "evidence": [
+          "moved 00:00:aa:bb:cc:dd:ee:01/1 -> 00:00:aa:bb:cc:dd:ee:01/4",
+          "no port-down signal was observed at the previous port",
+          "probe 6e56a0eb issued to 00:00:aa:bb:cc:dd:ee:01/1",
+          "host replied at its previous location after moving"
+        ],
+        "ip": null,
+        "kind": "host_location_hijack",
+        "mac": "02:00:00:00:00:01",
+        "port": "00:00:aa:bb:cc:dd:ee:01/4",
+        "verdict": "suspicious"
+      },
+      {
+        "evidence": [
+          "moved 00:00:aa:bb:cc:dd:ee:01/1 -> 00:00:aa:bb:cc:dd:ee:01/4",
+          "no port-down signal was observed at the previous port",
+          "probe 6e56a0eb issued to 00:00:aa:bb:cc:dd:ee:01/1",
+          "host replied at its previous location after moving",
+          "observed at 2 ports concurrently"
+        ],
+        "ip": null,
+        "kind": "host_multi_location",
+        "mac": "02:00:00:00:00:01",
+        "port": "00:00:aa:bb:cc:dd:ee:01/4",
+        "verdict": "suspicious"
+      },
+      {
+        "evidence": [
+          "moved 00:00:aa:bb:cc:dd:ee:01/1 -> 00:00:aa:bb:cc:dd:ee:01/4",
+          "no port-down signal was observed at the previous port",
+          "probe 6e56a0eb issued to 00:00:aa:bb:cc:dd:ee:01/1",
+          "host replied at its previous location after moving",
+          "moved 00:00:aa:bb:cc:dd:ee:01/4 -> 00:00:aa:bb:cc:dd:ee:01/1",
+          "no port-down signal was observed at the previous port",
+          "probe 9622efb0 issued to 00:00:aa:bb:cc:dd:ee:01/4",
+          "host replied at its previous location after moving"
+        ],
+        "ip": null,
+        "kind": "host_location_hijack",
+        "mac": "02:00:00:00:00:01",
+        "port": "00:00:aa:bb:cc:dd:ee:01/1",
+        "verdict": "suspicious"
+      },
+      {
+        "evidence": [
+          "moved 00:00:aa:bb:cc:dd:ee:01/1 -> 00:00:aa:bb:cc:dd:ee:01/4",
+          "no port-down signal was observed at the previous port",
+          "probe 6e56a0eb issued to 00:00:aa:bb:cc:dd:ee:01/1",
+          "host replied at its previous location after moving",
+          "moved 00:00:aa:bb:cc:dd:ee:01/4 -> 00:00:aa:bb:cc:dd:ee:01/1",
+          "no port-down signal was observed at the previous port",
+          "probe 9622efb0 issued to 00:00:aa:bb:cc:dd:ee:01/4",
+          "host replied at its previous location after moving",
+          "observed at 2 ports concurrently"
+        ],
+        "ip": null,
+        "kind": "host_multi_location",
+        "mac": "02:00:00:00:00:01",
+        "port": "00:00:aa:bb:cc:dd:ee:01/1",
+        "verdict": "suspicious"
+      },
+      {
+        "evidence": [
+          "moved 00:00:aa:bb:cc:dd:ee:01/1 -> 00:00:aa:bb:cc:dd:ee:01/4",
+          "no port-down signal was observed at the previous port",
+          "probe 6e56a0eb issued to 00:00:aa:bb:cc:dd:ee:01/1",
+          "host replied at its previous location after moving",
+          "moved 00:00:aa:bb:cc:dd:ee:01/4 -> 00:00:aa:bb:cc:dd:ee:01/1",
+          "no port-down signal was observed at the previous port",
+          "probe 9622efb0 issued to 00:00:aa:bb:cc:dd:ee:01/4",
+          "host replied at its previous location after moving",
+          "moved 00:00:aa:bb:cc:dd:ee:01/1 -> 00:00:aa:bb:cc:dd:ee:01/4",
+          "no port-down signal was observed at the previous port",
+          "probe fb6cadb7 issued to 00:00:aa:bb:cc:dd:ee:01/1",
+          "no reply at the previous location before the deadline (weak evidence: equally consistent with packet loss)"
+        ],
+        "ip": null,
+        "kind": "host_moved_without_port_down",
+        "mac": "02:00:00:00:00:01",
+        "port": "00:00:aa:bb:cc:dd:ee:01/4",
+        "verdict": "suspicious"
+      }
+    ],
+    "observations": 36,
+    "probe_replies": [
+      {
+        "generation": 1,
+        "kind": "probe_reply",
+        "received_utc": "2026-12-27T14:39:04.287422+00:00",
+        "receiving_port": "00:00:aa:bb:cc:dd:ee:01/1",
+        "replier": "02:00:00:00:00:01",
+        "sequence": 37
+      },
+      {
+        "generation": 1,
+        "kind": "probe_reply",
+        "received_utc": "2026-12-27T14:39:06.477252+00:00",
+        "receiving_port": "00:00:aa:bb:cc:dd:ee:01/4",
+        "replier": "02:00:00:00:00:01",
+        "sequence": 44
+      }
+    ],
+    "probes": [
+      {
+        "asked_ip": "10.10.0.2",
+        "correlation": "7ffa3973",
+        "generation": 1,
+        "kind": "probe_sent",
+        "mac": "02:00:00:00:00:02",
+        "outcome": "sent",
+        "received_utc": "2026-12-27T14:38:55.979280+00:00",
+        "sequence": 23,
+        "target_port": "00:00:aa:bb:cc:dd:ee:01/2"
+      },
+      {
+        "asked_ip": "10.10.0.1",
+        "correlation": "6e56a0eb",
+        "generation": 1,
+        "kind": "probe_sent",
+        "mac": "02:00:00:00:00:01",
+        "outcome": "sent",
+        "received_utc": "2026-12-27T14:39:04.286542+00:00",
+        "sequence": 36,
+        "target_port": "00:00:aa:bb:cc:dd:ee:01/1"
+      },
+      {
+        "asked_ip": "10.10.0.4",
+        "correlation": "9622efb0",
+        "generation": 1,
+        "kind": "probe_sent",
+        "mac": "02:00:00:00:00:01",
+        "outcome": "sent",
+        "received_utc": "2026-12-27T14:39:06.476182+00:00",
+        "sequence": 43,
+        "target_port": "00:00:aa:bb:cc:dd:ee:01/4"
+      },
+      {
+        "asked_ip": "10.10.0.4",
+        "correlation": "fb6cadb7",
+        "generation": 1,
+        "kind": "probe_sent",
+        "mac": "02:00:00:00:00:01",
+        "outcome": "sent",
+        "received_utc": "2026-12-27T14:39:06.994689+00:00",
+        "sequence": 46,
+        "target_port": "00:00:aa:bb:cc:dd:ee:01/1"
+      }
+    ],
+    "victim_arp": [
+      {
+        "direction": "in",
+        "eth_dst": "02:00:00:00:00:01",
+        "eth_src": "02:ff:ff:ff:ff:fe",
+        "op": 1,
+        "sha": "02:ff:ff:ff:ff:fe",
+        "spa": "0.0.0.0",
+        "t": 620.378,
+        "tha": "02:00:00:00:00:01",
+        "tpa": "10.10.0.1"
+      },
+      {
+        "direction": "in",
+        "eth_dst": "02:00:00:00:00:01",
+        "eth_src": "02:ff:ff:ff:ff:fe",
+        "op": 1,
+        "sha": "02:ff:ff:ff:ff:fe",
+        "spa": "0.0.0.0",
+        "t": 623.087,
+        "tha": "02:00:00:00:00:01",
+        "tpa": "10.10.0.4"
+      }
+    ]
+  },
+  "notes": [],
+  "started_at": "2026-12-27T14:38:51Z",
+  "verdict": "REFUTED"
+}

@@ -105,6 +105,16 @@ class RecordingController(SecurityController):
             "generation": generation})
         super().on_host_observation(observation, generation)
 
+    def on_probe_reply(self, event):
+        """A frame the adapter recognised as an answer to one of our
+        probes (KF-137). Journalled before the core sees it, so a reply
+        that arrived and did not correlate is still on record."""
+        self._journal("probe_reply", {
+            "replier": str(event.replier),
+            "receiving_port": str(event.receiving_port),
+            "generation": event.generation})
+        super().on_probe_reply(event)
+
     def on_link_observed(self, event):
         self._journal("link_observed", {"receiving_port": str(event.receiving_port),
                                         "generation": event.generation})
@@ -166,6 +176,24 @@ def main() -> int:
         # method, so the difference from a normal run is exactly one thing.
         controller._record = lambda finding: None
     adapter.attach(controller)
+
+    # Journal every probe the core sends and what the switch side said,
+    # so a run with no finding can be traced to the step that failed:
+    # no probe, a probe to the wrong port, a probe asking for the wrong
+    # address, or a probe that went out and was never answered.
+    real_send = adapter.send_probe
+
+    def journalled_send(probe, *, generation):
+        result = real_send(probe, generation=generation)
+        controller._journal("probe_sent", {
+            "correlation": probe.correlation_id[:8],
+            "mac": str(probe.identity.mac),
+            "asked_ip": str(probe.identity.ip) if probe.identity.ip else None,
+            "target_port": str(probe.target_port),
+            "outcome": result.outcome.value, "generation": generation})
+        return result
+
+    adapter.send_probe = journalled_send
 
     writer.write("controller_events", {
         "sequence": 0, "kind": "controller_started",
