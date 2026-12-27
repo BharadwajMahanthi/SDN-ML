@@ -1,13 +1,26 @@
 "use strict";
 // Coordinates are presentation only. Only IDs, links and traffic choices reach Netlab.
-const studioView = (() => {
+const studioView = ((nodeConsole) => {
+  const types = { h: "Host", s: "Switch", r: "Router" };
+  const endName = (e, id) => id + " " + nodeConsole.portName(e.ports[id]);
+  const endpoints = (e) => endName(e, e.a) + " ↔ " + endName(e, e.b);
+  const descriptionFor = (n) =>
+    n.id[0] === "h"
+      ? nodeConsole.address(n)
+      : n.id[0] === "r"
+        ? "IPv4 router"
+        : n.routing
+          ? "Routing switch"
+          : "Learning switch";
   const size = { w: 800, h: 450 };
+  const projectLimit = 512 * 1024;
   const glyphs = {
     ping: "M2 5h20v14H2zM2 5l10 8L22 5",
     redo: "M21 10H9a6 6 0 0 0 0 12h3 M15 4l6 6-6 6",
     labels: "M3 3h9l9 9-9 9-9-9z M7 7h1v1H7z",
     pause: "M7 5v14M17 5v14",
     h: "M2 4h20v13H2z M8 21h8 M12 17v4",
+    r: "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0 M7 7l10 10m0-4v4h-4M7 11V7h4M7 17l10-10m-4 0h4v4M11 17H7v-4",
     s: "M2 6h20v12H2z M5 14h1 M9 14h1 M13 14h1 M17 14h2 M5 10h14",
     link: "M8 12l-2 2a4 4 0 0 0 6 6l4-4a4 4 0 0 0 0-6 M16 12l2-2a4 4 0 0 0-6-6l-4 4a4 4 0 0 0 0 6",
     undo: "M3 10h12a6 6 0 0 1 0 12h-3 M9 4l-6 6 6 6",
@@ -25,6 +38,7 @@ const studioView = (() => {
     demo: "Outage & recovery",
   };
   const presets = {
+    routers: "Two routers",
     "tree,2,2": "Tree",
     routed: "Routed VLANs",
     isolated: "VLAN isolation",
@@ -34,12 +48,52 @@ const studioView = (() => {
   };
   const wire = (a, b) => ({ a, b, up: true, delay: 1, rate: 0 });
   function preset(id) {
+    const design = example(id);
+    nodeConsole.assignPorts(design.links);
+    return design;
+  }
+  function example(id) {
     const nodes = [],
       links = [];
     const add = (id, x, y, to) => {
       nodes.push({ id, x, y });
       if (to) links.push(wire(id, to));
     };
+    if (id === "routers") {
+      for (const i of [1, 2]) {
+        const left = i === 1,
+          x = left ? 235 : 565,
+          side = left ? 126 : 674;
+        const sw = "s" + i,
+          host = "h" + i,
+          router = "r" + i;
+        const gateway = `10.0.${i}.1`;
+        nodes.push(
+          {
+            id: router,
+            x,
+            y: 84,
+            interfaces: {
+              1: gateway + "/24",
+              [left ? 7 : 4]: `10.0.12.${i}/30`,
+            },
+            routes: { [`10.0.${3 - i}.0/24`]: `10.0.12.${3 - i}` },
+          },
+          { id: sw, x: side, y: 218 },
+          { id: host, x, y: 349, cidr: `10.0.${i}.2/24`, gateway },
+        );
+        links.push(
+          { ...wire(host, sw), vlan: 10 * i, ports: { [host]: 0, [sw]: 1 } },
+          {
+            ...wire(sw, router),
+            vlan: 10 * i,
+            ports: { [sw]: 2, [router]: 1 },
+          },
+        );
+      }
+      links.push({ ...wire("r1", "r2"), ports: { r1: 7, r2: 4 } });
+      return { nodes, links };
+    }
     if (id === "empty") return { nodes, links };
     if (id === "routed" || id === "isolated") {
       const routing = id === "routed";
@@ -88,7 +142,7 @@ const studioView = (() => {
       throw Error();
     const ids = new Set(),
       edges = new Set();
-    return {
+    const graph = {
       nodes: nodes.map((item) => {
         const { id, x, y, name, cidr } = item;
         if (
@@ -111,47 +165,73 @@ const studioView = (() => {
         )
           throw Error();
         ids.add(id);
-        return { id, x, y, name, cidr, ...nodeConsole.deviceSettings(item) };
-      }),
-      links: links.map((item) => {
-        const { a, b, delay, rate, up, disabled = [] } = item;
-        const key = [a, b].sort().join("-");
-        if (
-          !ids.has(a) ||
-          !ids.has(b) ||
-          a === b ||
-          edges.has(key) ||
-          typeof up !== "boolean" ||
-          !Number.isInteger(delay) ||
-          delay < 1 ||
-          delay > 10 ||
-          !Number.isInteger(rate) ||
-          rate < 0 ||
-          rate > 1000
-        )
-          throw Error();
-        if (
-          !Array.isArray(disabled) ||
-          disabled.length > 2 ||
-          disabled.some((id) => id !== a && id !== b)
-        )
-          throw Error();
-        edges.add(key);
+        const startup =
+          item.startup === undefined
+            ? undefined
+            : nodeConsole.savedSettings(id, item.startup);
+        const detached = nodeConsole.savedSettings(id, {
+          ports: item.detached,
+        }).ports;
         return {
-          a,
-          b,
-          delay,
-          rate,
-          up,
-          disabled,
-          ...nodeConsole.linkSettings(item),
+          id,
+          x,
+          y,
+          name,
+          cidr,
+          startup,
+          detached,
+          ...nodeConsole.deviceSettings(item),
         };
       }),
+      links: nodeConsole.assignPorts(
+        links.map((item) => {
+          const { a, b, delay, rate, up, disabled = [] } = item;
+          const key = [a, b].sort().join("-");
+          if (
+            !ids.has(a) ||
+            !ids.has(b) ||
+            a === b ||
+            (a[0] === "h" && b[0] === "h") ||
+            edges.has(key) ||
+            typeof up !== "boolean" ||
+            !Number.isInteger(delay) ||
+            delay < 1 ||
+            delay > 10 ||
+            !Number.isInteger(rate) ||
+            rate < 0 ||
+            rate > 1000
+          )
+            throw Error();
+          if (
+            !Array.isArray(disabled) ||
+            disabled.length > 2 ||
+            disabled.some((id) => id !== a && id !== b)
+          )
+            throw Error();
+          edges.add(key);
+          return {
+            a,
+            b,
+            delay,
+            rate,
+            up,
+            disabled,
+            ports: item.ports,
+            ...nodeConsole.linkSettings(item),
+          };
+        }),
+      ),
     };
+    for (const n of graph.nodes) {
+      if (graph.links.some((e) => n.detached[e.ports[n.id]]))
+        throw Error("Conflicting port configuration.");
+    }
+    return graph;
   }
-  let choice = "routed",
+  let choice = "routers",
     graph = preset(choice),
     pane = "traffic",
+    expanded = false,
     pinging = false,
     labels = true,
     decision = 0,
@@ -162,9 +242,10 @@ const studioView = (() => {
     focus = "",
     joining = false,
     first = "",
+    second = "",
     mode = "ping",
     src = "h1",
-    dst = "h4",
+    dst = "h2",
     port = 8080,
     capture = true,
     tap = "",
@@ -196,7 +277,7 @@ const studioView = (() => {
   const remember = () => historyStep(history, { graph, choice });
   function cancelTool() {
     joining = pinging = false;
-    first = feedback = "";
+    first = second = feedback = "";
   }
   function resetRun() {
     result = null;
@@ -282,8 +363,8 @@ const studioView = (() => {
     return true;
   }
   function suggestPosition(kind) {
-    const columns = kind === "s" ? [400, 210, 590] : [210, 590, 400];
-    const rows = kind === "s" ? [108, 220, 318] : [318, 220, 108];
+    const columns = kind !== "h" ? [400, 210, 590] : [210, 590, 400];
+    const rows = kind !== "h" ? [108, 220, 318] : [318, 220, 108];
     for (const y of rows) {
       for (const x of [...columns, 115, 685, 305, 495]) {
         const spot = placement(graph.nodes, x, y);
@@ -293,6 +374,8 @@ const studioView = (() => {
     return vacancy(graph.nodes);
   }
   function add(kind, point) {
+    if (graph.nodes.length >= 64)
+      return message("This design already has 64 devices.");
     const fresh = nodeConsole.nextDevice(kind, graph.nodes);
     if (!fresh)
       return message("This design already has 32 nodes of that type.");
@@ -333,6 +416,7 @@ const studioView = (() => {
       return run();
     }
     if (!joining) {
+      if (id !== focus) expanded = false;
       pane = id ? "inspect" : "traffic";
       focus = id;
       feedback = "";
@@ -341,19 +425,21 @@ const studioView = (() => {
       return;
     }
     if (!node(id)) return;
+    feedback = "";
     if (!first) {
       first = id;
       focus = id;
       return show();
     }
     if (id === first) {
-      first = focus = "";
+      first = second = focus = "";
+      pane = "traffic";
       return show();
     }
     if (graph.links.some((e) => touches(e, id) && touches(e, first)))
       return message("That link already exists.");
     if ([id, first].every((n) => n.startsWith("h")))
-      return message("Attach hosts to a switch.");
+      return message("Attach hosts to a switch or router.");
     if (
       [id, first].some(
         (n) => n.startsWith("h") && graph.links.some((e) => touches(e, n)),
@@ -361,8 +447,40 @@ const studioView = (() => {
     )
       return message("Remove the host’s existing link before reconnecting.");
     if (graph.links.length >= 63) return message("Link limit reached.");
-    const e = wire(first, id);
-    change(() => graph.links.push(e), key(e));
+    for (const end of [first, id]) {
+      if (!nodeConsole.portChoices(graph.links, end).some((p) => !p.peer))
+        return message("No free ports on " + end + ".");
+    }
+    second = focus = id;
+    pane = "inspect";
+    feedback = "";
+    show();
+    $("#port-a")?.focus();
+  }
+  function portPicker() {
+    function select(id, key) {
+      return `<label>${types[id[0]]} · ${id}<select id="port-${key}">${nodeConsole
+        .portChoices(graph.links, id)
+        .map(({ number, label, peer }) => {
+          const ip = node(id).interfaces?.[number];
+          return `<option value="${number}" ${peer ? "disabled" : ""}>${label}${peer ? " · in use by " + peer : ip ? " · " + ip : ""}</option>`;
+        })
+        .join("")}</select></label>`;
+    }
+    return `<h3>Connect ${first} ↔ ${second}</h3>${select(first, "a")}${select(second, "b")}<button data-do="connect" class="primary">${labIcon("link")} Connect ports</button><button data-do="clear-tool">Cancel connection</button>`;
+  }
+  function connect() {
+    if (!joining || !first || !second) return;
+    const e = wire(first, second);
+    e.ports = {
+      [first]: Number($("#port-a").value),
+      [second]: Number($("#port-b").value),
+    };
+    try {
+      nodeConsole.attach(graph, e, (fn) => change(fn, key(e)));
+    } catch (error) {
+      return message(error.message);
+    }
   }
   function counters(e) {
     return result?.metrics?.links.find(
@@ -374,6 +492,13 @@ const studioView = (() => {
     <linearGradient id="switch-top" x2="0.9" y2="1"><stop stop-color="#859aff"/><stop offset="1" stop-color="#4557b4"/></linearGradient>
     <linearGradient id="switch-front" x2="0" y2="1"><stop stop-color="#394eac"/><stop offset="1" stop-color="#1c2856"/></linearGradient>
     <linearGradient id="screen" x2=".85" y2="1"><stop stop-color="#1e7485"/><stop offset="1" stop-color="#103248"/></linearGradient>
+    <linearGradient id="router-face" x2="0.8" y2="1"><stop stop-color="#3695f2"/><stop offset="1" stop-color="#154090"/></linearGradient>
+    <g id="router-glyph" stroke-linejoin="round">
+      <path d="M-31-7v15a31 14 0 0 0 62 0V-7" fill="#163367" stroke="#74baff" stroke-width="1.5"/>
+      <ellipse rx="31" ry="15" cy="-7" fill="url(#router-face)" stroke="#91caff" stroke-width="1.6"/>
+      <path d="M-16-14l32 14m0-5v5H7M-16-9v-5h9M-16 0l32-14m-8 0h8v5M-8 0h-8v-5" fill="none" stroke="#ecf7ff" stroke-width="2" stroke-linecap="round"/>
+      <path d="M-12 13h24" stroke="#8ac1ff" stroke-width="3" stroke-dasharray="4 2"/>
+    </g>
     <g id="switch-glyph" stroke-linejoin="round">
       <path d="M-34 -3v14q0 4 5 4h58q5 0 5-4V-3" fill="url(#switch-front)" stroke="#98aaff" stroke-width="1.3"/>
       <path d="M-34 -3l8-15q1-2 5-2h42q4 0 5 2l8 15q1 3-3 3h-62q-4 0-3-3Z" fill="url(#switch-top)" stroke="#b0baff" stroke-width="1.4"/>
@@ -391,11 +516,7 @@ const studioView = (() => {
   function device(n, used) {
     const { id, x, y, name } = n,
       host = id[0] === "h";
-    const description = host
-      ? nodeConsole.address(n)
-      : n.routing
-        ? "Routing switch"
-        : "Learning switch";
+    const description = descriptionFor(n);
     const title = esc(name || id) + " · " + description;
     const font = moreCompact ? 25 : compact ? 20 : 16;
     const label =
@@ -414,10 +535,10 @@ const studioView = (() => {
       host && labels && !moreCompact
         ? caption(description, offset + font + 6, compact ? 16 : 13, "addr")
         : "";
-    return `<g transform="translate(${x} ${y})" class="unit ${id[0]} ${id === focus || first === id ? "picked" : ""}" data-pick="${id}" role="button" aria-label="${host ? "Host" : "Switch"} ${id}" tabindex="0">
+    return `<g transform="translate(${x} ${y})" class="unit ${id[0]} ${id === focus || first === id ? "picked" : ""}" data-pick="${id}" role="button" aria-label="${types[id[0]]} ${id}" tabindex="0">
       <title>${title}</title>
       <rect class="halo" x="-38" y="-28" width="76" height="56" rx="10"/>
-      ${nameplate ? `<use href="#${host ? "host" : "switch"}-glyph"/>${nameplate}${addr}` : `<rect class="tagged-device" x="-31" y="-19" width="62" height="38" rx="6"/><text font-size="${font - 1}">${id}</text>`}
+      ${nameplate ? `<use href="#${types[id[0]].toLowerCase()}-glyph"/>${nameplate}${addr}` : `<rect class="tagged-device" x="-31" y="-19" width="62" height="38" rx="6"/><text font-size="${font - 1}">${id}</text>`}
     </g>`;
   }
   function wireLabel(e, up, count) {
@@ -457,6 +578,36 @@ const studioView = (() => {
         badge = `<rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="5"/><text x="${x}" y="${y}" font-size="${font}">${value}</text>`;
       }
     }
+    const portBadge = (n, sign) => {
+      if (!labels || moreCompact) return "";
+      const text = nodeConsole.portName(e.ports[n.id]),
+        len = Math.hypot(dx, dy);
+      if (len < 125) return "";
+      const w = text.length * font * 0.63 + 8;
+      // For short diagonal links a label along the cable can cover the
+      // midpoint badge. Try the perimeter of the endpoint on its near side.
+      const ux = (sign * dx) / len,
+        uy = (sign * dy) / len;
+      const dist = Math.min(72, len * 0.31);
+      const spots = [-21, 21, -36, 36].map((offset) => [
+        dist * ux - uy * offset,
+        dist * uy + ux * offset,
+      ]);
+      if (Math.abs(uy) > 0.35)
+        spots.push([0, Math.sign(uy) * 44], [ux * 16, Math.sign(uy) * 44]);
+      if (Math.abs(ux) > 0.35)
+        spots.push(
+          [Math.sign(ux) * (44 + w / 2), (Math.sign(uy) * (font + 13)) / 2],
+          [Math.sign(ux) * (44 + w / 2), 0],
+        );
+      for (const [sx, sy] of spots) {
+        const x = n.x + sx,
+          y = n.y + sy;
+        if (reserve(used, x, y, w, font + 5))
+          return `<text class="port-label" x="${x}" y="${y}" font-size="${font}">${text}</text>`;
+      }
+      return "";
+    };
     const led = (n, sign) => {
       const t = Math.min(
         (n.id[0] === "h" ? 33 : 41) / Math.abs(dx),
@@ -465,9 +616,9 @@ const studioView = (() => {
       if (t >= 0.45) return "";
       return `<circle cx="${n.x + sign * dx * t}" cy="${n.y + sign * dy * t}" r="4.5"/>`;
     };
-    return `<g class="wire ${key(e) === focus ? "picked" : ""} ${up ? (count?.admitted ? "sent" : "") : "cut"}" data-pick="${key(e)}" role="button" aria-label="Link ${key(e)}" tabindex="0">
-    <title>${key(e)} · ${value}</title>
-    <path class="hit" d="${d}"/><path class="strand" d="${d}"/>${led(a, 1)}${led(b, -1)}${badge}</g>`;
+    return `<g class="wire ${key(e) === focus ? "picked" : ""} ${up ? (count?.admitted ? "sent" : "") : "cut"}" data-pick="${key(e)}" role="button" aria-label="Link ${endpoints(e)}" tabindex="0">
+    <title>${endpoints(e)} · ${value}</title>
+    <path class="hit" d="${d}"/><path class="strand" d="${d}"/>${led(a, 1)}${led(b, -1)}${badge}${portBadge(a, 1)}${portBadge(b, -1)}</g>`;
   }
   function draw() {
     const used = graph.nodes.map(({ x, y }) => ({ x, y, w: 76, h: 56 }));
@@ -475,31 +626,33 @@ const studioView = (() => {
     return hardware + graph.links.map((e) => cable(e, used)).join("") + units;
   }
   function inspector() {
+    if (joining && second) return portPicker();
     const n = node(focus),
       e = selected();
     if (!n && !e) return inventory();
     const c = e && counters(e);
-    const membership = !e
-      ? ""
-      : [e.a, e.b].some((id) => id[0] === "h")
-        ? `<label>Access VLAN<input type="number" id="access" min="1" max="4094" value="${e.vlan || 1}"></label>`
-        : [e.a, e.b]
-            .map(
-              (sw) =>
-                `<label>${sw} · Allowed trunk VLANs<input data-trunk="${sw}" placeholder="Untagged VLAN 1" value="${e.trunks?.[sw]?.join(",") || ""}" maxlength="320"></label>`,
-            )
-            .join("");
+    const membership =
+      !e || (e.a[0] !== "s" && e.b[0] !== "s")
+        ? ""
+        : [e.a, e.b].some((id) => id[0] !== "s")
+          ? `<label>Access VLAN<input type="number" id="access" min="1" max="4094" value="${e.vlan || 1}"></label>`
+          : [e.a, e.b]
+              .map(
+                (sw) =>
+                  `<label>${sw} · Allowed trunk VLANs<input data-trunk="${sw}" placeholder="Untagged VLAN 1" value="${e.trunks?.[sw]?.join(",") || ""}" maxlength="320"></label>`,
+              )
+              .join("");
 
     return (
-      `<div class="row spread"><h3>${n ? (n.id[0] === "s" ? "Switch " : "Host ") + focus : focus.replace("-", " ↔ ")}</h3><button data-do="delete" aria-label="Remove ${focus}">${labIcon("clear")}</button></div>` +
+      `<div class="row spread"><h3>${n ? types[n.id[0]] + " " + focus : endpoints(e)}</h3><button data-do="delete" aria-label="Remove ${focus}">${labIcon("clear")}</button></div>` +
       (n
-        ? `${terminal()}<div class="nodeactions"><button data-do="from">${labIcon("link")} Connect</button>${n.id[0] === "h" ? `<button data-do="ping-from" ${!data.lab.enabled || !data.lab.installed || hosts().length < 2 ? "disabled" : ""}>${labIcon("ping")} Ping from ${focus}</button>` : ""}</div>
+        ? `${terminal()}<div class="nodeactions"><button data-do="store" title="Copy running-config to startup-config">Save config</button><button data-do="from">${labIcon("link")} Connect</button>${n.id[0] === "h" ? `<button data-do="ping-from" ${!data.lab.enabled || !data.lab.installed || hosts().length < 2 ? "disabled" : ""}>${labIcon("ping")} Ping from ${focus}</button>` : ""}</div>
            <div class="pins">${
              graph.links
                .filter((l) => touches(l, focus))
                .map(
                  (l) =>
-                   `<button class="pin" data-edge="${key(l)}">${key(l)} · ${nodeConsole.enabled(l) ? "up" : "down"}</button>`,
+                   `<button class="pin" data-edge="${key(l)}">${endpoints(l)} · ${nodeConsole.enabled(l) ? "up" : "down"}</button>`,
                )
                .join("") || "No links"
            }</div>`
@@ -511,9 +664,9 @@ const studioView = (() => {
     if (!graph.nodes.length)
       return "<p>Add a switch and two hosts to start.</p>";
     return `<div class="inventory"><h3>Devices <small>${graph.nodes.length}</small></h3>
-      ${graph.nodes.map((n) => `<button data-edge="${n.id}">${labIcon(n.id[0])}<b>${esc(n.name || n.id)}</b><span>${n.id[0] === "h" ? nodeConsole.address(n) : n.routing ? "Routing switch" : "Switch"}</span>${ico("arrow", 13)}</button>`).join("")}
+      ${graph.nodes.map((n) => `<button data-edge="${n.id}">${labIcon(n.id[0])}<b>${esc(n.name || n.id)}</b><span>${descriptionFor(n)}</span>${ico("arrow", 13)}</button>`).join("")}
       <h3>Links <small>${graph.links.length}</small></h3>
-      ${graph.links.map((e) => `<button data-edge="${key(e)}">${labIcon("link")}<b>${key(e)}</b><span>${wireLabel(e, nodeConsole.enabled(e), counters(e))}</span>${ico("arrow", 13)}</button>`).join("")}</div>`;
+      ${graph.links.map((e) => `<button data-edge="${key(e)}">${labIcon("link")}<b>${key(e)}</b><span title="${endpoints(e)}">${wireLabel(e, nodeConsole.enabled(e), counters(e))}</span>${ico("arrow", 13)}</button>`).join("")}</div>`;
   }
   function availableTap(links, current) {
     return links.some((e) => key(e) === current) ? current : "";
@@ -573,6 +726,7 @@ const studioView = (() => {
         links: graph.links.map((e) => ({
           a: e.a,
           b: e.b,
+          ports: e.ports,
           rate: e.rate,
           delay: e.delay,
           up: nodeConsole.enabled(e),
@@ -644,13 +798,17 @@ const studioView = (() => {
         break;
       case "h":
       case "s":
+      case "r":
         return add(action);
+      case "connect":
+        return connect();
 
       case "link":
       case "from":
         pane = "traffic";
         pinging = false;
         joining = action === "from" || !joining;
+        second = "";
         first = action === "from" ? focus : "";
         focus = first;
         feedback = "";
@@ -665,6 +823,9 @@ const studioView = (() => {
       case "delete":
         nodeConsole.reset();
         return change(() => {
+          for (const e of graph.links)
+            if (key(e) === focus || touches(e, focus))
+              nodeConsole.detach(graph, e);
           graph.nodes = graph.nodes.filter((n) => n.id !== focus);
           graph.links = graph.links.filter(
             (e) => key(e) !== focus && !touches(e, focus),
@@ -686,13 +847,14 @@ const studioView = (() => {
       case "fit":
         zoom = 1;
         break;
-      case "save":
-        return download(
-          "annulon-topology.json",
-          new Blob([JSON.stringify(graph, null, 2)], {
-            type: "application/json",
-          }),
-        );
+      case "save": {
+        const file = new Blob([JSON.stringify(graph)], {
+          type: "application/json",
+        });
+        if (file.size > projectLimit)
+          return message("This design exceeds the 512 KiB project limit.");
+        return download("annulon-topology.json", file);
+      }
       case "open":
         return $("#loadfile").click();
       case "pcap":
@@ -844,14 +1006,9 @@ const studioView = (() => {
   }
   function terminal() {
     const n = node(focus);
-    const description =
-      n.id[0] === "h"
-        ? "eth0 · " + nodeConsole.address(n)
-        : n.routing
-          ? "Routing switch"
-          : "Learning switch";
+    const description = (n.id[0] === "h" ? "eth0 · " : "") + descriptionFor(n);
     return `<section class="term">
-      <div class="spread"><small>${description}</small><button data-do="help">Commands</button></div>
+      <div class="spread"><small>${description}</small><span class="termtools"><button data-do="help">Commands</button><button data-do="expand" aria-pressed="${expanded}">${expanded ? "Show canvas" : "Expand"}</button></span></div>
       <pre id="history">${esc(nodeConsole.session(n.id).log.join("\n") || "Enter help for commands.")}</pre>
       <div class="entry"><label for="line">${esc(nodeConsole.prompt(n))}</label><input aria-label="Device command" autocomplete="off" spellcheck="false" id="line" maxlength="100" placeholder="show interfaces"><button data-do="submit">Send</button></div>
       </section>`;
@@ -891,7 +1048,8 @@ const studioView = (() => {
   }
   const reasons = {
     "no-route":
-      "The source has no route. Check its subnet and default gateway.",
+      "No route to the destination. Check both gateways and the forward and return routes.",
+    "unconfigured-port": "Configure an IP address on this router interface.",
     "no-connected-route":
       "No connected destination network. Check the switch VLAN interfaces.",
     "ingress-denied":
@@ -1010,7 +1168,13 @@ const studioView = (() => {
   function panels() {
     const tabs = {
       traffic: "Traffic",
-      inspect: node(focus) ? "Console" : selected() ? "Link" : "Devices",
+      inspect: second
+        ? "Ports"
+        : node(focus)
+          ? "Console"
+          : selected()
+            ? "Link"
+            : "Devices",
     };
     if (result?.metrics?.events?.length) tabs.events = "Replay";
     if (result?.decode) tabs.packets = "Packets";
@@ -1035,23 +1199,25 @@ const studioView = (() => {
   }
   function tools() {
     const tool = (k, title, label = "", disabled = false, pressed = null) =>
-      `<button data-do="${k}" title="${title}" aria-label="${title}" ${disabled ? "disabled" : ""} ${pressed == null ? "" : `aria-pressed="${pressed}"`} ${k === "h" || k === "s" ? 'draggable="true"' : ""}>${labIcon(k)}${label ? `<span>${label}</span>` : ""}</button>`;
+      `<button data-do="${k}" title="${title}" aria-label="${title}" ${disabled ? "disabled" : ""} ${pressed == null ? "" : `aria-pressed="${pressed}"`} ${Object.hasOwn(types, k) ? 'draggable="true"' : ""}>${labIcon(k)}${label ? `<span>${label}</span>` : ""}</button>`;
     return `<div class="labtools">
       <select id="layout" aria-label="Load topology">${choice === "custom" ? '<option value="custom" selected disabled>Custom</option>' : ""}${Object.entries(
         presets,
       )
         .map(([k, v]) => option(k, v, choice))
         .join("")}</select>
-      <div class="creation">${tool("h", "Add host", "Host")}${tool("s", "Add switch", "Switch")}${tool("link", "Connect nodes", "Link", false, joining)}${tool("ping", "Ping between hosts", "Ping", !data.lab.enabled || !data.lab.installed || hosts().length < 2, pinging)}</div>
+      <div class="creation">${tool("h", "Add host", "Host")}${tool("s", "Add switch", "Switch")}${tool("r", "Add router", "Router")}${tool("link", "Connect nodes", "Link", false, joining)}${tool("ping", "Ping between hosts", "Ping", !data.lab.enabled || !data.lab.installed || hosts().length < 2, pinging)}</div>
       <div class="files">${tool("undo", "Undo edit", "", !history.past.length)}${tool("redo", "Redo edit", "", !history.future.length)}${tool("open", "Open topology")}${tool("save", "Save topology")}</div>
       <input type="file" hidden id="loadfile" accept=".json">
       </div>`;
   }
   function diagram() {
     const hs = hosts().length,
-      count = graph.nodes.length - hs;
-    const note =
-      joining || pinging
+      routers = graph.nodes.filter((n) => n.id[0] === "r").length,
+      count = graph.nodes.length - hs - routers;
+    const note = second
+      ? "Select both ports in the Ports panel."
+      : joining || pinging
         ? first
           ? `Choose ${pinging ? "a destination host" : "another device"} for ${first}.`
           : pinging
@@ -1060,22 +1226,23 @@ const studioView = (() => {
         : "";
     return `<section class="canvas" aria-label="Topology studio">
        <div class="board"><div class="mapscroll"><svg id="design" width="${zoom * 100}%" height="${zoom * 100}%" viewBox="0 0 800 450" aria-label="Editable lab topology">${draw()}</svg></div>
-       ${graph.nodes.length ? "" : '<div class="blank"><h3>Build a topology</h3><p>Add a switch and two hosts, then connect them with Link.</p></div>'}</div>
+       ${graph.nodes.length ? "" : '<div class="blank"><h3>Build a topology</h3><p>Add a router or switch and two hosts, then use Link.</p></div>'}</div>
        <div id="hint" role="status" class="${feedback ? "warn" : ""}">${esc(feedback || note)}${joining || pinging ? '<button data-do="clear-tool">Cancel</button>' : ""}</div>
-       <div class="boardinfo"><span class="totals">${hs} host${hs === 1 ? "" : "s"} · ${count} switch${count === 1 ? "" : "es"} · ${graph.links.length} link${graph.links.length === 1 ? "" : "s"}</span>
+       <div class="boardinfo"><span class="totals">${hs} host${hs === 1 ? "" : "s"} · ${count} switch${count === 1 ? "" : "es"}${routers ? " · " + routers + " router" + (routers === 1 ? "" : "s") : ""} · ${graph.links.length} link${graph.links.length === 1 ? "" : "s"}</span>
        <div class="zoom"><button data-do="labels" title="Show link and address labels" aria-label="Show link and address labels" aria-pressed="${labels}">${labIcon("labels")}</button>
        <button data-do="out" aria-label="Zoom out" ${zoom <= 0.75 ? "disabled" : ""}>−</button><button data-do="fit" aria-label="Reset zoom">${Math.round(zoom * 100)}%</button><button data-do="in" aria-label="Zoom in" ${zoom >= 2.5 ? "disabled" : ""}>+</button></div></div>
     </section>`;
   }
   function show() {
     stop();
+    if (pane !== "inspect" || joining || !node(focus)) expanded = false;
     const prev = $(".mapscroll");
     const position = prev &&
       prev.clientWidth && [
         (prev.scrollLeft + prev.clientWidth / 2) / prev.scrollWidth,
         (prev.scrollTop + prev.clientHeight / 2) / prev.scrollHeight,
       ];
-    view.innerHTML = `<fieldset class="desk ${pane === "packets" ? "reading" : ""}" ${busy ? "disabled" : ""}>
+    view.innerHTML = `<fieldset class="desk ${pane === "packets" || expanded ? "reading" : ""}" ${busy ? "disabled" : ""}>
       ${tools()}${diagram()}${panels()}</fieldset>`;
     const map = $(".mapscroll");
     if (position && zoom > 1) {
@@ -1103,7 +1270,16 @@ const studioView = (() => {
         $(`[data-pane="${pane}"]`)?.focus({ preventScroll: true });
         return;
       }
+      if (button.dataset.do === "expand") {
+        const draft = $("#line").value;
+        expanded = !expanded;
+        show();
+        $("#line").value = draft;
+        $("#line").focus();
+        return;
+      }
       if (button.dataset.do === "submit") return submit($("#line").value);
+      if (button.dataset.do === "store") return submit("write memory");
       if (button.dataset.do === "help") return submit("help");
       if (button.dataset.edge) return pick(button.dataset.edge);
       actions(button.dataset.do);
@@ -1113,9 +1289,9 @@ const studioView = (() => {
       choice = e.target.value;
       graph = preset(choice);
       tap = "";
-      if (["isolated", "routed"].includes(choice)) {
+      if (["isolated", "routed", "routers"].includes(choice)) {
         src = "h1";
-        dst = "h4";
+        dst = choice === "routers" ? "h2" : "h4";
         mode = "ping";
       }
       zoom = 1;
@@ -1125,7 +1301,7 @@ const studioView = (() => {
       const file = e.target.files[0];
       if (!file) return;
       try {
-        if (file.size > 32768) throw Error();
+        if (file.size > projectLimit) throw Error();
         const imported = readDesign(await file.text());
         relocate(imported.nodes);
         if (page() !== "lab" || busy || !e.target.isConnected) return;
@@ -1135,7 +1311,9 @@ const studioView = (() => {
           graph = imported;
         });
       } catch {
-        message("Invalid topology file. Use a saved Netlab JSON up to 32 KiB.");
+        message(
+          "Invalid topology file. Use a saved Netlab JSON up to 512 KiB.",
+        );
       }
     };
   }
@@ -1249,7 +1427,7 @@ const studioView = (() => {
       if (resized && pane === "events")
         highlightDecision(result.metrics.events[decision]);
     };
-    if (pane !== "packets") {
+    if (pane !== "packets" && !expanded) {
       adapt();
       resize = new ResizeObserver(adapt);
       resize.observe(map);
@@ -1265,6 +1443,8 @@ const studioView = (() => {
       initialDecision,
       badgePosition,
       availableTap,
+      readDesign,
+      preset,
     };
   return { show, stop };
-})();
+})(typeof module !== "undefined" ? require("./terminal.js") : nodeConsole);

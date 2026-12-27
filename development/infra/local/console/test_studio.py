@@ -109,6 +109,96 @@ class TopologyBoundary(unittest.TestCase):
                 http.shutdown()
                 thread.join(1)
 
+    @staticmethod
+    def routed_design():
+        options = design()
+        options.update(
+            nodes=["h1", "r1", "r2", "h2"],
+            mode="ping",
+            addresses={"h1": "10.0.1.2/24", "h2": "10.0.2.2/24"},
+            links=[
+                {
+                    "a": a,
+                    "b": b,
+                    "up": True,
+                    "rate": 0,
+                    "delay": 1,
+                    "ports": {a: x, b: y},
+                }
+                for a, x, b, y in [
+                    ("h1", 0, "r1", 1),
+                    ("r1", 7, "r2", 4),
+                    ("r2", 1, "h2", 0),
+                ]
+            ],
+            network={
+                "interfaces": {
+                    "r1.1": "10.0.1.1/24",
+                    "r1.7": "10.0.12.1/30",
+                    "r2.4": "10.0.12.2/30",
+                    "r2.1": "10.0.2.1/24",
+                },
+                "gateways": {"h1": "10.0.1.1", "h2": "10.0.2.1"},
+                "routes": {
+                    "r1=10.0.2.0/24": "10.0.12.2",
+                    "r2=10.0.1.0/24": "10.0.12.1",
+                },
+                "tap": "r1-r2",
+            },
+        )
+        return options
+
+    def test_numbered_interfaces_reject_incomplete_duplicate_and_untyped_settings(self):
+        for ports in (
+            {"r1": 1, "r2": 4},
+            {"r1": True, "r2": 4},
+            {"r1": 0, "r2": 4},
+            {"r1": 2},
+            {"r1": 7, "r2": 9},
+            None,
+        ):
+            options = self.routed_design()
+            options["links"][1]["ports"] = ports
+            with self.subTest(ports=ports), self.assertRaises(ValueError):
+                plan(options)
+        for patch in [
+            {"routes": {"h1=0.0.0.0/0": "10.0.12.2"}},
+            {"routes": {"r1=10.0.2.2/24": "10.0.12.2"}},
+            {"routes": {"r1=0.0.0.0/0": "--run"}},
+            {"interfaces": {"r1.7": "10.0.12.1/30 --run"}},
+            {"interfaces": {"r1.9": "10.0.12.1/30"}},
+            {"trunks": {"r1-r2": [10]}},
+        ]:
+            options = self.routed_design()
+            options["network"].update(patch)
+            with self.subTest(patch=patch), self.assertRaises(ValueError):
+                plan(options)
+
+    @unittest.skipUnless(executable(), "build the release binary as a regular user")
+    def test_transit_capture_and_return_route_control(self):
+        options = self.routed_design()
+        result = experiment(options)
+        self.assertTrue(result["ok"], result["output"])
+        self.assertEqual(
+            [p["ttl"] for p in result["decode"]["packets"] if p["protocol"] == "ICMP"],
+            [63, 63],
+        )
+        self.assertEqual(len(result["metrics"]["links"]), 3)
+        del options["network"]["routes"]["r2=10.0.1.0/24"]
+        result = experiment(options)
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["exit_code"], 1)
+        self.assertTrue(
+            any(
+                e["node"] == "r2" and e["reason"] == "no-route"
+                for e in result["metrics"]["events"]
+            )
+        )
+        self.assertEqual(
+            [p["ttl"] for p in result["decode"]["packets"] if p["protocol"] == "ICMP"],
+            [63],
+        )
+
     def test_l3_boundaries(self):
         for cfg in (
             {"tap": "s1-s2"},

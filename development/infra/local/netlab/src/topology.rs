@@ -1,4 +1,4 @@
-//! One Ethernet collision-free tree. Each host has exactly one attachment.
+//! One bounded lab tree. Each host has exactly one attachment.
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -14,14 +14,16 @@ const MAX_LINKS: usize = (MAX_HOSTS + MAX_SWITCHES - 1) as usize;
 pub enum Node {
     Host(u8),
     Switch(u8),
+    Router(u8),
 }
-use Node::{Host, Switch};
+use Node::{Host, Router, Switch};
 
 impl fmt::Display for Node {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
             Host(i) => write!(f, "h{i}"),
             Switch(i) => write!(f, "s{i}"),
+            Router(i) => write!(f, "r{i}"),
         }
     }
 }
@@ -32,11 +34,12 @@ impl FromStr for Node {
         let id = s
             .get(1..)
             .and_then(|v| v.parse::<u8>().ok())
-            .context("expected hN or sN")?;
+            .context("expected hN, sN or rN")?;
         let node = match s.as_bytes()[0] {
             b'h' if (1..=MAX_HOSTS).contains(&id) => Host(id),
             b's' if (1..=MAX_SWITCHES).contains(&id) => Switch(id),
-            _ => bail!("use h1..h{MAX_HOSTS} or s1..s{MAX_SWITCHES}"),
+            b'r' if (1..=32).contains(&id) => Router(id),
+            _ => bail!("use h1..h{MAX_HOSTS}, s1..s{MAX_SWITCHES} or r1..r32"),
         };
         ensure!(s == node.to_string(), "noncanonical node name");
         Ok(node)
@@ -117,7 +120,7 @@ impl Topology {
         let mut hosts = 0;
         for (node, neighbours) in &ports {
             if let Host(_) = node {
-                ensure!(neighbours.len() == 1, "{node} needs exactly one switch");
+                ensure!(neighbours.len() == 1, "{node} needs exactly one attachment");
                 hosts += 1;
             }
         }
@@ -135,6 +138,81 @@ impl Topology {
             "links must form a connected tree without loops"
         );
         Ok(Self(ports))
+    }
+}
+
+/// A port number belongs to one device. A cable has two independent bindings.
+#[derive(Default)]
+pub struct Bindings {
+    numbers: BTreeMap<(Node, Node), u16>,
+    peers: BTreeMap<(Node, u16), Node>,
+}
+
+impl Node {
+    fn range(self) -> std::ops::RangeInclusive<u16> {
+        match self {
+            Host(_) => 0..=0,
+            Switch(_) => 1..=MAX_LINKS as u16,
+            Router(_) => 1..=8,
+        }
+    }
+}
+
+impl Bindings {
+    pub fn build(topology: &Topology, settings: &[String]) -> Result<Self> {
+        let mut bindings = Self::default();
+        for setting in settings {
+            let (pair, raw) = setting.split_once('=').context("use r1-h1=1")?;
+            let (a, b) = pair.split_once('-').context("expected device-peer")?;
+            let (local, peer): (Node, Node) = (a.parse()?, b.parse()?);
+            let port = raw.parse::<u16>()?;
+            ensure!(
+                topology.0.get(&local).is_some_and(|p| p.contains(&peer))
+                    && local.range().contains(&port)
+                    && port.to_string() == raw,
+                "invalid port assignment"
+            );
+            ensure!(
+                bindings.numbers.insert((local, peer), port).is_none()
+                    && bindings.peers.insert((local, port), peer).is_none(),
+                "duplicate port assignment"
+            );
+        }
+        // Explicit choices take precedence over automatic legacy assignments.
+        for (&local, peers) in &topology.0 {
+            for &peer in peers {
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    bindings.numbers.entry((local, peer))
+                {
+                    let port = local
+                        .range()
+                        .find(|p| !bindings.peers.contains_key(&(local, *p)))
+                        .context("no free ports on device")?;
+                    entry.insert(port);
+                    bindings.peers.insert((local, port), peer);
+                }
+            }
+        }
+        Ok(bindings)
+    }
+
+    pub fn number(&self, local: Node, peer: Node) -> u16 {
+        self.numbers[&(local, peer)]
+    }
+
+    pub fn peer(&self, local: Node, port: u16) -> Option<Node> {
+        self.peers.get(&(local, port)).copied()
+    }
+
+    pub fn show(&self) {
+        for ((device, port), peer) in &self.peers {
+            let name = if *port == 0 {
+                "eth0".to_owned()
+            } else {
+                format!("Gi0/{port}")
+            };
+            println!("{device} {name} -> {peer}");
+        }
     }
 }
 

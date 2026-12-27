@@ -8,7 +8,7 @@ const nodeConsole = (() => {
   const localLinks = (graph, id) =>
     graph.links.filter((e) => e.a === id || e.b === id);
   const validId = (id) =>
-    typeof id === "string" && /^[hs]([1-9]|[12]\d|3[0-2])$/.test(id);
+    typeof id === "string" && /^[hsr]([1-9]|[12]\d|3[0-2])$/.test(id);
   const ipOf = (n) => address(n).split("/")[0];
   const addressInUse = (n, nodes) =>
     nodes.some((x) => x.id !== n.id && x.id[0] === "h" && ipOf(x) === ipOf(n));
@@ -41,7 +41,73 @@ const nodeConsole = (() => {
     }
     return device;
   }
-  function parseAddress(words) {
+  const portName = (number) => (number === 0 ? "eth0" : "Gi0/" + number);
+  const numbers = (id) =>
+    id[0] === "h"
+      ? [0]
+      : Array.from({ length: id[0] === "r" ? 8 : 63 }, (_, i) => i + 1);
+  function checkPort(id, raw) {
+    const port = Number(raw);
+    if (!numbers(id).includes(port) || String(port) !== raw)
+      throw Error("Invalid interface on " + id + ".");
+    return port;
+  }
+  function portChoices(links, id) {
+    const used = new Map(
+      links
+        .filter((e) => e.a === id || e.b === id)
+        .map((e) => [e.ports[id], other(e, id)]),
+    );
+    return numbers(id).map((number) => ({
+      number,
+      label: portName(number),
+      peer: used.get(number),
+    }));
+  }
+  // Legacy files had peer names only. Allocate once, without moving any explicit endpoint.
+  function assignPorts(links) {
+    const seen = new Set();
+    for (const e of links) {
+      if (e.ports === undefined) continue;
+      if (
+        !e.ports ||
+        typeof e.ports !== "object" ||
+        Array.isArray(e.ports) ||
+        Object.keys(e.ports).length !== 2
+      )
+        throw Error("Supply both ports.");
+      for (const id of [e.a, e.b]) {
+        const p = e.ports[id],
+          key = id + "." + p;
+        if (!numbers(id).includes(p) || seen.has(key))
+          throw Error("Invalid or occupied port on " + id + ".");
+        seen.add(key);
+      }
+    }
+    for (const e of links) {
+      if (e.ports !== undefined) continue;
+      e.ports = {};
+      for (const id of [e.a, e.b]) {
+        const p = numbers(id).find((p) => !seen.has(id + "." + p));
+        if (p === undefined) throw Error("No free ports on " + id + ".");
+        e.ports[id] = p;
+        seen.add(id + "." + p);
+      }
+    }
+    return links;
+  }
+  const ipNumber = (ip) =>
+    ip.split(".").reduce((v, x) => v * 256 + Number(x), 0);
+  function subnet(cidr) {
+    const [ip, len] = cidr.split("/"),
+      span = 2 ** (32 - Number(len)),
+      num = ipNumber(ip);
+    const base = num - (num % span);
+    return (
+      [24, 16, 8, 0].map((bits) => (base >>> bits) & 255).join(".") + "/" + len
+    );
+  }
+  function parseAddress(words, route = false) {
     const [raw, mask] = words;
     let [ip, len] = raw.split("/");
     const octets = (x) =>
@@ -54,13 +120,22 @@ const nodeConsole = (() => {
         .split(".")
         .map((o) => Number(o).toString(2).padStart(8, "0"))
         .join("");
-      if (!/^1+0*$/.test(bits)) throw Error("Expected a contiguous netmask.");
+      if (!/^1*0*$/.test(bits)) throw Error("Expected a contiguous netmask.");
       len = String(bits.indexOf("0") < 0 ? 32 : bits.indexOf("0"));
     } else if (words.length !== 1 || raw !== ip + "/" + len)
       throw Error("Use ip address IPv4/prefix or IPv4 netmask.");
-    if (!octets(ip) || !/^([1-9]|[12]\d|3[0-2])$/.test(len))
+    if (
+      !octets(ip) ||
+      (!(route && len === "0") && !/^([1-9]|[12]\d|3[0-2])$/.test(len))
+    )
       throw Error("Expected IPv4 with prefix 1–32.");
-    const num = ip.split(".").reduce((v, x) => v * 256 + Number(x), 0),
+    if (route) {
+      const prefix = ip + "/" + len;
+      if (subnet(prefix) !== prefix)
+        throw Error("Expected a network prefix without host bits.");
+      return prefix;
+    }
+    const num = ipNumber(ip),
       span = 2 ** (32 - Number(len));
     if (
       !num ||
@@ -87,7 +162,39 @@ const nodeConsole = (() => {
     if (typeof raw !== "string") throw Error("Use an IPv4 gateway.");
     return parseAddress([raw + "/32"]).split("/")[0];
   }
+  function entries(obj, limit) {
+    if (obj === undefined) return [];
+    if (
+      !obj ||
+      typeof obj !== "object" ||
+      Array.isArray(obj) ||
+      Object.keys(obj).length > limit
+    )
+      throw Error("Invalid configuration size or type.");
+    return Object.entries(obj);
+  }
+  function routerSettings(n) {
+    if (
+      n.svis !== undefined ||
+      n.gateway !== undefined ||
+      n.cidr !== undefined ||
+      n.routing !== undefined
+    )
+      throw Error("Invalid router settings.");
+    const interfaces = {},
+      routes = {};
+    for (const [port, value] of entries(n.interfaces, 8)) {
+      if (typeof value !== "string") throw Error("Invalid interface address.");
+      interfaces[checkPort(n.id, port)] = parseAddress([value]);
+    }
+    for (const [dest, via] of entries(n.routes, 128))
+      routes[parseAddress([dest], true)] = gateway(via);
+    return { interfaces, routes };
+  }
   function deviceSettings(n) {
+    if (n.id[0] === "r") return routerSettings(n);
+    if (n.interfaces !== undefined || n.routes !== undefined)
+      throw Error("Router settings on another device.");
     if (n.id[0] === "h") {
       if (n.svis !== undefined || n.routing !== undefined)
         throw Error("Switch settings on a host.");
@@ -115,7 +222,12 @@ const nodeConsole = (() => {
     return { svis, routing: n.routing === true };
   }
   function linkSettings(e) {
-    const access = e.a.startsWith("h") || e.b.startsWith("h");
+    const access = e.a[0] !== "s" || e.b[0] !== "s";
+    if (e.a[0] !== "s" && e.b[0] !== "s") {
+      if (e.vlan !== undefined || e.trunks !== undefined)
+        throw Error("Routed links do not carry VLAN settings.");
+      return {};
+    }
     if (access) {
       if (
         e.trunks !== undefined ||
@@ -146,6 +258,16 @@ const nodeConsole = (() => {
     const result = { access: {}, trunks: {}, svis: {}, gateways: {}, tap };
     for (const n of graph.nodes) {
       const config = deviceSettings(n);
+      if (n.id[0] === "r") {
+        const attached = new Set(
+          localLinks(graph, n.id).map((e) => e.ports[n.id]),
+        );
+        for (const [p, ip] of Object.entries(config.interfaces)) {
+          if (attached.has(+p)) (result.interfaces ??= {})[n.id + "." + p] = ip;
+        }
+        for (const [prefix, via] of Object.entries(config.routes))
+          (result.routes ??= {})[n.id + "=" + prefix] = via;
+      }
       if (config.gateway) result.gateways[n.id] = config.gateway;
       if (config.routing)
         for (const [v, addr] of Object.entries(config.svis))
@@ -153,8 +275,11 @@ const nodeConsole = (() => {
     }
     for (const e of graph.links) {
       const { vlan, trunks } = linkSettings(e);
-      if (vlan) result.access[e.a.startsWith("h") ? e.a : e.b] = vlan;
-      else
+      if (vlan) {
+        const sw = e.a[0] === "s" ? e.a : e.b,
+          peer = other(e, sw);
+        result.access[peer[0] === "h" ? peer : sw + "-" + peer] = vlan;
+      } else if (trunks)
         for (const [sw, ids] of Object.entries(trunks))
           result.trunks[sw + "-" + other(e, sw)] = ids;
     }
@@ -165,6 +290,152 @@ const nodeConsole = (() => {
       ? "trunk allowed " + e.trunks[id].join(",")
       : "access vlan " + (e.vlan || 1);
   }
+  // Only device-owned settings enter startup. Cable and session state stay outside.
+  function savedSettings(id, raw) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw))
+      throw Error("Invalid startup configuration.");
+    const config = { ...deviceSettings({ ...raw, id }), ports: {} };
+    if (raw.name !== undefined) {
+      validateIdentity({ id, name: raw.name }, []);
+      config.name = raw.name;
+    }
+    if (raw.cidr !== undefined) {
+      if (id[0] !== "h" || typeof raw.cidr !== "string")
+        throw Error("Invalid host address.");
+      config.cidr = parseAddress([raw.cidr]);
+    }
+    for (const [key, row] of entries(raw.ports, 63)) {
+      const p = checkPort(id, key);
+      if (!row || typeof row.down !== "boolean")
+        throw Error("Invalid port state.");
+      const port = { down: row.down };
+      if (row.vlan !== undefined || row.trunk !== undefined) {
+        if (
+          id[0] !== "s" ||
+          (row.vlan !== undefined && row.trunk !== undefined)
+        )
+          throw Error("Invalid switch port.");
+        if (row.vlan !== undefined) {
+          if (!Number.isInteger(row.vlan)) throw Error("Invalid access VLAN.");
+          port.vlan = vlanId(row.vlan);
+        } else {
+          if (!Array.isArray(row.trunk) || !row.trunk.every(Number.isInteger))
+            throw Error("Invalid trunk.");
+          port.trunk = vlanList(row.trunk.join(","));
+        }
+      }
+      config.ports[p] = port;
+    }
+    return config;
+  }
+  function portConfig(n, e) {
+    const row = { down: !!e.disabled?.includes(n.id) };
+    if (n.id[0] === "s") {
+      if (e.trunks?.[n.id]) row.trunk = e.trunks[n.id];
+      else if (other(e, n.id)[0] !== "s") row.vlan = e.vlan ?? 1;
+    }
+    return row;
+  }
+  function snapshot(n, links) {
+    const ports = { ...n.detached };
+    for (const e of links) ports[e.ports[n.id]] = portConfig(n, e);
+    return savedSettings(n.id, { ...n, ports });
+  }
+  function checkMode(e, id, row) {
+    if (
+      (row?.trunk && other(e, id)[0] !== "s") ||
+      (row?.vlan && row.vlan !== 1 && other(e, id)[0] === "s")
+    )
+      throw Error(
+        "Incompatible port mode on " +
+          id +
+          ". Choose another port or reset its switchport mode.",
+      );
+  }
+  function applyPort(e, id, row) {
+    e.disabled = (e.disabled || []).filter((d) => d !== id);
+    if (row?.down) e.disabled.push(id);
+    if (id[0] !== "s") return;
+    if (other(e, id)[0] !== "s") e.vlan = row?.vlan ?? 1;
+    else {
+      if (e.trunks) delete e.trunks[id];
+      if (row?.trunk) (e.trunks ??= {})[id] = row.trunk;
+    }
+  }
+  // Move local state between the occupied cable end and the free port.
+  // Startup and the other end of the cable never supply running settings.
+  function detach(graph, e) {
+    for (const id of [e.a, e.b]) {
+      const n = graph.nodes.find((n) => n.id === id),
+        p = e.ports[id];
+      const row = portConfig(n, e);
+      if (row.down || row.trunk || row.vlan > 1) (n.detached ??= {})[p] = row;
+    }
+  }
+  function attach(graph, e, edit) {
+    assignPorts([...graph.links, e]);
+    for (const id of [e.a, e.b]) {
+      const n = graph.nodes.find((n) => n.id === id),
+        row = n.detached?.[e.ports[id]];
+      checkMode(e, id, row);
+      applyPort(e, id, row);
+    }
+    edit(() => {
+      for (const n of graph.nodes) {
+        if (n.id === e.a || n.id === e.b) delete n.detached?.[e.ports[n.id]];
+      }
+      graph.links.push(e);
+    });
+  }
+  function restore(n, graph, links, edit) {
+    const id = n.id;
+    const { ports, ...config } = savedSettings(id, n.startup);
+    validateIdentity({ id, ...config }, graph.nodes);
+    for (const e of links) checkMode(e, id, ports[e.ports[id]]);
+    edit(() => {
+      for (const key of [
+        "name",
+        "cidr",
+        "gateway",
+        "svis",
+        "routing",
+        "interfaces",
+        "routes",
+      ])
+        delete n[key];
+      Object.assign(n, config);
+      for (const e of links) {
+        const p = e.ports[id];
+        applyPort(e, id, ports[p]);
+        delete ports[p];
+      }
+      n.detached = ports;
+    });
+  }
+  function configText(id, config) {
+    const lines = ["hostname " + (config.name || id)];
+    if (config.gateway) lines.push("ip default-gateway " + config.gateway);
+    if (id[0] === "s")
+      lines.push(config.routing ? "ip routing" : "no ip routing");
+    for (const [v, cidr] of Object.entries(config.svis || {}))
+      lines.push("interface vlan " + v, " ip address " + cidr);
+    const ports = { ...config.ports };
+    if (id[0] === "h") ports[0] ??= {};
+    for (const p of Object.keys(config.interfaces || {})) ports[p] ??= {};
+    for (const [p, row] of Object.entries(ports)) {
+      lines.push("interface " + portName(+p));
+      const cidr =
+        id[0] === "h" ? address({ id, ...config }) : config.interfaces?.[p];
+      if (cidr) lines.push(" ip address " + cidr);
+      if (row.vlan) lines.push(" switchport access vlan " + row.vlan);
+      if (row.trunk)
+        lines.push(" switchport trunk allowed vlan " + row.trunk.join(","));
+      lines.push(row.down ? " shutdown" : " no shutdown");
+    }
+    for (const [prefix, via] of Object.entries(config.routes || {}))
+      lines.push("ip route " + prefix + " " + via);
+    return lines.join("\n");
+  }
   function session(id) {
     if (!sessions.has(id)) sessions.set(id, { mode: "", port: null, log: [] });
     return sessions.get(id);
@@ -172,7 +443,9 @@ const nodeConsole = (() => {
   function prompt(n) {
     const { mode, port } = session(n.id);
     return (
-      (n.name || n.id) + (port ? "(config-if)" : mode ? "(config)" : "") + "#"
+      (n.name || n.id) +
+      (port !== null ? "(config-if)" : mode ? "(config)" : "") +
+      "#"
     );
   }
   function log(id, line) {
@@ -183,30 +456,56 @@ const nodeConsole = (() => {
   function execute(n, text, { graph, edit, traffic, metrics }) {
     const id = n.id,
       host = id.startsWith("h"),
+      router = id[0] === "r",
+      sw = id[0] === "s",
       ports = localLinks(graph, id),
       state = session(id);
     const args = text.trim().split(/\s+/),
       cmd = args.join(" ").toLowerCase();
-    const link = ports.find((e) => other(e, id) === state.port);
-    const portName = (e) => (host ? "eth0" : other(e, id));
+    if (ports.some((e) => !e.ports)) assignPorts(graph.links);
+    const link = ports.find((e) => e.ports[id] === state.port);
+    const label = (e) => portName(e.ports[id]);
+    if (
+      ["write memory", "copy running-config startup-config", "wr"].includes(cmd)
+    ) {
+      const value = snapshot(n, ports);
+      edit(() => (n.startup = value));
+      return "Startup configuration saved in this project. Save topology to keep it on disk.";
+    }
+    if (cmd === "show running-config")
+      return configText(id, snapshot(n, ports));
+    if (cmd === "show startup-config" || cmd === "reload") {
+      if (!n.startup)
+        throw Error("No startup configuration. Use write memory.");
+      if (cmd === "show startup-config") return configText(id, n.startup);
+      restore(n, graph, ports, edit);
+      state.mode = "";
+      state.port = null;
+      return "Startup configuration restored.";
+    }
     if (cmd === "help" || cmd === "?")
       return [
-        "show running-config | show interfaces | show counters",
+        "show running-config | show startup-config | show interfaces | show ip interface brief | show counters",
+        "write memory | copy running-config startup-config | reload",
         host
           ? "ping <host or IP> | udp <host> [port] | tcp <host> [port]"
-          : "show mac address-table | show vlan brief | show interfaces trunk | show ip route",
+          : router
+            ? "show ip route"
+            : "show mac address-table | show vlan brief | show interfaces trunk | show ip route",
         "configure terminal | hostname <name>",
         host
           ? "interface eth0 | ip address <IPv4/prefix> | ip default-gateway <IPv4>"
-          : "interface <peer> | switchport access vlan <id> | switchport trunk allowed vlan 10,20\ninterface vlan <id> | ip address <IPv4/prefix> | ip routing | no ip routing",
+          : router
+            ? "interface Gi0/1 | ip address IPv4/prefix | no ip address\nip route network/prefix next-hop | no ip route network/prefix"
+            : "interface Gi0/1 | switchport access vlan <id> | switchport trunk allowed vlan 10,20\ninterface vlan <id> | ip address <IPv4/prefix> | ip routing | no ip routing",
         "shutdown | no shutdown | delay <ms> | rate <Mbps>",
         "exit | end | clear",
       ].join("\n");
-    if (!host && ["show vlan brief", "show interfaces trunk"].includes(cmd)) {
+    if (sw && ["show vlan brief", "show interfaces trunk"].includes(cmd)) {
       return (
         ports
           .filter((e) => cmd === "show vlan brief" || e.trunks?.[id])
-          .map((e) => portName(e) + " · " + membership(e, id))
+          .map((e) => label(e) + " · " + membership(e, id))
           .join("\n") || "No matching ports."
       );
     }
@@ -216,6 +515,22 @@ const nodeConsole = (() => {
           address(n) + " connected",
           n.gateway ? "default via " + n.gateway : "No default gateway",
         ].join("\n");
+      if (router) {
+        const lines = [];
+        for (const [p, cidr] of Object.entries(n.interfaces || {})) {
+          const e = ports.find((e) => e.ports[id] === +p);
+          lines.push(
+            "C " +
+              subnet(cidr) +
+              " · " +
+              portName(+p) +
+              (e && enabled(e) ? "" : " (down)"),
+          );
+        }
+        for (const [net, via] of Object.entries(n.routes || {}))
+          lines.push("S " + net + " via " + via);
+        return lines.join("\n") || "No routes.";
+      }
       if (!n.routing) return "IP routing disabled.";
       return (
         Object.entries(n.svis || {})
@@ -228,31 +543,46 @@ const nodeConsole = (() => {
       return "";
     }
     if (
-      cmd === "show running-config" ||
-      cmd === "show interfaces" ||
-      cmd === "show counters"
+      ["show interfaces", "show ip interface brief", "show counters"].includes(
+        cmd,
+      )
     ) {
       if (cmd === "show counters" && !metrics)
         throw Error("No run for this configuration.");
-      const lines =
-        cmd === "show running-config" ? ["hostname " + (n.name || id)] : [];
-      if (host) {
-        lines.push("eth0 · " + address(n));
-        if (n.gateway) lines.push("ip default-gateway " + n.gateway);
-      } else {
-        lines.push(n.routing ? "ip routing" : "no ip routing");
-        for (const [v, addr] of Object.entries(n.svis || {}))
-          lines.push("interface vlan " + v + " · " + addr);
+      if (router || cmd === "show ip interface brief") {
+        const lines = portChoices(graph.links, id).map(
+          ({ label, number, peer }) => {
+            const e = ports.find((e) => e.ports[id] === number);
+            const status = !e
+              ? n.detached?.[number]?.down
+                ? "admin down · unconnected"
+                : "unconnected"
+              : e.disabled?.includes(id)
+                ? "admin down"
+                : enabled(e)
+                  ? "up"
+                  : "down";
+            const ip = host
+              ? address(n)
+              : (n.interfaces?.[number] ?? "unassigned");
+            return [label, ip, status, peer].filter(Boolean).join("  ");
+          },
+        );
+        for (const [v, ip] of Object.entries(n.svis || {}))
+          lines.push("Vlan" + v + "  " + ip);
+        if (cmd !== "show counters") return lines.join("\n");
       }
+      const lines = [];
+      if (host) lines.push("eth0 · " + address(n));
       for (const e of ports) {
         const peer = other(e, id),
           c = metrics?.links.find(
             (l) => (l.a === id && l.b === peer) || (l.a === peer && l.b === id),
           );
         lines.push(
-          `interface ${portName(e)} → ${peer} · ${enabled(e) ? "up" : "down"}${e.disabled?.includes(id) ? " (admin)" : ""}`,
+          `interface ${label(e)} → ${peer} · ${enabled(e) ? "up" : "down"}${e.disabled?.includes(id) ? " (admin)" : ""}`,
         );
-        if (!host) lines.push(" " + membership(e, id));
+        if (sw) lines.push(" " + membership(e, id));
         if (cmd === "show counters")
           lines.push(
             c
@@ -266,7 +596,7 @@ const nodeConsole = (() => {
       }
       return lines.join("\n") || "No attached interfaces.";
     }
-    if (!host && cmd === "show mac address-table") {
+    if (sw && cmd === "show mac address-table") {
       if (!metrics) throw Error("Run traffic to read learned entries.");
       return (
         metrics.learned
@@ -276,7 +606,7 @@ const nodeConsole = (() => {
       );
     }
     if (cmd === "end" || cmd === "exit") {
-      if (cmd === "end" || !state.port) state.mode = "";
+      if (cmd === "end" || state.port === null) state.mode = "";
       state.port = null;
       return "";
     }
@@ -321,17 +651,38 @@ const nodeConsole = (() => {
       edit(() => delete n.gateway);
       return "";
     }
-    if (!host && (cmd === "ip routing" || cmd === "no ip routing")) {
+    if (router && /^(no )?ip route /.test(cmd)) {
+      const remove = cmd.startsWith("no "),
+        parts = args.slice(remove ? 3 : 2);
+      const nwords = parts[0].includes("/") ? 1 : 2;
+      const prefix = parseAddress(parts.slice(0, nwords), true);
+      if (parts.length !== nwords + 1 && !(remove && parts.length === nwords))
+        throw Error("Use ip route network/prefix next-hop.");
+      const via = parts[nwords] === undefined ? null : gateway(parts[nwords]);
+      if (remove) {
+        if (!n.routes?.[prefix] || (via && n.routes[prefix] !== via))
+          throw Error("No matching route.");
+        edit(() => delete n.routes[prefix]);
+        return "Removed " + prefix;
+      }
+      const routes = { ...n.routes, [prefix]: via };
+      routerSettings({ ...n, routes });
+      edit(() => (n.routes = routes));
+      return prefix + " via " + via;
+    }
+    if (sw && (cmd === "ip routing" || cmd === "no ip routing")) {
       edit(() => (n.routing = cmd === "ip routing"));
       return n.routing
         ? "Routing configured for addressed VLAN interfaces."
         : "IP routing disabled.";
     }
-    if (!host && cmd.startsWith("interface vlan ") && args.length === 3) {
+    if (sw && cmd.startsWith("interface vlan ") && args.length === 3) {
       state.port = "vlan" + vlanId(args[2]);
       return "Set ip address, then enable ip routing.";
     }
-    if (!host && state.port?.startsWith("vlan")) {
+    if (sw && (cmd.startsWith("interface ") || cmd.startsWith("int ")))
+      state.port = null;
+    if (sw && typeof state.port === "string" && state.port.startsWith("vlan")) {
       const v = state.port.slice(4);
       if (cmd === "no ip address") {
         edit(() => {
@@ -349,56 +700,81 @@ const nodeConsole = (() => {
       });
       return "Vlan" + v + " · " + cidr;
     }
-    if (cmd.startsWith("interface ") && args.length === 2) {
-      const e = ports.find((e) => portName(e) === args[1]);
-      if (!e) throw Error("Unknown port. Use show interfaces.");
-      state.port = other(e, id);
-      return "";
+    if (cmd.startsWith("interface ") || cmd.startsWith("int ")) {
+      const token = args
+        .slice(1)
+        .join("")
+        .toLowerCase()
+        .replace(/^gigabitethernet/, "gi");
+      const match = portChoices(graph.links, id).find(
+        (p) => p.label.toLowerCase() === token || (!host && p.peer === token),
+      );
+      if (!match) throw Error("Unknown port. Use show interfaces.");
+      state.port = match.number;
+      return match.label + (match.peer ? " → " + match.peer : " · unconnected");
     }
-    if (!link) throw Error("Select an attached interface first.");
-    if (!host && cmd.startsWith("switchport ")) {
-      const peer = other(link, id);
-      if (cmd === "switchport mode access") {
-        edit(() => {
-          if (link.trunks) delete link.trunks[id];
-        });
-      } else if (
-        peer.startsWith("h") &&
-        cmd.startsWith("switchport access vlan ") &&
-        args.length === 4
-      ) {
-        const vlan = vlanId(args[3]);
-        edit(() => (link.vlan = vlan));
-      } else if (
-        peer.startsWith("s") &&
-        (cmd === "switchport mode trunk" ||
-          (cmd.startsWith("switchport trunk allowed vlan ") &&
-            args.length === 5))
-      ) {
-        const allowed =
-          args.length === 5 ? vlanList(args[4]) : link.trunks?.[id] || [1];
-        edit(() => {
-          (link.trunks ??= {})[id] = allowed;
-        });
-      } else
-        throw Error(
-          "Access VLANs require a host port. Trunks require a switch peer.",
-        );
-      return membership(link, id);
+    if (
+      router &&
+      state.port !== null &&
+      (cmd.startsWith("ip address ") || cmd === "no ip address")
+    ) {
+      const interfaces = { ...n.interfaces };
+      if (cmd === "no ip address") delete interfaces[state.port];
+      else interfaces[state.port] = parseAddress(args.slice(2));
+      edit(() => (n.interfaces = interfaces));
+      return (
+        portName(state.port) + " · " + (interfaces[state.port] || "unassigned")
+      );
     }
-    if (host && cmd.startsWith("ip address ")) {
+    if (host && state.port === 0 && cmd.startsWith("ip address ")) {
       const cidr = parseAddress(args.slice(2));
       validateIdentity({ ...n, cidr }, graph.nodes);
       edit(() => (n.cidr = cidr));
       return cidr;
     }
-    if (cmd === "shutdown" || cmd === "no shutdown") {
-      const disabled = new Set(link.disabled || []);
-      if (cmd === "shutdown") disabled.add(id);
-      else disabled.delete(id);
-      edit(() => (link.disabled = [...disabled]));
-      return enabled(link) ? "Link up" : "Link down";
+    if (!Number.isInteger(state.port))
+      throw Error("Select an interface first.");
+    if (
+      cmd === "shutdown" ||
+      cmd === "no shutdown" ||
+      (sw && cmd.startsWith("switchport "))
+    ) {
+      const row = link
+        ? portConfig(n, link)
+        : { down: false, ...n.detached?.[state.port] };
+      if (cmd === "shutdown" || cmd === "no shutdown")
+        row.down = cmd === "shutdown";
+      else if (cmd === "switchport mode access") {
+        delete row.trunk;
+        delete row.vlan;
+      } else if (
+        cmd.startsWith("switchport access vlan ") &&
+        args.length === 4
+      ) {
+        if (link && other(link, id)[0] === "s")
+          throw Error("Access VLANs require a host or router port.");
+        row.vlan = vlanId(args[3]);
+        delete row.trunk;
+      } else if (
+        cmd === "switchport mode trunk" ||
+        (cmd.startsWith("switchport trunk allowed vlan ") && args.length === 5)
+      ) {
+        row.trunk = args.length === 5 ? vlanList(args[4]) : row.trunk || [1];
+        delete row.vlan;
+      } else throw Error("Unsupported switchport command.");
+      if (link) checkMode(link, id, row);
+      edit(() => {
+        if (link) applyPort(link, id, row);
+        else (n.detached ??= {})[state.port] = row;
+      });
+      if (!link) return portName(state.port) + " · unconnected";
+      return cmd.startsWith("switchport")
+        ? membership(link, id)
+        : enabled(link)
+          ? "Link up"
+          : "Link down";
     }
+    if (!link) throw Error("Select an attached interface first.");
     if (/^(delay|rate) \d+$/.test(cmd)) {
       const k = args[0].toLowerCase(),
         v = Number(args[1]);
@@ -412,6 +788,12 @@ const nodeConsole = (() => {
   return {
     address,
     validId,
+    savedSettings,
+    attach,
+    detach,
+    portName,
+    portChoices,
+    assignPorts,
     validateIdentity,
     nextDevice,
     enabled,

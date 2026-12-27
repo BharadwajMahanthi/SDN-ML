@@ -310,3 +310,247 @@ fn malformed_network_settings_are_rejected_before_traffic() {
         assert!(r.stdout.is_empty());
     }
 }
+
+const TWO_ROUTERS: &[&str] = &[
+    "--topo",
+    "links,h1-s1,s1-r1,r1-r2,r2-s2,h2-s2",
+    "--port",
+    "r1-s1=1",
+    "--port",
+    "r1-r2=7",
+    "--port",
+    "r2-r1=4",
+    "--port",
+    "r2-s2=2",
+    "--access",
+    "h1=10",
+    "--access",
+    "s1-r1=10",
+    "--access",
+    "h2=20",
+    "--access",
+    "s2-r2=20",
+    "--address",
+    "h1=10.0.1.2/24",
+    "--address",
+    "h2=10.0.2.2/24",
+    "--gateway",
+    "h1=10.0.1.1",
+    "--gateway",
+    "h2=10.0.2.1",
+    "--interface",
+    "r1.1=10.0.1.1/24",
+    "--interface",
+    "r1.7=10.0.12.1/30",
+    "--interface",
+    "r2.4=10.0.12.2/30",
+    "--interface",
+    "r2.2=10.0.2.1/24",
+    "--route",
+    "r1=10.0.2.0/24,10.0.12.2",
+];
+const RETURN_ROUTE: &[&str] = &["--route", "r2=10.0.1.0/24,10.0.12.1"];
+
+#[test]
+fn router_forwarding_needs_both_directions_and_a_working_transit_port() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut args = TWO_ROUTERS.to_vec();
+    args.extend(["--trace", "--run", "h1 ping h2"]);
+    let missing = run(dir.path(), &args);
+    assert_eq!(missing.status.code(), Some(1));
+    let text = String::from_utf8(missing.stdout).unwrap();
+    assert!(text.contains("h2 s2 20 received"));
+    assert!(text.contains("r2 s2 0 no-route"));
+    assert!(text.contains("ICMP  timeout"));
+    args.extend(RETURN_ROUTE);
+    args.extend([
+        "--run",
+        "show interfaces",
+        "--run",
+        "show ip route",
+        "--run",
+        "h1 tcp h2",
+        "--run",
+        "h2 udp h1",
+        "--run",
+        "pingall",
+    ]);
+    let text = output(run(dir.path(), &args));
+    for line in [
+        "r1 Gi0/7 -> r2",
+        "r2 Gi0/4 -> r1",
+        "r1 static 10.0.2.0/24 via 10.0.12.2 Gi0/7",
+        "pingall 2/2 replies",
+        "UDP  delivered",
+        "TCP 65536 bytes  delivered",
+    ] {
+        assert!(text.contains(line), "{line}");
+    }
+    let outage = run(
+        dir.path(),
+        &[
+            TWO_ROUTERS,
+            RETURN_ROUTE,
+            &[
+                "--run",
+                "link r1 r2 down",
+                "--run",
+                "h1 ping h2",
+                "--run",
+                "link r1 r2 up",
+                "--run",
+                "h1 ping h2",
+            ],
+        ]
+        .concat(),
+    );
+    assert_eq!(outage.status.code(), Some(1));
+    let text = String::from_utf8(outage.stdout).unwrap();
+    assert_eq!(text.matches("timeout").count(), 1);
+    assert_eq!(text.matches("delivered").count(), 1);
+}
+
+#[test]
+fn captures_show_l3_hops_and_valid_checksums_in_both_directions() {
+    use pcap_file::pcap::PcapReader;
+    use smoltcp::wire::{EthernetFrame, EthernetProtocol, Ipv4Packet};
+    for (link, expected) in [
+        ("s1-r1", [64, 62]),
+        ("r1-r2", [63, 63]),
+        ("r2-s2", [62, 64]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        output(run(
+            dir.path(),
+            &[
+                TWO_ROUTERS,
+                RETURN_ROUTE,
+                &[
+                    "--capture",
+                    "wire.pcap",
+                    "--tap",
+                    link,
+                    "--run",
+                    "h1 ping h2",
+                ],
+            ]
+            .concat(),
+        ));
+        let mut reader =
+            PcapReader::new(std::fs::File::open(dir.path().join("wire.pcap")).unwrap()).unwrap();
+        let mut hops = Vec::new();
+        while let Some(record) = reader.next_packet() {
+            let packet = record.unwrap();
+            let eth = EthernetFrame::new_checked(packet.data()).unwrap();
+            if eth.ethertype() == EthernetProtocol::Arp {
+                continue;
+            }
+            assert_eq!(eth.ethertype(), EthernetProtocol::Ipv4);
+            let ip = Ipv4Packet::new_checked(eth.payload()).unwrap();
+            assert!(ip.verify_checksum());
+            assert_eq!(ip.payload()[0], if hops.is_empty() { 8 } else { 0 });
+            hops.push(ip.hop_limit());
+        }
+        assert_eq!(hops, expected, "{link}");
+    }
+}
+
+#[test]
+fn invalid_bindings_and_static_routes_are_rejected_before_traffic() {
+    let dir = tempfile::tempdir().unwrap();
+    for (flag, value) in [
+        ("--port", "r1-r2=3"),
+        ("--port", "r2-h1=3"),
+        ("--port", "h1-s1=1"),
+        ("--port", "s1-h1=64"),
+        ("--port", "s2-r2=0"),
+        ("--port", "s2-r2=01"),
+        ("--interface", "r1.5=10.9.9.9/24"),
+        ("--interface", "s1.1=10.9.9.9/24"),
+        ("--route", "s1=0.0.0.0/0,10.0.1.1"),
+        ("--route", "r1=10.0.2.0/24,10.0.12.2"),
+        ("--route", "r1=0.0.0.0/0,10.0.12.1"),
+        ("--route", "r1=10.0.9.1/24,10.0.12.2"),
+        ("--route", "r1=0.0.0.0/0,10.0.3.1"),
+        ("--route", "r1=0.0.0.0/0,10.0.12.3"),
+    ] {
+        let result = run(
+            dir.path(),
+            &[TWO_ROUTERS, &[flag, value, "--run", "h1 ping h2"]].concat(),
+        );
+        assert_eq!(result.status.code(), Some(1), "{value}");
+        assert!(result.stdout.is_empty(), "{value}");
+    }
+    for ports in [["s1-h1=5", "s1-r1=5"], ["s1-h1=1", "s1-r1=1"]] {
+        let result = run(
+            dir.path(),
+            &[
+                TWO_ROUTERS,
+                &["--port", ports[0], "--port", ports[1], "--run", "nodes"],
+            ]
+            .concat(),
+        );
+        assert!(
+            String::from_utf8(result.stderr)
+                .unwrap()
+                .contains("duplicate port assignment")
+        );
+    }
+}
+
+#[test]
+fn three_routers_use_longest_prefix_before_default_and_never_bridge() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut args = vec![
+        "--topo",
+        "links,h1-r1,r1-r2,r2-r3,r3-h2",
+        "--address",
+        "h1=10.0.1.2/24",
+        "--address",
+        "h2=10.0.3.2/24",
+        "--gateway",
+        "h1=10.0.1.1",
+        "--gateway",
+        "h2=10.0.3.1",
+        "--interface",
+        "r1.1=10.0.1.1/24",
+        "--interface",
+        "r1.2=10.0.12.1/30",
+        "--interface",
+        "r2.1=10.0.12.2/30",
+        "--interface",
+        "r2.2=10.0.23.1/30",
+        "--interface",
+        "r3.2=10.0.23.2/30",
+        "--interface",
+        "r3.1=10.0.3.1/24",
+        "--route",
+        "r1=0.0.0.0/0,10.0.12.2",
+        "--route",
+        "r3=0.0.0.0/0,10.0.23.1",
+        "--route",
+        "r2=0.0.0.0/0,10.0.12.1",
+        "--trace",
+        "--run",
+        "pingall",
+    ];
+    let looped = run(dir.path(), &args);
+    assert_eq!(looped.status.code(), Some(1));
+    assert!(
+        String::from_utf8(looped.stdout)
+            .unwrap()
+            .contains("ttl-expired")
+    );
+    args.extend(["--route", "r2=10.0.3.0/24,10.0.23.2"]);
+    let text = output(run(dir.path(), &args));
+    assert!(text.contains("pingall 2/2 replies"));
+    assert!(!text.contains("flood"));
+    let unconfigured = run(
+        dir.path(),
+        &["--topo", "links,h1-r1,h2-r1", "--trace", "--run", "pingall"],
+    );
+    assert_eq!(unconfigured.status.code(), Some(1));
+    let text = String::from_utf8(unconfigured.stdout).unwrap();
+    assert!(text.contains("unconfigured-port"));
+    assert!(text.contains("pingall 0/2 replies"));
+}

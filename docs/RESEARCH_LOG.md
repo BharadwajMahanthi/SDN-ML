@@ -1154,3 +1154,60 @@ switch interface by peer. ADR-068 records the extension. The acceptance
 test is delivery between hosts with different gateways, removal of only
 the return route, then recovery. Compare captured IPv4 hop limits and
 the native decision stream with the configuration. No host network changes.
+
+**Native path.** The first build exited 101 because smoltcp's CIDR
+parser returns a unit error. Map that to a bounded invalid-network error.
+The next cargo test --all-features --locked ran 6 + 1 + 4 + 9 existing
+tests. Clippy with warnings denied and the release build with live enabled
+exited 0. On h1–s1–r1–r2–s2–h2, r1 Gi0/7 to r2 Gi0/4, the CLI
+reported pingall 2/2 (21 and 11 virtual ms), h1 tcp h2 delivered 65,536
+bytes in 50 virtual ms and h2 udp h1 delivered in 6 virtual ms. Removing
+r2's route to 10.0.1.0/24 produced h2 received at 15 ms, r2 no-route
+at 17 ms and h1 timeout at 2,000 ms. The negative pipeline ended in
+tail, so verify the binary exit status separately in the integration test.
+
+**Editor and integration.** An intermediate JS syntax check rejected a
+literal newline escape in the export list. After correcting it, 3 of 5
+legacy terminal tests failed when numeric switch ports reached a string
+VLAN check. Restrict that check to string interface selectors. The Python
+boundary test rejected the new acceptance of an empty interfaces map
+without any router. Require a router for router settings. No tests were
+removed. Browser at 127.0.0.1:54891 on this Mac, Two routers design,
+r2 Save config, conf t, no ip route 10.0.1.0/24, Traffic, Run. Replay
+reported r2 no route at 17 virtual ms. After reload on r2, the same
+ICMP check delivered in 21 virtual ms. Removed r1–r2 and reconnected
+Gi0/7 to Gi0/4 with both Gi0/1 choices disabled. h1 ping 10.0.2.2
+delivered in 21 virtual ms. Saved the JSON, selected Blank, reopened it
+and verified forwarding in both directions and show startup-config on r2.
+The first compact layout omitted diagonal port labels. Added alternate
+placements within the existing collision bounds and an expandable console.
+In the viewport sweep a resize sometimes read the prior width. Discarded
+those readings and required matching innerWidth and innerHeight before
+checking positions.
+
+**Regression evidence.** In development/infra/local/netlab, cargo test
+--all-features --locked, clippy --all-features --all-targets --locked
+-- -D warnings and cargo build --release --locked --features live exited
+0. Test groups 6 + 1 + 4 + 13 = 24. In tests/workflows.rs the two-router
+test verifies a missing return route exits 1, the capture test decodes
+three independent tap runs with valid IPv4 checksums. At s1–r1, r1–r2,
+r2–s2, request TTL is 64, 63, 62 and reply TTL is 62, 63, 64. The
+three-router default-route loop expires by TTL. A more specific route on
+r2 gives 2 replies for 2 ordered pairs. A router with no addresses gives
+0 for 2 on one host subnet. This is userspace protocol evidence only.
+
+**Final console checks.** From development/infra/local/console,
+node --test studio.test.cjs terminal.test.cjs (9 + 9 = 18 tests),
+python3 -B -m unittest discover -q (21 tests including the native
+transit capture), Ruff check and Prettier check all exited 0. The final
+browser build showed all 10 endpoint labels for the 5 cables on the
+default canvas. Expanded r2 showed both interface addresses and its
+static route. From Blank the new r2 Gi0/8 to r1 Gi0/3 connection retained
+both selections. Reopened the earlier file and observed ICMP delivery
+in 21 virtual ms. On Traffic, document width equalled viewport width
+and no visible input, select or button extended horizontally beyond it
+at 320, 390, 540, 541, 679, 680, 720, 721, 770, 801, 820, 821, 940,
+941 and 1280 CSS pixels, all at 800 CSS pixels high. This checks bounds,
+not every possible user layout. Other OS/browser pairs, physical
+forwarding, hardware capture, fuzz campaigns on the new inputs, mutation,
+load and soak on the new paths are NOT_RUN.

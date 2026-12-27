@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use topology::{Topology, edge, parse_edge};
 use traffic::{DEFAULT_TRANSFER, Flow, FlowError};
 
-const HELP: &str = "nodes | net | links | stats | forwarding | show vlan brief | show ip route | pingall | demo | exit
+const HELP: &str = "nodes | net | links | stats | forwarding | show interfaces | show vlan brief | show ip route | pingall | demo | exit
 h1 ping h2 | h1 udp h2 | h1 tcp h2 [bytes]
 link h1 s1 up|down | delay h1 s1 <1..10 ms> | rate h1 s1 <1..1000 Mbps>";
 
@@ -34,7 +34,16 @@ struct Options {
     /// Assign one lab host an IPv4 prefix. Repeat for additional hosts.
     #[arg(long)]
     address: Vec<String>,
-    /// Host-facing access VLAN, e.g. h1=10.
+    /// Local cable end, e.g. r1-h1=1 or r1-r2=2. Repeat for the other end.
+    #[arg(long)]
+    port: Vec<String>,
+    /// Numbered router interface, e.g. r1.2=10.0.12.1/30.
+    #[arg(long)]
+    interface: Vec<String>,
+    /// Static IPv4 route, e.g. r1=10.0.2.0/24,10.0.12.2.
+    #[arg(long)]
+    route: Vec<String>,
+    /// Access VLAN, e.g. h1=10 or s1-r1=10.
     #[arg(long)]
     access: Vec<String>,
     /// Local switch trunk and its allowed tags, e.g. s1-s2=10,20. Configure both ends.
@@ -73,6 +82,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
     let mut lab = Lab::new(Topology::build(&args.topo)?, args.delay);
+    lab.bindings = topology::Bindings::build(&lab.ports, &args.port)?;
     lab.service_port = args.service_port;
     let mut configured = std::collections::BTreeSet::new();
     for setting in args.address {
@@ -91,6 +101,8 @@ fn main() -> Result<()> {
         .configure(&lab.ports, &args.access, &args.trunk)?;
     lab.routing
         .configure(&lab.ports, &mut lab.hosts, &args.svi, &args.gateway)?;
+    lab.routing
+        .configure_routers(&lab.bindings, &args.interface, &args.route)?;
     lab.trace = args.trace;
     if let Some(path) = args.capture {
         let pair = args.tap.as_deref().map(parse_edge).transpose()?;
@@ -155,6 +167,7 @@ fn command(lab: &mut Lab, line: &str) -> Result<bool> {
             links(lab);
         }
         ["links"] => links(lab),
+        ["show", "interfaces"] => lab.bindings.show(),
         ["show", "vlan", "brief"] => lab.switching.show(&lab.ports),
         ["show", "ip", "route"] => lab.routing.show(),
         ["forwarding"] => lab.forwarding_table(),

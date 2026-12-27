@@ -1950,3 +1950,28 @@ argued, not measured). Load: the counters request is rate limited at
 240 a minute and an agent turning faster than that will report loss as
 unknown, by design, and that has not been driven. macOS has the
 `socket_group` setting and it has not been run there as root.
+
+## ADR-068 · Numbered interfaces and routed hops in native Netlab · 2026-12-27
+
+**Problem and current approach.** Peer names identify cables. A switch
+virtual interface can route to a directly connected network, but has no
+way to select another router. A canvas path cannot establish delivery.
+
+**Decision.** Keep the bounded tree and existing userspace clock. Bind each
+end of a cable independently. A host owns eth0, a switch has Gi0/1–63
+(the existing maximum tree degree), and a lab router has Gi0/1–8. These
+are lab models. Reuse the ARP and IPv4 forwarding engine with one untagged
+domain per router interface. Never bridge router ports. Choose the longest
+matching connected or static prefix and resolve the directly attached next
+hop on that port. Keep the running design and each device's startup snapshot
+in the portable project file. Do not persist terminal logs or packet data.
+
+**Benefits, cost and risks.** This preserves host stacks and link captures
+with no OS routes, VM or new privilege. It adds validation at import and
+execution. Stale bindings, addressing conflicts and missing reverse routes
+need negative tests. There is no dynamic routing or vendor firmware.
+
+**Migration and evidence.** Existing links without port numbers get the
+first available number in design order. Retain switch peer aliases. New
+projects store both endpoints. See NETLAB-ROUTERS in the research log
+for execution evidence and its limits. Status accepted for the lab only.

@@ -2356,3 +2356,22 @@ that does not apply, so no run could pass) found by this run and fixed.
 **Next.** KF-137: wire the real OS-Ken adapter's packet-in to
 `observe_probe_reply`, hold both adapters to one conformance suite, and
 run a legitimate and a spoofed host move on OVS.
+
+### NETLAB-ROUTERS · 2026-12-27 · ADR-068
+
+The default is now **Two routers**. Link two devices, select both
+numbered endpoints and confirm **Connect ports**. Open a device for its
+terminal. Use **Save config** or `write memory` for that device, and
+**Save topology** to persist the project on disk. See
+[the console walkthrough](../development/infra/local/console/README.md#test-a-routed-path)
+and [the CLI example](../development/infra/local/netlab/README.md#two-router-example).
+
+VERIFIED in the native userspace lab on this Mac. ICMP, UDP and TCP
+traversed two routers. Link captures show two IPv4 TTL decrements.
+The return-route control failed as expected and restoring startup
+recovered delivery. The three-router test exercises longest-prefix
+selection and a default-route loop. The research log has the measurements.
+The model is a tree with static IPv4 routes and host-originated tests.
+Dynamic routing, router-local ping and redundant topologies remain outside
+this scope. Next is local ICMP echo on configured router addresses, with
+positive and negative captures on both sides of a transit link.

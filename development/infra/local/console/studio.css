@@ -451,6 +451,16 @@
 .creation [data-do="s"] svg {
   color: #a9b5ff;
 }
+.creation [data-do="r"] svg {
+  color: #73b9ff;
+}
+#design .wire text.port-label {
+  fill: #a7c4e3;
+  paint-order: stroke;
+  stroke: #0c1422;
+  stroke-width: 4;
+  font-family: var(--mono);
+}
 .creation [data-do="ping"] svg {
   color: #f6c375;
 }
@@ -798,7 +808,7 @@
   color: #a3b7ce;
 }
 .inspector [data-do="delete"],
-.term [data-do="help"],
+.termtools button,
 .pin {
   min-height: 30px;
   font-size: 12px;
@@ -929,6 +939,18 @@
 }
 .eventlist button:focus-visible {
   outline-offset: -2px;
+}
+.termtools {
+  display: flex;
+  gap: 6px;
+}
+.desk.reading .term pre {
+  height: clamp(150px, calc(100dvh - 390px), 72dvh);
+  font-size: 13px;
+}
+.desk.reading .inspector:has(.term) {
+  margin-inline: auto;
+  width: min(100%, 1040px);
 }
 .desk.reading .canvas {
   display: none;
@@ -1106,7 +1128,21 @@
     min-width: 39px;
   }
 }
-@media (min-width: 541px) and (max-width: 605px) {
+@media (min-width: 680px) and (max-width: 820px) {
+  .labtools,
+  .creation {
+    gap: 4px;
+  }
+  .creation {
+    padding-left: 6px;
+  }
+  .creation button {
+    font-size: 12px;
+    padding-inline: 5px;
+    gap: 5px;
+  }
+}
+@media (min-width: 541px) and (max-width: 679px) {
   .labtools button span {
     display: none;
   }
@@ -1243,4 +1279,22 @@
     gap: 4px;
     font-size: 11px;
   }
+}
+
+@media (max-width: 390px) {
+  .creation button svg {
+    display: none;
+  }
+  .creation button {
+    padding-inline: 3px;
+  }
+}
+@media (max-width: 600px) {
+  .boardinfo .totals {
+    max-width: 50%;
+    line-height: 1.35;
+  }
+}
+.nodeactions {
+  flex-wrap: wrap;
 }

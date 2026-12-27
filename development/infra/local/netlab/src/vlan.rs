@@ -29,6 +29,7 @@ pub fn vlan(raw: &str) -> Result<Vid> {
 #[derive(Default)]
 pub struct Switching {
     access: BTreeMap<Node, Vid>,
+    router_access: BTreeMap<(Node, Node), Vid>,
     trunks: BTreeMap<(Node, Node), BTreeSet<Vid>>,
 }
 
@@ -41,6 +42,19 @@ impl Switching {
     ) -> Result<()> {
         for cfg in access {
             let (host, value) = cfg.split_once('=').context("use h1=10")?;
+            if let Some((sw, peer)) = host.split_once('-') {
+                let pair = (sw.parse()?, peer.parse()?);
+                ensure!(
+                    matches!(pair, (Node::Switch(_), Node::Router(_)))
+                        && ports.0.get(&pair.0).is_some_and(|p| p.contains(&pair.1)),
+                    "invalid router access port"
+                );
+                ensure!(
+                    self.router_access.insert(pair, vlan(value)?).is_none(),
+                    "duplicate access port"
+                );
+                continue;
+            }
             let node = host.parse()?;
             ensure!(
                 matches!(node, Node::Host(_)) && ports.0.contains_key(&node),
@@ -82,9 +96,16 @@ impl Switching {
         self.access.get(&host).copied().unwrap_or(1)
     }
 
+    fn access_on(&self, sw: Node, peer: Node) -> Vid {
+        self.router_access
+            .get(&(sw, peer))
+            .copied()
+            .unwrap_or_else(|| self.access(peer))
+    }
+
     pub fn show(&self, ports: &Topology) {
         for (&sw, peers) in &ports.0 {
-            if matches!(sw, Node::Host(_)) {
+            if !matches!(sw, Node::Switch(_)) {
                 continue;
             }
             for &peer in peers {
@@ -94,7 +115,7 @@ impl Switching {
                         set.iter().map(u16::to_string).collect::<Vec<_>>().join(",")
                     );
                 } else {
-                    println!("{sw} {peer} access {}", self.access(peer));
+                    println!("{sw} {peer} access {}", self.access_on(sw, peer));
                 }
             }
         }
@@ -103,7 +124,7 @@ impl Switching {
     pub fn ingress(&self, sw: Node, from: Node, frame: Rc<[u8]>) -> Option<(Vid, Rc<[u8]>)> {
         let tagged = frame.get(12..14)? == EtherType::VLAN_TAGGED_FRAME.0.to_be_bytes();
         let Some(allowed) = self.trunks.get(&(sw, from)) else {
-            return (!tagged).then(|| (self.access(from), frame));
+            return (!tagged).then(|| (self.access_on(sw, from), frame));
         };
         if !tagged {
             return None;
@@ -119,7 +140,7 @@ impl Switching {
 
     pub fn egress(&self, sw: Node, to: Node, vid: Vid, frame: &Rc<[u8]>) -> Option<Rc<[u8]>> {
         let Some(allowed) = self.trunks.get(&(sw, to)) else {
-            return (self.access(to) == vid).then(|| frame.clone());
+            return (self.access_on(sw, to) == vid).then(|| frame.clone());
         };
         if !allowed.contains(&vid) || frame.len() < 14 {
             return None;

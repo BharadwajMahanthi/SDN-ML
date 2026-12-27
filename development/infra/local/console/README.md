@@ -65,10 +65,14 @@ cargo build --release --locked --manifest-path development/infra/local/netlab/Ca
 python3 development/infra/local/console serve --enable-lab --enable-network
 ```
 
-The default **Routed VLANs** design is ready to run. For a new design,
-choose **Blank**. Click Host or Switch for automatic placement, or drag
+The default **Two routers** design is ready to run. For a new design,
+choose **Blank**. Click Host, Switch or Router for automatic placement, or drag
 one from the toolbar onto the diagram. Then choose
-**Link** and the two endpoints. Drag to arrange. Select a link for availability,
+**Link** and the two devices. Pick a numbered interface at each end and
+click **Connect ports**. Occupied ports show their peer and cannot be reused.
+The cable ends are independent. Removing a cable frees both numbers and
+leaves local port configuration on the device. Older files without port
+numbers get the first available number in design order. Drag to arrange. Select a link for availability,
 one-way delay in virtual ms or rate in Mbps. Select a node for its terminal.
 Save and reopen a local topology JSON file to retain the design, including
 the assigned addresses and disabled interfaces. A browser reload starts fresh.
@@ -79,18 +83,65 @@ Use the inventory or device console to check the underlying values.
 Each run starts a new native lab. The design is reused, while MAC learning,
 sockets, counters and packet history belong to the individual run.
 
-There are at most 32 hosts and 32 learning switches. Two or more hosts are
-required. Connect each host to one switch and keep the fabric a single tree.
+A design supports 64 devices total and at most 32 of each type. Connect
+at least two hosts. Each has one eth0 attachment to a router or switch.
+Keep a single tree. Routers use Gi0/1–8 and switches Gi0/1–63.
 IPv4 starts at 10.0.0.N/24 for hN. If that
 address is assigned already, a new host takes the first free lab address.
 Names must be unique. Device IDs are reserved for their own devices. Different subnets require routing. The graph labels after
 a run count admitted frames on each link, including flooded traffic. Time
 is virtual. Test outcomes come from the Netlab process.
 
+### Test a routed path
+
+In **Two routers**, click h1 and enter `ping 10.0.2.2`. Select the
+r1–r2 cable and **Capture on this link** to inspect the transit packets
+on the next run. To test the return path, select r2 and enter each line.
+
+```text
+show ip interface brief
+show ip route
+write memory
+configure terminal
+no ip route 10.0.1.0/24
+end
+```
+
+Ping again from h1. Check **Replay** for the no-route event at r2.
+Enter `show startup-config`, then `reload` on r2 and repeat the ping.
+To configure that transit interface and route manually, use the following.
+
+```text
+configure terminal
+interface Gi0/4
+ip address 10.0.12.2 255.255.255.252
+no shutdown
+exit
+ip route 10.0.1.0 255.255.255.0 10.0.12.1
+end
+copy running-config startup-config
+```
+
+The r1 end is Gi0/7 with 10.0.12.1/30. Its route to 10.0.2.0/24
+uses 10.0.12.2. Interfaces also accept CIDR notation. A default route uses
+`ip route 0.0.0.0/0 next-hop`. The CLI shows the configured table.
+The native engine validates addressing and next hops when a run starts.
+Traffic originates on lab hosts. Routers forward transit packets and
+answer ARP, with no local ICMP echo service.
+
+**Save config** or `write memory` copies just this device's running settings
+to startup in the project. `reload` restores that device. Cable availability,
+delay and rate are shared project settings. Use **Save topology** to
+download both running and startup configurations for all devices, then
+**Open topology** to restore the project. Files are limited to 512 KiB.
+The experiment API keeps its 16 KiB request bound. Session logs, packet
+data and test results stay out of project files.
+
 ### Node consoles
 
 Select a node to open its console in the tools panel. Each node keeps its own prompt,
-interface selection and recent commands in the current tab. Enter `help`.
+interface selection and recent commands in the current tab. Use **Expand**
+for longer output. Enter `help`.
 The command set is deliberately limited to lab devices. No host shell, vendor
 firmware, SSH or arbitrary command execution is available.
 
@@ -121,7 +172,7 @@ a fresh design. The selector retains the last chosen port.
 Choose **VLAN isolation** and ping h4 from h1. Select **Routed VLANs**
 to compare the same devices with routing enabled. Select the switch link
 to set the allowed VLANs at each end. A blank value means untagged VLAN 1.
-A host-facing link has an access VLAN. Configurations are saved in topology
+A switch port connected to a host or router has an access VLAN. Configurations are saved in topology
 JSON. The following commands configure the same fields on the switch.
 
 ```text

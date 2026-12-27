@@ -101,7 +101,7 @@ cargo run --release --locked -- --topo linear,2 --address h1=10.0.10.2/24 --addr
   interfaces are allowed overall. The gateway resolves next hops with ARP,
   changes the Ethernet addresses, decrements TTL and recalculates the IP
   checksum. Only one initial packet is queued per unresolved destination.
-  There is no static or dynamic routing between routers, local gateway
+  There is no dynamic routing, local gateway
   services, ICMP error generation, spanning tree or redundant fabric.
 * `--trace` emits the first 384 forwarding events and marks truncation.
   These events describe decisions with virtual time, node, peer and VLAN.
@@ -116,6 +116,33 @@ The standalone option `--inspect` reads a PCAP or PCAPNG stream from
 standard input, returns frame metadata and literal captured bytes in JSON
 and never opens an interface. Limits are 2 MiB and 4,096 frames. The
 console README describes block support, offline exports and data handling.
+
+## Two router example
+
+From the Netlab directory with a release build, run the following.
+
+```sh
+target/release/annulon-netlab --topo links,h1-r1,r1-r2,r2-h2 \
+  --port r1-h1=1 --port r1-r2=7 --port r2-r1=4 --port r2-h2=1 \
+  --address h1=10.0.1.2/24 --address h2=10.0.2.2/24 \
+  --gateway h1=10.0.1.1 --gateway h2=10.0.2.1 \
+  --interface r1.1=10.0.1.1/24 --interface r1.7=10.0.12.1/30 \
+  --interface r2.4=10.0.12.2/30 --interface r2.1=10.0.2.1/24 \
+  --route r1=10.0.2.0/24,10.0.12.2 --route r2=10.0.1.0/24,10.0.12.1 \
+  --trace --run 'show interfaces' --run 'show ip route' --run pingall
+```
+
+Each directional `--port device-peer=number` binds a local endpoint.
+Host eth0 is 0, switch ports are 1–63 and routed ports are 1–8. The CLI
+allocates omitted bindings in peer order after reserving explicit choices.
+Use `--access s1-r1=10` for an untagged router facing a VLAN 10 switch port.
+A router never bridges its interfaces. For up to 128 static entries across
+the design the engine picks the longest matching prefix, with connected
+routes preferred on a tie. The next hop must be on a local subnet.
+Use `0.0.0.0/0` for a default. A route needs an actual ARP response.
+Remove the r2 route to observe a missing return path. Use
+`--tap r1-r2 --capture transit.pcap` with a new filename to inspect the
+transit link. Runs use the native userspace engine on a virtual clock.
 
 ## Design an experiment
 
@@ -134,7 +161,7 @@ console README describes block support, offline exports and data handling.
 | `delay h1 s1 3` | Set one-way propagation delay from 1 to 10 virtual ms. |
 | `rate h1 s1 5` | Limit each direction to 1–1000 Mbps. Links start unlimited. |
 
-Names range from h1 to h32 and s1 to s32. At least two hosts are required.
+Names range from h1 to h32, s1 to s32 and r1 to r32, up to 64 nodes total. At least two hosts are required.
 Names resolve within the topology only. A script can repeat `--run` or send
 commands through standard input. Each command completes before the next
 one starts. Time advances during traffic. Link serialization uses Ethernet

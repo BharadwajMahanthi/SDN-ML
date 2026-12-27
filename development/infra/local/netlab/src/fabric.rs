@@ -8,7 +8,7 @@ use crate::{
     capture::Capture,
     host::Host,
     routing::Routing,
-    topology::{Edge, Node, Topology, edge},
+    topology::{Bindings, Edge, Node, Topology, edge},
     vlan::{Switching, Vid},
 };
 
@@ -47,6 +47,7 @@ pub struct Lab {
     pub emitted: u64,
     pub service_port: u16,
     pub ports: Topology,
+    pub bindings: Bindings,
     pub switching: Switching,
     pub routing: Routing,
     pub trace: bool,
@@ -85,6 +86,7 @@ impl Lab {
             emitted: 0,
             service_port: crate::traffic::DEFAULT_SERVICE_PORT,
             ports,
+            bindings: Bindings::default(),
             switching: Switching::default(),
             routing: Routing::default(),
             trace: false,
@@ -182,6 +184,23 @@ impl Lab {
             return Ok(());
         }
 
+        if matches!(to, Node::Router(_)) {
+            // A routed port is a separate Ethernet segment. Never learn or flood across it.
+            let port = self.bindings.number(to, from);
+            self.event(to, from, 0, "ingress");
+            let (_, output) = self.routing.receive(to, port, &data)?;
+            if let Some(out) = output {
+                let peer = self
+                    .bindings
+                    .peer(to, out.domain)
+                    .context("unbound router interface")?;
+                self.event(to, peer, 0, out.reason);
+                if let Some(frame) = out.frame {
+                    self.send(to, peer, frame)?;
+                }
+            }
+            return Ok(());
+        }
         let Some((vid, data)) = self.switching.ingress(to, from, data.clone()) else {
             self.link(edge(to, from))?.dropped += 1;
             self.event(
@@ -198,9 +217,9 @@ impl Lab {
         self.event(to, from, vid, "ingress");
         let (consumed, output) = self.routing.receive(to, vid, &data)?;
         if let Some(out) = output {
-            self.event(to, from, out.vlan, out.reason);
+            self.event(to, from, out.domain, out.reason);
             if let Some(frame) = out.frame {
-                self.bridge(to, None, out.vlan, frame)?;
+                self.bridge(to, None, out.domain, frame)?;
             }
         }
         if !consumed {

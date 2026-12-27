@@ -11,10 +11,10 @@ from pathlib import Path
 from packets import MAX_CAPTURE, dissect
 
 TOPOLOGIES = ("linear,4", "single,4", "tree,2,2")
-NODE = re.compile(r"[hs](?:[1-9]|[12][0-9]|3[0-2])")
+NODE = re.compile(r"[hsr](?:[1-9]|[12][0-9]|3[0-2])")
 SUMMARY = re.compile(r"(\d+) virtual ms, (\d+) frames emitted by hosts")
 COUNTERS = re.compile(
-    r"([hs]\d+)-([hs]\d+) (up|down) \d+ ms, (?:unlimited|\d+ Mbps), "
+    r"([hsr]\d+)-([hsr]\d+) (up|down) \d+ ms, (?:unlimited|\d+ Mbps), "
     r"(\d+) frames admitted, (\d+) dropped"
 )
 
@@ -46,8 +46,11 @@ def _network_args(config, hosts, nodes, pairs, capture):
     """Allow structured network settings only. The native layer owns routing semantics."""
     _check(
         type(config) is dict
-        and config.keys() <= {"access", "trunks", "svis", "gateways", "tap"}
+        and config.keys()
+        <= {"access", "trunks", "svis", "gateways", "tap", "interfaces", "routes"}
     )
+    if "interfaces" in config or "routes" in config:
+        _check(any(n.startswith("r") for n in nodes))
     args = ["--trace"]
 
     def entries(key, limit):
@@ -73,8 +76,10 @@ def _network_args(config, hosts, nodes, pairs, capture):
         _check(a in nodes and b in nodes and (port in pairs or f"{b}-{a}" in pairs))
         return a, b
 
-    for h, v in entries("access", 32):
-        _check(h in hosts)
+    for h, v in entries("access", 63):
+        if h not in hosts:
+            a, b = attached(h)
+            _check(a.startswith("s") and b.startswith("r"))
         args.extend(["--access", h + "=" + vlan(v)])
     for pair, allowed in entries("trunks", 126):
         a, b = attached(pair)
@@ -93,6 +98,20 @@ def _network_args(config, hosts, nodes, pairs, capture):
             and vlan(int(num)) == num
         )
         args.extend(["--svi", key + "=" + interface(value)])
+    for key, value in entries("interfaces", 126):
+        _check(type(key) is str)
+        router, _, number = key.partition(".")
+        _check(
+            router in nodes and router.startswith("r") and re.fullmatch("[1-8]", number)
+        )
+        args.extend(["--interface", key + "=" + interface(value)])
+    for key, value in entries("routes", 128):
+        _check(type(key) is str)
+        router, _, prefix = key.partition("=")
+        _check(router in nodes and router.startswith("r") and len(prefix) <= 18)
+        _check(str(ipaddress.IPv4Network(prefix)) == prefix)
+        _check(type(value) is str and str(ipaddress.IPv4Address(value)) == value)
+        args.extend(["--route", key + "," + value])
     for h, addr in entries("gateways", 32):
         _check(
             h in hosts
@@ -129,12 +148,27 @@ def plan(spec: dict) -> tuple[str, list[str], list[str]]:
     _check(len(set(nodes)) == len(nodes) and type(spec["capture"]) is bool)
     _check(type(links) is list and 2 <= len(links) <= 63)
     attached, pairs, commands = set(), [], []
+    bindings = []
+    used = set()
     for link in links:
-        _check(type(link) is dict and link.keys() == {"a", "b", "up", "delay", "rate"})
+        _check(
+            type(link) is dict
+            and link.keys() - {"ports"} == {"a", "b", "up", "delay", "rate"}
+        )
         a, b, up, ms, rate = (link[k] for k in ("a", "b", "up", "delay", "rate"))
         _check(a in nodes and b in nodes and type(up) is bool)
         _check(type(ms) is int and 1 <= ms <= 10)
         _check(type(rate) is int and 0 <= rate <= 1000)
+        if "ports" in link:
+            ports = link["ports"]
+            _check(type(ports) is dict and ports.keys() == {a, b} and a != b)
+            for local, peer in ((a, b), (b, a)):
+                number = ports[local]
+                start, end = {"h": (0, 0), "s": (1, 63), "r": (1, 8)}[local[0]]
+                _check(type(number) is int and start <= number <= end)
+                _check((local, number) not in used, "Port is already connected.")
+                used.add((local, number))
+                bindings.extend(["--port", f"{local}-{peer}={number}"])
         attached.update((a, b))
         pairs.append(f"{a}-{b}")
         if not up:
@@ -155,7 +189,7 @@ def plan(spec: dict) -> tuple[str, list[str], list[str]]:
         )
     port = spec["port"]
     _check(type(port) is int and 1 <= port <= 65535)
-    settings = ["--service-port", str(port)]
+    settings = ["--service-port", str(port), *bindings]
     addresses = spec["addresses"]
     _check(type(addresses) is dict and addresses.keys() == set(hosts))
     for name, raw in addresses.items():
@@ -184,7 +218,7 @@ def _metrics(output: str) -> dict:
     events = []
     for line in output.splitlines():
         if match := re.fullmatch(
-            r"event (\d+) ([sh]\d+) ([sh]\d+) (\d+) ([a-z-]+)", line
+            r"event (\d+) ([shr]\d+) ([shr]\d+) (\d+) ([a-z-]+)", line
         ):
             events.append(
                 {
@@ -196,7 +230,7 @@ def _metrics(output: str) -> dict:
                 }
             )
         elif match := re.fullmatch(
-            r"learned (s\d+) ([0-9a-fA-F-]{17}) ([sh]\d+)(?: vlan (\d+))?", line
+            r"learned (s\d+) ([0-9a-fA-F-]{17}) ([shr]\d+)(?: vlan (\d+))?", line
         ):
             learned.append(
                 {
@@ -269,6 +303,10 @@ def _run(
                 )
                 allowed = (
                     "overlapping connected routes",
+                    "next hop must be directly connected",
+                    "next hop cannot be a local address",
+                    "invalid router interface",
+                    "no free ports on device",
                     "invalid VLAN interface",
                     "gateway must be on the host subnet",
                     "duplicate IPv4 address",
@@ -285,7 +323,7 @@ def _run(
                     error
                     if (
                         error.startswith(allowed)
-                        or re.fullmatch(r"h\d+ needs exactly one switch", error)
+                        or re.fullmatch(r"h\d+ needs exactly one attachment", error)
                     )
                     and len(error) < 110
                     and error.isprintable()
