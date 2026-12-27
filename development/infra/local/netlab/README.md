@@ -101,8 +101,8 @@ cargo run --release --locked -- --topo linear,2 --address h1=10.0.10.2/24 --addr
   interfaces are allowed overall. The gateway resolves next hops with ARP,
   changes the Ethernet addresses, decrements TTL and recalculates the IP
   checksum. Only one initial packet is queued per unresolved destination.
-  There is no dynamic routing, local gateway
-  services, ICMP error generation, spanning tree or redundant fabric.
+  Router interfaces support ICMP echo. Switch SVIs only forward.
+  There is no dynamic routing, ICMP error generation, spanning tree or redundant fabric.
 * `--trace` emits the first 384 forwarding events and marks truncation.
   These events describe decisions with virtual time, node, peer and VLAN.
   A VLAN value of zero means unavailable. The UI replays the recorded
@@ -144,6 +144,22 @@ Remove the r2 route to observe a missing return path. Use
 `--tap r1-r2 --capture transit.pcap` with a new filename to inspect the
 transit link. Runs use the native userspace engine on a virtual clock.
 
+For a one-cable test with no hosts, run the following from this directory.
+
+```sh
+target/release/annulon-netlab --topo links,r1-r2 \
+  --port r1-r2=8 --port r2-r1=3 \
+  --interface r1.8=10.0.12.1/30 --interface r2.3=10.0.12.2/30 \
+  --trace --run 'show interfaces' --run 'r2 ping 10.0.12.1'
+```
+
+Ping targets must be a lab host name or an IPv4 address assigned to a
+different lab host or attached router interface. Use a router address
+to select the exact destination. A router sources a request on its
+egress port and replies from the address queried. A reply needs a route
+back to the source. A down interface cannot answer through another port.
+Select a link tap to capture router-only traffic.
+
 ## Design an experiment
 
 | Option or command | Effect |
@@ -155,13 +171,16 @@ transit link. Runs use the native userspace engine on a virtual clock.
 | `--delay 2` | Set one-way propagation delay on every link in virtual ms. |
 | `nodes`, `net`, `links`, `stats` | Inspect addresses, topology and per-link counters. |
 | `pingall` | Send a separate echo request for every ordered pair of distinct hosts. |
+| `r1 ping h2`, `h1 ping 10.0.12.2` | Check reachability from a router or host to an assigned endpoint. |
 | `h1 tcp h2 1024` | Verify the received byte sequence and TCP shutdown. Default 64 KiB, maximum 1 MiB. |
 | `h1 udp h2` | Verify one datagram, source endpoint and payload. |
 | `link h1 s1 down` or `up` | Change reachability. Going down discards in-flight frames on the link and resets learned paths. |
 | `delay h1 s1 3` | Set one-way propagation delay from 1 to 10 virtual ms. |
 | `rate h1 s1 5` | Limit each direction to 1–1000 Mbps. Links start unlimited. |
 
-Names range from h1 to h32, s1 to s32 and r1 to r32, up to 64 nodes total. At least two hosts are required.
+Names range from h1 to h32, s1 to s32 and r1 to r32, up to 64 nodes total.
+A topology requires at least two hosts or routers in total. TCP, UDP,
+`pingall` and `demo` require at least two hosts.
 Names resolve within the topology only. A script can repeat `--run` or send
 commands through standard input. Each command completes before the next
 one starts. Time advances during traffic. Link serialization uses Ethernet
@@ -182,6 +201,9 @@ shows three echo requests and two replies. On the destination link the
 dropped request never enters the link, so that tap sees two of each.
 
 * `--capture FILE.pcap` records each host transmission once, before any drop.
+  By default, recording no frames is an error. With `--capture-if-traffic`
+  a quiet capture point is reported without a file, and the traffic
+  verdict still decides the exit status. The GUI uses this option.
 * `--tap s1-s2` selects both directions of one link at admission, after the
   link-up check and before serialization. A later disconnect can still
   discard a queued frame. Multiple hops count separately in link statistics.

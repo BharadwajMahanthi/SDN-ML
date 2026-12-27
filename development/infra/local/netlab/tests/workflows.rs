@@ -352,6 +352,105 @@ const TWO_ROUTERS: &[&str] = &[
 const RETURN_ROUTE: &[&str] = &["--route", "r2=10.0.1.0/24,10.0.12.1"];
 
 #[test]
+fn two_routers_can_test_one_numbered_cable_without_hosts() {
+    let dir = tempfile::tempdir().unwrap();
+    let check = |cmd: &str| {
+        run(
+            dir.path(),
+            &[
+                "--topo",
+                "links,r1-r2",
+                "--port",
+                "r1-r2=8",
+                "--port",
+                "r2-r1=3",
+                "--interface",
+                "r1.8=10.0.12.1/30",
+                "--interface",
+                "r2.3=10.0.12.2/30",
+                "--run",
+                cmd,
+            ],
+        )
+    };
+    assert!(output(check("r1 ping 10.0.12.2")).contains("ICMP  delivered"));
+    for cmd in ["pingall", "demo"] {
+        let failed = check(cmd);
+        assert_eq!(failed.status.code(), Some(1));
+        assert!(
+            String::from_utf8(failed.stderr)
+                .unwrap()
+                .contains("at least two hosts")
+        );
+    }
+}
+
+#[test]
+fn router_echo_uses_the_selected_local_address_and_real_return_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let check = |extra: &[&str]| {
+        let mut args = TWO_ROUTERS.to_vec();
+        args.push("--trace");
+        args.extend(extra);
+        run(dir.path(), &args)
+    };
+    let good = output(check(&[
+        RETURN_ROUTE[0],
+        RETURN_ROUTE[1],
+        "--run",
+        "h1 ping 10.0.1.1",
+        "--run",
+        "h1 ping 10.0.2.1",
+        "--run",
+        "r1 ping 10.0.12.2",
+        "--run",
+        "r1 ping h2",
+        "--run",
+        "r2 ping 10.0.1.2",
+    ]));
+    assert_eq!(good.matches("ICMP  delivered").count(), 5, "{good}");
+    assert_eq!(good.matches("echo-received").count(), 3);
+    let missing = check(&["--run", "h1 ping 10.0.2.1"]);
+    assert_eq!(missing.status.code(), Some(1));
+    let log = String::from_utf8(missing.stdout).unwrap();
+    assert!(
+        log.contains("r2 r1 0 no-route") && log.contains("ICMP  timeout"),
+        "{log}"
+    );
+    let down = check(&[
+        "--run",
+        "r1 ping 10.0.2.1",
+        "--run",
+        "link r2 s2 down",
+        "--run",
+        "r1 ping 10.0.2.1",
+        "--run",
+        "link r2 s2 up",
+        "--run",
+        "r1 ping 10.0.2.1",
+    ]);
+    assert_eq!(down.status.code(), Some(1));
+    let log = String::from_utf8(down.stdout).unwrap();
+    assert_eq!(log.matches("ICMP  delivered").count(), 2, "{log}");
+    assert_eq!(log.matches("ICMP  timeout").count(), 1);
+    assert!(log.contains("r2 s2 0 link-down"));
+    for cmd in [
+        "r1 ping 10.0.1.1",
+        "s1 ping h1",
+        "r3 ping h1",
+        "h1 ping 10.0.2.90",
+        "r1 ping 127.0.0.1",
+        "r1 tcp h1",
+        "r1 udp h2",
+        "h1 ping r2",
+    ] {
+        let bad = check(&["--run", cmd]);
+        assert_eq!(bad.status.code(), Some(1), "{cmd}");
+        assert!(!String::from_utf8(bad.stdout).unwrap().contains("event "));
+    }
+}
+
+#[test]
 fn router_forwarding_needs_both_directions_and_a_working_transit_port() {
     let dir = tempfile::tempdir().unwrap();
     let mut args = TWO_ROUTERS.to_vec();

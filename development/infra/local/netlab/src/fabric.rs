@@ -7,7 +7,7 @@ use smoltcp::wire::{EthernetAddress, EthernetFrame};
 use crate::{
     capture::Capture,
     host::Host,
-    routing::Routing,
+    routing::{Output, Routing},
     topology::{Bindings, Edge, Node, Topology, edge},
     vlan::{Switching, Vid},
 };
@@ -176,6 +176,18 @@ impl Lab {
         Ok(())
     }
 
+    pub fn send_router(&mut self, router: Node, out: Output) -> Result<()> {
+        let peer = self
+            .bindings
+            .peer(router, out.domain)
+            .context("unbound router interface")?;
+        self.event(router, peer, 0, out.reason);
+        if let Some(frame) = out.frame {
+            self.send(router, peer, frame)?;
+        }
+        Ok(())
+    }
+
     fn deliver(&mut self, transit: Transit) -> Result<()> {
         let Transit { from, to, data } = transit;
         if let Some(host) = self.hosts.get_mut(&to) {
@@ -188,16 +200,13 @@ impl Lab {
             // A routed port is a separate Ethernet segment. Never learn or flood across it.
             let port = self.bindings.number(to, from);
             self.event(to, from, 0, "ingress");
-            let (_, output) = self.routing.receive(to, port, &data)?;
+            let (_, output) = self.routing.receive(to, port, &data, |p| {
+                self.bindings
+                    .peer(to, p)
+                    .is_some_and(|peer| self.links[&edge(to, peer)].up)
+            })?;
             if let Some(out) = output {
-                let peer = self
-                    .bindings
-                    .peer(to, out.domain)
-                    .context("unbound router interface")?;
-                self.event(to, peer, 0, out.reason);
-                if let Some(frame) = out.frame {
-                    self.send(to, peer, frame)?;
-                }
+                self.send_router(to, out)?;
             }
             return Ok(());
         }
@@ -215,7 +224,7 @@ impl Lab {
         ensure!(header.src_addr().is_unicast(), "invalid Ethernet source");
         self.learned.insert((to, vid, header.src_addr()), from);
         self.event(to, from, vid, "ingress");
-        let (consumed, output) = self.routing.receive(to, vid, &data)?;
+        let (consumed, output) = self.routing.receive(to, vid, &data, |_| true)?;
         if let Some(out) = output {
             self.event(to, from, out.domain, out.reason);
             if let Some(frame) = out.frame {

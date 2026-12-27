@@ -117,14 +117,19 @@ impl Topology {
             );
             ports.entry(b).or_default().insert(a);
         }
-        let mut hosts = 0;
         for (node, neighbours) in &ports {
             if let Host(_) = node {
                 ensure!(neighbours.len() == 1, "{node} needs exactly one attachment");
-                hosts += 1;
             }
         }
-        ensure!(hosts >= 2, "at least two hosts required");
+        ensure!(
+            ports
+                .keys()
+                .filter(|n| matches!(n, Host(_) | Router(_)))
+                .count()
+                >= 2,
+            "at least two hosts or routers required"
+        );
         let mut seen = BTreeSet::new();
         let mut todo = vec![*ports.keys().next().unwrap()];
         while let Some(n) = todo.pop() {

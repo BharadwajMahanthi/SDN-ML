@@ -84,7 +84,8 @@ Each run starts a new native lab. The design is reused, while MAC learning,
 sockets, counters and packet history belong to the individual run.
 
 A design supports 64 devices total and at most 32 of each type. Connect
-at least two hosts. Each has one eth0 attachment to a router or switch.
+at least two endpoints (hosts or routers). Each host has one eth0 attachment
+to a router or switch. Two routers can test a cable without any hosts.
 Keep a single tree. Routers use Gi0/1–8 and switches Gi0/1–63.
 IPv4 starts at 10.0.0.N/24 for hN. If that
 address is assigned already, a new host takes the first free lab address.
@@ -126,8 +127,10 @@ The r1 end is Gi0/7 with 10.0.12.1/30. Its route to 10.0.2.0/24
 uses 10.0.12.2. Interfaces also accept CIDR notation. A default route uses
 `ip route 0.0.0.0/0 next-hop`. The CLI shows the configured table.
 The native engine validates addressing and next hops when a run starts.
-Traffic originates on lab hosts. Routers forward transit packets and
-answer ARP, with no local ICMP echo service.
+Hosts and routers can ping an attached router interface by IPv4 address,
+or a host by name or IP. Use an address for a router so the test has
+an unambiguous destination. Only assigned lab addresses are accepted.
+TCP, UDP, the recovery demo and **Ping every pair** require two hosts.
 
 **Save config** or `write memory` copies just this device's running settings
 to startup in the project. `reload` restores that device. Cable availability,
@@ -136,6 +139,22 @@ download both running and startup configurations for all devices, then
 **Open topology** to restore the project. Files are limited to 512 KiB.
 The experiment API keeps its 16 KiB request bound. Session logs, packet
 data and test results stay out of project files.
+
+### Three routers
+
+Choose **Three routers**. The path is h1 → s1 → r1 → r2 → r3 → s2 → h2.
+The edge routers have default routes to r2. The middle router has static
+routes to both LANs. Try the following in order.
+
+1. In **Traffic**, choose **Link r2-r3** for capture. On r1 enter
+   `ping 10.0.12.2` to check its direct neighbor, then `ping 10.0.2.1`
+   to check r3 through r2. Only the second ping crosses the selected tap.
+2. On h1 enter `ping 10.0.2.2`. Look at **Replay** and **Packets**.
+3. On r2 enter `write memory`, `conf t`, `no ip route 10.0.1.0/24`
+   and `end`. Repeat the h1 ping. Replay should show a return path failure
+   at r2. Enter `reload` on r2, then run **Ping every pair** in **Traffic**.
+4. To keep this lab, save each device's startup settings as needed,
+   then choose **Save topology**. Reopen the JSON with **Open topology**.
 
 ### Node consoles
 
@@ -198,7 +217,9 @@ configuration mode. Provision each subnet separately and set both ends of
 a trunk. These commands cover connected routes on multilayer switches.
 The command language is a lab subset. No Cisco firmware is loaded.
 
-Click **Ping**, then two hosts to run ICMP directly. Use **Traffic** for
+Click **Ping**, then a source and destination. For a destination router
+with multiple addresses, choose the intended port and IP under **To**.
+Use **Traffic** for
 other experiments and **Output** for the native process report. Select
 a link and **Capture on this link** to choose it for the next run.
 Escape cancels an unfinished connection or ping. At narrower widths the
@@ -217,6 +238,9 @@ A timeout alone does not identify the cause. See the
 ### Built-in packets
 
 **Capture frames** defaults to host transmissions before link drops.
+In a router-only lab it defaults to the first link. For router-to-router
+traffic, select a transit link. A quiet tap reports zero frames and
+offers no PCAP. The traffic outcome is reported independently.
 Choose a link as the capture point to inspect admitted frames, including
 802.1Q trunk tags and the post-routing IPv4 TTL. Each
 completed capture has a PCAP download. The lab's **Packets** tab shows

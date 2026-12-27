@@ -143,10 +143,10 @@ def plan(spec: dict) -> tuple[str, list[str], list[str]]:
         }
     )
     nodes, links = spec["nodes"], spec["links"]
-    _check(type(nodes) is list and 3 <= len(nodes) <= 64)
+    _check(type(nodes) is list and 2 <= len(nodes) <= 64)
     _check(all(type(n) is str and NODE.fullmatch(n) for n in nodes))
     _check(len(set(nodes)) == len(nodes) and type(spec["capture"]) is bool)
-    _check(type(links) is list and 2 <= len(links) <= 63)
+    _check(type(links) is list and 1 <= len(links) <= 63)
     attached, pairs, commands = set(), [], []
     bindings = []
     used = set()
@@ -181,7 +181,10 @@ def plan(spec: dict) -> tuple[str, list[str], list[str]]:
     mode, src, dst = spec["mode"], spec["source"], spec["destination"]
     hosts = sorted((n for n in nodes if n.startswith("h")), key=lambda n: int(n[1:]))
     _check(mode in ("ping", "udp", "tcp", "demo", "pingall"))
-    _check(src in hosts and dst in hosts and src != dst, "Choose two different hosts.")
+    if mode != "ping":
+        _check(
+            src in hosts and dst in hosts and src != dst, "Choose two different hosts."
+        )
     if mode == "demo":
         _check(
             (src, dst) == (hosts[0], hosts[-1]),
@@ -201,6 +204,17 @@ def plan(spec: dict) -> tuple[str, list[str], list[str]]:
         settings.extend(
             _network_args(spec["network"], hosts, nodes, pairs, spec["capture"])
         )
+    if mode == "ping":
+        # Only canonical, validated lab interface IPs may become command arguments.
+        interfaces = spec.get("network", {}).get("interfaces", {})
+        routers = {key.partition(".")[0] for key in interfaces}
+        targets = {
+            cidr.partition("/")[0]: key.partition(".")[0]
+            for key, cidr in interfaces.items()
+        }
+        _check(type(src) is str and (src in hosts or src in routers))
+        _check(type(dst) is str and (dst in hosts or dst in targets))
+        _check(src != targets.get(dst, dst), "Choose two different devices.")
     commands.extend(
         [
             mode if mode in ("demo", "pingall") else f"{src} {mode} {dst}",
@@ -280,7 +294,7 @@ def _run(
         with tempfile.TemporaryDirectory(prefix="annulon-netlab-") as work:
             path = Path(work) / "lab.pcap"
             if capture:
-                argv.extend(["--capture", str(path)])
+                argv.extend(["--capture", str(path), "--capture-if-traffic"])
             proc = subprocess.run(
                 argv,
                 stdin=subprocess.DEVNULL,
@@ -354,6 +368,10 @@ def _run(
                     raw = path.read_bytes()
                     result["capture"] = base64.b64encode(raw).decode("ascii")
                     result["decode"] = dissect(binary, raw)
+                elif (
+                    "No frames at capture point. No file saved." in output.splitlines()
+                ):
+                    result["capture_empty"] = True
                 else:
                     result["capture_error"] = (
                         "No complete capture within the 2 MiB download limit."

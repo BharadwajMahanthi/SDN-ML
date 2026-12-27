@@ -2375,3 +2375,20 @@ The model is a tree with static IPv4 routes and host-originated tests.
 Dynamic routing, router-local ping and redundant topologies remain outside
 this scope. Next is local ICMP echo on configured router addresses, with
 positive and negative captures on both sides of a transit link.
+
+### NETLAB-ROUTERS · Router echo and three-hop lab · 2026-12-27
+
+This extends ADR-068 and supersedes the host-only ping limit above.
+Select **Three routers** for the routed path or **Blank** to connect
+just two routers. Configure the selected ports, then ping a lab host
+or the exact IP of an attached router interface. The GUI distinguishes
+a quiet tap from failed traffic. The CLI defaults to strict capture.
+See [the walkthrough](../development/infra/local/console/README.md#three-routers)
+and [the command examples](../development/infra/local/netlab/README.md#two-router-example).
+
+VERIFIED on this Mac in the native userspace lab. Reopening the saved
+seven-device topology gave replies in both directions. Removing the
+middle router's reverse route caused a timeout. Reloading its startup
+configuration restored delivery. TCP, UDP and pingall remain host tests.
+Static IPv4 tree designs only. Next Netlab check is the same saved
+topology on native Windows and Linux, including the return-route control.

@@ -66,9 +66,13 @@ impl Capture {
         Ok(())
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.packets == 0
+    }
+
     pub fn finish(mut self) -> Result<()> {
         ensure!(
-            self.packets > 0,
+            !self.is_empty(),
             "no traffic at capture point, no file saved"
         );
         self.writer.flush()?;

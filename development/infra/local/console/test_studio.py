@@ -174,6 +174,93 @@ class TopologyBoundary(unittest.TestCase):
             with self.subTest(patch=patch), self.assertRaises(ValueError):
                 plan(options)
 
+    def test_only_assigned_router_endpoints_can_be_pinged(self):
+        for mode, src, dst in (
+            ("ping", "r1", "10.0.1.1"),
+            ("ping", "r1", "10.0.12.2\nstats"),
+            ("ping", "h1", "127.0.0.1"),
+            ("ping", "r1", "r2"),
+            ("ping", "r3", "h2"),
+            ("ping", "r1", []),
+            ("udp", "r1", "h2"),
+            ("tcp", "h1", "10.0.2.1"),
+            ("pingall", "r2", "h1"),
+        ):
+            options = self.routed_design()
+            options.update(mode=mode, source=src, destination=dst)
+            with (
+                self.subTest(mode=mode, src=src, dst=dst),
+                self.assertRaises(ValueError),
+            ):
+                plan(options)
+
+    @unittest.skipUnless(executable(), "build the release binary as a regular user")
+    def test_router_echo_on_both_sides_of_transit_and_missing_return(self):
+        options = self.routed_design()
+
+        def packets(tap, ok=True):
+            options["network"]["tap"] = tap
+            result = experiment(options)
+            self.assertEqual(result["ok"], ok, result["output"])
+            return [
+                (p["src"], p["dst"], p["ttl"])
+                for p in result["decode"]["packets"]
+                if p["protocol"] == "ICMP"
+            ]
+
+        options["destination"] = "10.0.2.1"
+        request = ("10.0.1.2", "10.0.2.1")
+        reply = request[::-1]
+        self.assertEqual(packets("h1-r1"), [(*request, 64), (*reply, 63)])
+        self.assertEqual(packets("r1-r2"), [(*request, 63), (*reply, 64)])
+        options["network"]["tap"] = "r2-h2"
+        quiet = experiment(options)
+        self.assertTrue(quiet["ok"] and quiet["capture_empty"])
+        self.assertNotIn("capture", quiet)
+        self.assertNotIn("decode", quiet)
+        self.assertEqual(
+            [
+                link["admitted"]
+                for link in quiet["metrics"]["links"]
+                if "h2" in (link["a"], link["b"])
+            ],
+            [0],
+        )
+        del options["network"]["routes"]["r2=10.0.1.0/24"]
+        self.assertEqual(packets("r1-r2", False), [(*request, 63)])
+        self.assertEqual(packets("h1-r1", False), [(*request, 64)])
+        options.update(source="r1", destination="h2")
+        self.assertEqual(
+            packets("r1-r2"),
+            [("10.0.12.1", "10.0.2.2", 64), ("10.0.2.2", "10.0.12.1", 63)],
+        )
+
+    @unittest.skipUnless(executable(), "build the release binary as a regular user")
+    def test_single_cable_router_pair_without_hosts(self):
+        options = self.routed_design()
+        options.update(
+            nodes=["r1", "r2"],
+            source="r1",
+            destination="10.0.12.2",
+            links=options["links"][1:2],
+            addresses={},
+            network={
+                "interfaces": {"r1.7": "10.0.12.1/30", "r2.4": "10.0.12.2/30"},
+                "tap": "r1-r2",
+            },
+        )
+        result = experiment(options)
+        self.assertTrue(result["ok"], result["output"])
+        self.assertEqual(
+            [p["ttl"] for p in result["decode"]["packets"] if p["protocol"] == "ICMP"],
+            [64, 64],
+        )
+        options["links"][0]["up"] = False
+        result = experiment(options)
+        self.assertFalse(result["ok"])
+        self.assertIn("timeout", result["output"])
+        self.assertTrue(result["capture_empty"])
+
     @unittest.skipUnless(executable(), "build the release binary as a regular user")
     def test_transit_capture_and_return_route_control(self):
         options = self.routed_design()

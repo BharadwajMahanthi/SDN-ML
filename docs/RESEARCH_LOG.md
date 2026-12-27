@@ -1211,3 +1211,114 @@ at 320, 390, 540, 541, 679, 680, 720, 721, 770, 801, 820, 821, 940,
 not every possible user layout. Other OS/browser pairs, physical
 forwarding, hardware capture, fuzz campaigns on the new inputs, mutation,
 load and soak on the new paths are NOT_RUN.
+
+### NETLAB-ROUTERS · Device ping and three-router troubleshooting · 2026-12-27
+
+Starting from 93ff6e9 after e12666b, the CLI parsed both ping operands
+as device names and required two hosts. The local IP branch in
+`netlab/src/routing.rs` dropped even echo requests. The new workflow
+test (`cargo test --locked --all-features router_echo_uses -- --nocapture`
+in `development/infra/local/netlab`) exited 101 against that implementation.
+The first gateway address was rejected with "expected hN, sN or rN".
+Extend the existing ADR-068 routing, ARP and capture paths with smoltcp
+echo handling. Only assigned lab addresses are eligible.
+
+**Implementation and controls.** The native lab now admits a pair of
+routers as endpoints. Host-only actions still require two hosts.
+Router-sourced and local echo share smoltcp formatting, lookup, ARP,
+Ethernet admission, link state and capture with transit traffic.
+The checks reject external targets, incorrect peer, local address,
+identifier, sequence, body or checksum, and replies after command reset.
+The negative and positive cases live in `netlab/tests/workflows.rs`,
+`netlab/src/routing.rs` and `console/test_studio.py`.
+
+The first expanded `python3 -B -m unittest discover -q` run exited 1.
+The host successfully pinged r2's far interface in 9 virtual ms. The
+r2–h2 link admitted zero frames because the request terminated at r2.
+The CLI refused to publish an empty capture, so the GUI labelled the
+traffic failed. Added explicit `--capture-if-traffic` for the GUI.
+The CLI remains strict by default. The regression checks zero admissions,
+the quiet-tap signal and no file or decode. With the only link down,
+the tap remains quiet and the ping still fails. On the direct h1–r1–r2–h2
+fixture, `test_router_echo_on_both_sides_of_transit_and_missing_return`
+checks request/reply TTL 64/63 on h1–r1 and 63/64 on r1–r2 for
+10.0.1.2 → 10.0.2.1. Removing r2's return route leaves just the request
+on each. The router source for an r1 → h2 ping is 10.0.12.1.
+
+**VERIFIED in native userspace on this Mac.** In `development/infra/local/netlab`,
+`cargo test --all-features --locked -q` exited 0 (7 + 1 + 4 + 15 = 27).
+`cargo clippy --all-features --all-targets --locked -- -D warnings` and
+`cargo build --release --locked --features live` exited 0. In the sibling
+console directory, `node --test studio.test.cjs terminal.test.cjs` ran 21
+and `python3 -B -m unittest discover -q` ran 24, both exit 0. Prettier
+check on the changed JS, CJS and CSS and Ruff format/check on the
+changed Python files exited 0.
+
+In the browser, start Blank, add two routers, choose r1 Gi0/8 and r2
+Gi0/3 in Link, configure 10.0.12.1/30 and 10.0.12.2 255.255.255.252
+respectively. Save r1 by button and r2 with `write memory`. The r2 ping
+to 10.0.12.1 delivered in 5 virtual ms. The CLI one-cable command in
+the Netlab README reproduced 5 virtual ms (exit 0). After export,
+switching designs and opening the JSON restored both bindings and
+`show startup-config` on r1 showed Gi0/8 with 10.0.12.1/30.
+
+For the **Three routers** preset in `console/studio.js`, the first
+h1 → h2 ping took 25 virtual ms. Following the console README to remove
+r2's 10.0.1.0/24 route showed the last h2 receive at 18 virtual ms and
+r2 no-route at 21 virtual ms, then a 2000 virtual ms timeout. Reloading
+r2 restored 25 virtual ms delivery. A fresh r1 ping to r3 at 10.0.2.1
+took 9 virtual ms. The r2–r3 inspector showed two ARP and two ICMP
+frames with the IP pair 10.0.12.1 and 10.0.2.1 in both directions.
+Saved all seven startup configs, exported JSON and opened it from Blank.
+On r2 both routes and ports appeared in startup. Ping every pair gave
+2/2 replies in 25 + 13 = 38 virtual ms. Each of six links admitted six
+frames and dropped zero. Only project settings are persisted.
+
+Native reproduction of that topology from the Netlab directory:
+
+```sh
+target/release/annulon-netlab \
+  --topo links,h1-s1,s1-r1,r1-r2,r2-r3,r3-s2,s2-h2 \
+  --port r1-s1=1 \
+  --port r1-r2=7 \
+  --port r2-r1=4 \
+  --port r2-r3=8 \
+  --port r3-r2=4 \
+  --port r3-s2=1 \
+  --access h1=10 \
+  --access s1-r1=10 \
+  --access s2-r3=20 \
+  --access h2=20 \
+  --address h1=10.0.1.2/24 \
+  --address h2=10.0.2.2/24 \
+  --gateway h1=10.0.1.1 \
+  --gateway h2=10.0.2.1 \
+  --interface r1.1=10.0.1.1/24 \
+  --interface r1.7=10.0.12.1/30 \
+  --interface r2.4=10.0.12.2/30 \
+  --interface r2.8=10.0.23.1/30 \
+  --interface r3.4=10.0.23.2/30 \
+  --interface r3.1=10.0.2.1/24 \
+  --route r1=0.0.0.0/0,10.0.12.2 \
+  --route r2=10.0.1.0/24,10.0.12.1 \
+  --route r2=10.0.2.0/24,10.0.23.2 \
+  --route r3=0.0.0.0/0,10.0.23.1 \
+  --run 'show interfaces' --run pingall --run 'r1 ping 10.0.2.1' \
+  --run 'r3 ping h1' --run 'h1 tcp h2' --run 'h2 udp h1'
+```
+
+Exit 0. Pingall matched the browser. With neighbors already learned,
+the remaining tests took 5, 9, 59 (65,536 TCP bytes) and 7 virtual ms
+in order. Removing `--route r2=10.0.1.0/24,10.0.12.1` and replacing the
+run options with `--run 'h1 ping h2'` gave exit 1 and 2000 virtual ms.
+
+On short vertical links port labels sometimes disappeared beside VLAN
+labels. Changed placement to try the sides of the cable. With the
+three-router preset at 780 CSS px height and widths 1280, 1024, 768,
+390 and 320 CSS px, document scroll width equaled client width and
+pairwise intersections among visible SVG text rectangles were zero.
+Visible endpoint labels were 12, 12, 10, 0 and 0 respectively (6 links × 2
+ends = 12 possible). Compact mode deliberately omits labels. The link
+inspector retains the names. NOT_RUN on Windows or Linux for this
+revision, on physical equipment or with vendor firmware. No claims
+about physical packet delivery, dynamic routing or security enforcement.

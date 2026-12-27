@@ -15,6 +15,29 @@ test("placement avoids an occupied node and stays on the diagram", () => {
   assert.deepEqual(placement(nodes, 210, 108, "s1"), { x: 210, y: 108 });
   assert.equal(placement(nodes, 250, 158), null);
 });
+
+test("three-router traffic choices survive save and exclude local interfaces and non-ICMP router flows", () => {
+  const { preset, readDesign, endpointsFor } = require("./studio.js"),
+    term = require("./terminal.js");
+  const before = preset("backbone");
+  for (const n of before.nodes)
+    term.execute(n, "write memory", { graph: before, edit: (f) => f() });
+  const graph = readDesign(JSON.stringify(before));
+  assert.ok(graph.nodes.every((n) => n.startup));
+  assert.deepEqual(term.network(graph, null), term.network(before, null));
+  const { sources, destinations } = endpointsFor(graph, "ping", "r2");
+  assert.deepEqual(sources.sort(), ["h1", "h2", "r1", "r2", "r3"]);
+  assert.deepEqual(destinations.map(([key]) => key).sort(), [
+    "10.0.1.1",
+    "10.0.12.1",
+    "10.0.2.1",
+    "10.0.23.2",
+    "h1",
+    "h2",
+  ]);
+  for (const mode of ["pingall", "demo", "tcp", "udp"])
+    assert.deepEqual(endpointsFor(graph, mode, "r2").sources, ["h1", "h2"]);
+});
 test("crowded imports retain all 64 devices with separate hit targets", () => {
   const nodes = Array.from({ length: 64 }, (_, i) => ({
     id: (i < 32 ? "h" : "s") + (1 + (i % 32)),
@@ -59,6 +82,26 @@ test("narrow VLAN badges retain both labels on the same switch fan-out", () => {
   );
   assert.ok(spots.every(Boolean));
   assert.ok(Math.abs(spots[0].y - spots[1].y) > 33);
+});
+test("vertical uplinks leave room for both port names beside the cable", () => {
+  const { portPosition, badgePosition } = require("./studio.js");
+  for (const x of [126, 674]) {
+    const a = { x, y: 84 },
+      b = { x, y: 218 };
+    const used = [a, b].flatMap(({ x, y }) => [
+      { x, y, w: 76, h: 56 },
+      { x, y: y - 42, w: 34, h: 20 },
+    ]);
+    assert.ok(badgePosition(used, a, b, 76, 26));
+    for (const [n, peer] of [
+      [a, b],
+      [b, a],
+    ]) {
+      const spot = portPosition(used, n, peer, "Gi0/2", 15);
+      assert.ok(spot && Math.abs(spot.x - x) > 30);
+    }
+    assert.equal(used.length, 7);
+  }
 });
 test("undo and redo preserve the selected tap only when that link exists", () => {
   const { availableTap } = require("./studio.js");

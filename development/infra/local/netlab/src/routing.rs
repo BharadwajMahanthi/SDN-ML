@@ -3,12 +3,15 @@
 use crate::{
     host::{Host, validated_cidr},
     topology::{Bindings, Node, Topology},
+    traffic::Probe,
     vlan::{Vid, vlan},
 };
 use anyhow::{Context, Result, ensure};
+use smoltcp::phy::ChecksumCapabilities;
 use smoltcp::wire::{
     ArpOperation, ArpPacket, ArpRepr, EthernetAddress as Mac, EthernetFrame, EthernetProtocol,
-    IpAddress, IpCidr, Ipv4Address as Ip, Ipv4Cidr, Ipv4Packet,
+    Icmpv4Packet, Icmpv4Repr, IpAddress, IpCidr, IpProtocol, Ipv4Address as Ip, Ipv4Cidr,
+    Ipv4Packet, Ipv4Repr,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -68,6 +71,18 @@ struct Route {
 }
 
 type Neighbor = (Node, Vid, Ip);
+struct QueuedFrame {
+    data: Vec<u8>,
+    reason: &'static str,
+}
+
+// Only one command runs at a time. An unrelated echo cannot finish a probe.
+struct RouterPing {
+    node: Node,
+    local: Ip,
+    probe: Probe,
+    received: bool,
+}
 #[derive(Default)]
 pub struct Routing {
     interfaces: BTreeMap<(Node, Vid), Interface>,
@@ -76,7 +91,8 @@ pub struct Routing {
     gateways: BTreeMap<Node, Ip>,
     learned: BTreeMap<Neighbor, Mac>,
     // One first packet per unresolved next hop. A new command cannot release an old packet.
-    pending: BTreeMap<Neighbor, Vec<u8>>,
+    pending: BTreeMap<Neighbor, QueuedFrame>,
+    ping: Option<RouterPing>,
 }
 
 impl Routing {
@@ -250,6 +266,72 @@ impl Routing {
 
     pub fn begin(&mut self) {
         self.pending.clear();
+        self.ping = None;
+    }
+
+    pub fn router_address(&self, ip: Ip) -> Option<Node> {
+        self.interfaces.iter().find_map(|(&(n, _), iface)| {
+            (matches!(n, Node::Router(_)) && iface.ip() == ip).then_some(n)
+        })
+    }
+
+    pub fn start_echo(&mut self, node: Node, probe: Probe) -> Option<Output> {
+        let (port, iface, via) = self.lookup(node, probe.peer)?;
+        let local = iface.ip();
+        self.ping = Some(RouterPing {
+            node,
+            local,
+            probe,
+            received: false,
+        });
+        let data = echo_frame(local, probe.peer, probe.request());
+        Some(self.transmit((node, port, via), data, "echo-request"))
+    }
+
+    pub fn echo_received(&self) -> bool {
+        self.ping.as_ref().is_some_and(|p| p.received)
+    }
+
+    fn local_echo(&mut self, node: Node, ingress: Vid, ip: &Ipv4Packet<&[u8]>) -> Output {
+        let drop = |why| Output::new(ingress, why, None);
+        if ip.next_header() != IpProtocol::Icmp || ip.more_frags() || ip.frag_offset() != 0 {
+            return drop("local-destination");
+        }
+        let Ok(packet) = Icmpv4Packet::new_checked(ip.payload()) else {
+            return drop("invalid-icmp");
+        };
+        let Ok(echo) = Icmpv4Repr::parse(&packet, &ChecksumCapabilities::default()) else {
+            return drop("invalid-icmp");
+        };
+        let source = ip.src_addr();
+        if let Icmpv4Repr::EchoRequest {
+            ident,
+            seq_no,
+            data,
+        } = echo
+        {
+            // Return from the exact address queried, even if the route back
+            // uses another port. Never shortcut the lookup using ingress MACs.
+            let Some((port, _, via)) = self.lookup(node, source) else {
+                return drop("no-route");
+            };
+            let reply = Icmpv4Repr::EchoReply {
+                ident,
+                seq_no,
+                data,
+            };
+            let data = echo_frame(ip.dst_addr(), source, reply);
+            return self.transmit((node, port, via), data, "echo-reply");
+        }
+        if let Some(ping) = &mut self.ping
+            && ping.node == node
+            && ping.local == ip.dst_addr()
+            && ping.probe.matches(source, echo)
+        {
+            ping.received = true;
+            return drop("echo-received");
+        }
+        drop("local-destination")
     }
     pub fn can_send(&self, n: Node, host: &Host, dest: IpAddress) -> bool {
         host.interface.ip_addrs()[0].contains_addr(&dest) || self.gateways.contains_key(&n)
@@ -278,7 +360,13 @@ impl Routing {
 
     // A consumed frame is never also bridged. Broadcast ARP is offered to
     // the SVI and continues through the ordinary VLAN flood path.
-    pub fn receive(&mut self, sw: Node, vid: Vid, bytes: &[u8]) -> Result<(bool, Option<Output>)> {
+    pub fn receive(
+        &mut self,
+        sw: Node,
+        vid: Vid,
+        bytes: &[u8],
+        port_up: impl Fn(Vid) -> bool,
+    ) -> Result<(bool, Option<Output>)> {
         let Some(&local) = self.interfaces.get(&(sw, vid)) else {
             if matches!(sw, Node::Router(_)) {
                 return Ok((true, Some(Output::new(vid, "unconfigured-port", None))));
@@ -321,11 +409,11 @@ impl Routing {
             if mine
                 && dst == local.mac
                 && operation == ArpOperation::Reply
-                && let Some(mut data) = self.pending.remove(&key)
+                && let Some(QueuedFrame { mut data, reason }) = self.pending.remove(&key)
             {
                 self.learned.insert(key, mac);
                 EthernetFrame::new_unchecked(&mut data[..]).set_dst_addr(mac);
-                return Ok((true, Some(Output::new(vid, "routed", Some(data.into())))));
+                return Ok((true, Some(Output::new(vid, reason, Some(data.into())))));
             }
             return Ok((mine, None));
         }
@@ -340,17 +428,22 @@ impl Routing {
         if !ip.verify_checksum() {
             return drop("bad-checksum");
         }
+        let dest = ip.dst_addr();
+        if let Some((port, iface)) = self.connected(sw, dest)
+            && iface.ip() == dest
+        {
+            if !matches!(sw, Node::Router(_)) {
+                return drop("local-destination");
+            }
+            if !port_up(port) {
+                return Ok((true, Some(Output::new(port, "link-down", None))));
+            }
+            return Ok((true, Some(self.local_echo(sw, vid, &ip))));
+        }
         if ip.hop_limit() <= 1 {
             return drop("ttl-expired");
         }
-        let dest = ip.dst_addr();
-        if self
-            .connected(sw, dest)
-            .is_some_and(|(_, iface)| iface.ip() == dest)
-        {
-            return drop("local-destination");
-        }
-        let Some((out, iface, next_hop)) = self.lookup(sw, dest) else {
+        let Some((out, _, next_hop)) = self.lookup(sw, dest) else {
             return drop(if matches!(sw, Node::Router(_)) {
                 "no-route"
             } else {
@@ -362,18 +455,130 @@ impl Routing {
         }
         let mut data = bytes.to_vec();
         let mut ethernet = EthernetFrame::new_unchecked(&mut data[..]);
-        ethernet.set_src_addr(iface.mac);
         let mut packet = Ipv4Packet::new_unchecked(ethernet.payload_mut());
         packet.set_hop_limit(ip.hop_limit() - 1);
         packet.fill_checksum();
-        let key = (sw, out, next_hop);
-        let output = if let Some(&mac) = self.learned.get(&key) {
+        Ok((
+            true,
+            Some(self.transmit((sw, out, next_hop), data, "routed")),
+        ))
+    }
+
+    fn transmit(&mut self, key: Neighbor, mut data: Vec<u8>, reason: &'static str) -> Output {
+        let (node, out, next_hop) = key;
+        let iface = self.interfaces[&(node, out)];
+        let mut ethernet = EthernetFrame::new_unchecked(&mut data[..]);
+        ethernet.set_src_addr(iface.mac);
+        if let Some(&mac) = self.learned.get(&key) {
             ethernet.set_dst_addr(mac);
-            Output::new(out, "routed", Some(data.into()))
+            Output::new(out, reason, Some(data.into()))
         } else {
-            self.pending.entry(key).or_insert(data);
+            self.pending
+                .entry(key)
+                .or_insert(QueuedFrame { data, reason });
             Output::new(out, "resolve-next-hop", Some(iface.arp(next_hop, None)))
+        }
+    }
+}
+
+fn echo_frame(src_addr: Ip, dst_addr: Ip, echo: Icmpv4Repr<'_>) -> Vec<u8> {
+    let checksums = ChecksumCapabilities::default();
+    let header = Ipv4Repr {
+        src_addr,
+        dst_addr,
+        next_header: IpProtocol::Icmp,
+        payload_len: echo.buffer_len(),
+        hop_limit: 64, // same initial TTL as lab hosts
+    };
+    let mut data =
+        vec![0; EthernetFrame::<&[u8]>::buffer_len(header.buffer_len() + header.payload_len)];
+    let mut frame = EthernetFrame::new_unchecked(&mut data[..]);
+    frame.set_ethertype(EthernetProtocol::Ipv4);
+    let mut ip = Ipv4Packet::new_unchecked(frame.payload_mut());
+    header.emit(&mut ip, &checksums);
+    echo.emit(
+        &mut Icmpv4Packet::new_unchecked(ip.payload_mut()),
+        &checksums,
+    );
+    data
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_an_intact_matching_reply_completes_the_current_router_ping() {
+        let mut routing = Routing::default();
+        let node = Node::Router(1);
+        let local = Ip::new(10, 0, 12, 1);
+        let peer = Ip::new(10, 0, 12, 2);
+        routing
+            .add_interface(node, 7, validated_cidr("10.0.12.1/30").unwrap(), 2, 1)
+            .unwrap();
+        let probe = Probe::new(peer, 10);
+        let Icmpv4Repr::EchoRequest {
+            ident,
+            seq_no,
+            data,
+        } = probe.request()
+        else {
+            unreachable!()
         };
-        Ok((true, Some(output)))
+        let reply = Icmpv4Repr::EchoReply {
+            ident,
+            seq_no,
+            data,
+        };
+        let frame = echo_frame(peer, local, reply);
+        let offer = |routing: &mut Routing, bytes: &[u8]| {
+            let ethernet = EthernetFrame::new_checked(bytes).unwrap();
+            let ip = Ipv4Packet::new_checked(ethernet.payload()).unwrap();
+            routing.local_echo(node, 7, &ip).reason
+        };
+        routing.start_echo(node, probe).unwrap();
+        let mut damaged = frame.clone();
+        *damaged.last_mut().unwrap() ^= 1;
+        assert_eq!(offer(&mut routing, &damaged), "invalid-icmp");
+        let other = Ip::new(10, 0, 1, 1);
+        for mismatch in [
+            echo_frame(other, local, reply),
+            echo_frame(peer, other, reply),
+            echo_frame(
+                peer,
+                local,
+                Icmpv4Repr::EchoReply {
+                    ident: ident + 1,
+                    seq_no,
+                    data,
+                },
+            ),
+            echo_frame(
+                peer,
+                local,
+                Icmpv4Repr::EchoReply {
+                    ident,
+                    seq_no: seq_no + 1,
+                    data,
+                },
+            ),
+            echo_frame(
+                peer,
+                local,
+                Icmpv4Repr::EchoReply {
+                    ident,
+                    seq_no,
+                    data: b"other",
+                },
+            ),
+        ] {
+            assert_eq!(offer(&mut routing, &mismatch), "local-destination");
+            assert!(!routing.echo_received());
+        }
+        assert_eq!(offer(&mut routing, &frame), "echo-received");
+        assert!(routing.echo_received());
+        routing.begin();
+        assert_eq!(offer(&mut routing, &frame), "local-destination");
+        assert!(!routing.echo_received());
     }
 }

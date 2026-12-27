@@ -19,7 +19,7 @@ use topology::{Topology, edge, parse_edge};
 use traffic::{DEFAULT_TRANSFER, Flow, FlowError};
 
 const HELP: &str = "nodes | net | links | stats | forwarding | show interfaces | show vlan brief | show ip route | pingall | demo | exit
-h1 ping h2 | h1 udp h2 | h1 tcp h2 [bytes]
+h1 ping h2 | r1 ping h2 | h1 ping <lab IPv4> | h1 udp h2 | h1 tcp h2 [bytes]
 link h1 s1 up|down | delay h1 s1 <1..10 ms> | rate h1 s1 <1..1000 Mbps>";
 
 #[derive(Parser)]
@@ -67,6 +67,9 @@ struct Options {
     /// Write a new PCAP of host transmissions, or use --tap to observe one link.
     #[arg(long)]
     capture: Option<PathBuf>,
+    /// Report a quiet capture point separately from the traffic outcome. No empty file.
+    #[arg(long, requires = "capture")]
+    capture_if_traffic: bool,
     /// Observe only frames admitted onto this link in either direction, e.g. s1-s2.
     #[arg(long, requires = "capture")]
     tap: Option<String>,
@@ -144,7 +147,11 @@ fn main() -> Result<()> {
         }
     }
     if let Some(capture) = lab.capture {
-        capture.finish()?;
+        if args.capture_if_traffic && capture.is_empty() {
+            println!("No frames at capture point. No file saved.");
+        } else {
+            capture.finish()?;
+        }
     }
     ensure!(success, "one or more traffic checks timed out");
     Ok(())
@@ -195,7 +202,7 @@ fn command(lab: &mut Lab, line: &str) -> Result<bool> {
             lab.link(edge(a.parse()?, b.parse()?))?.mbps = Some(mbps);
             println!("{a}-{b} {mbps} Mbps");
         }
-        [a, "ping", b] => return lab.exchange(a.parse()?, b.parse()?, Flow::Ping),
+        [a, "ping", b] => return lab.ping_target(a.parse()?, b),
         [a, "udp", b] => return lab.exchange(a.parse()?, b.parse()?, Flow::Datagram),
         [a, "tcp", b] => {
             return lab.exchange(a.parse()?, b.parse()?, Flow::Stream(DEFAULT_TRANSFER));
@@ -204,6 +211,7 @@ fn command(lab: &mut Lab, line: &str) -> Result<bool> {
             return lab.exchange(a.parse()?, b.parse()?, Flow::Stream(size.parse()?));
         }
         ["pingall"] => {
+            ensure!(lab.hosts.len() >= 2, "pingall requires at least two hosts");
             let hosts: Vec<_> = lab.hosts.keys().copied().collect();
             let (mut sent, mut received) = (0, 0);
             for &a in &hosts {
@@ -240,6 +248,7 @@ fn links(lab: &Lab) {
 }
 
 fn demo(lab: &mut Lab) -> Result<bool> {
+    ensure!(lab.hosts.len() >= 2, "demo requires at least two hosts");
     let a = *lab.hosts.keys().next().unwrap();
     let b = *lab.hosts.keys().next_back().unwrap();
     let pair = lab.attachment(b);

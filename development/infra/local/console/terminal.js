@@ -254,17 +254,26 @@ const nodeConsole = (() => {
     }
     return { trunks };
   }
+  // A detached address stays in the project, but is not a traffic endpoint.
+  function routerPorts(graph) {
+    return graph.nodes
+      .filter((n) => n.id[0] === "r")
+      .flatMap((n) => {
+        const { interfaces } = routerSettings(n);
+        return localLinks(graph, n.id).flatMap((e) => {
+          const port = e.ports[n.id],
+            cidr = interfaces[port];
+          return cidr ? [{ id: n.id, port, cidr, ip: cidr.split("/")[0] }] : [];
+        });
+      });
+  }
   function network(graph, tap) {
     const result = { access: {}, trunks: {}, svis: {}, gateways: {}, tap };
+    for (const { id, port, cidr } of routerPorts(graph))
+      (result.interfaces ??= {})[id + "." + port] = cidr;
     for (const n of graph.nodes) {
       const config = deviceSettings(n);
       if (n.id[0] === "r") {
-        const attached = new Set(
-          localLinks(graph, n.id).map((e) => e.ports[n.id]),
-        );
-        for (const [p, ip] of Object.entries(config.interfaces)) {
-          if (attached.has(+p)) (result.interfaces ??= {})[n.id + "." + p] = ip;
-        }
         for (const [prefix, via] of Object.entries(config.routes))
           (result.routes ??= {})[n.id + "=" + prefix] = via;
       }
@@ -490,7 +499,7 @@ const nodeConsole = (() => {
         host
           ? "ping <host or IP> | udp <host> [port] | tcp <host> [port]"
           : router
-            ? "show ip route"
+            ? "show ip route | ping <host or interface IP>"
             : "show mac address-table | show vlan brief | show interfaces trunk | show ip route",
         "configure terminal | hostname <name>",
         host
@@ -615,7 +624,10 @@ const nodeConsole = (() => {
       state.port = null;
       return "Changes apply on the next run.";
     }
-    if (host && /^(ping|tcp|udp) /.test(cmd)) {
+    if (
+      (host && /^(ping|tcp|udp) /.test(cmd)) ||
+      (router && cmd.startsWith("ping "))
+    ) {
       const [, dest, custom] = args,
         kind = args[0].toLowerCase();
       if (
@@ -630,6 +642,18 @@ const nodeConsole = (() => {
           x.id[0] === "h" &&
           (x.id === dest || x.name === dest || ipOf(x) === dest),
       );
+      if (kind === "ping") {
+        const interfaces = routerPorts(graph);
+        if (router && !interfaces.some((p) => p.id === id))
+          throw Error("Connect and address a router interface first.");
+        const matches = interfaces.filter((p) => p.ip === dest);
+        if (matches.length + Number(!!target) > 1)
+          throw Error("Duplicate IPv4 address.");
+        const port = matches[0];
+        if ((!target && !port) || (target || port).id === id)
+          throw Error("Choose another lab host or a router interface IP.");
+        return traffic(kind, id, target?.id ?? port.ip);
+      }
       if (!target || target.id === id)
         throw Error("Choose another host in this topology.");
       return traffic(kind, id, target.id, custom ? +custom : undefined);
@@ -787,6 +811,7 @@ const nodeConsole = (() => {
   }
   return {
     address,
+    routerPorts,
     validId,
     savedSettings,
     attach,

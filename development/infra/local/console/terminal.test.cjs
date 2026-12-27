@@ -133,7 +133,11 @@ function routed() {
   let graph = preset("routers");
   const device = (id) => graph.nodes.find((n) => n.id === id);
   const send = (id, text) =>
-    term.execute(device(id), text, { graph, edit: (f) => f() });
+    term.execute(device(id), text, {
+      graph,
+      edit: (f) => f(),
+      traffic: (...a) => a,
+    });
   const open = () => {
     term.reset();
     graph = readDesign(JSON.stringify(graph));
@@ -147,6 +151,25 @@ function routed() {
     },
   };
 }
+test("ping resolves connected router addresses only and never exposes a system command", () => {
+  const { send, graph } = routed();
+  assert.deepEqual(send("h1", "ping 10.0.2.1"), ["ping", "h1", "10.0.2.1"]);
+  assert.deepEqual(send("r1", "ping 10.0.2.2"), ["ping", "r1", "h2"]);
+  assert.deepEqual(send("r1", "ping 10.0.12.2"), ["ping", "r1", "10.0.12.2"]);
+  for (const command of [
+    "ping 10.0.1.1",
+    "ping r2",
+    "ping 127.0.0.1",
+    "ping 10.0.2.1 80",
+    "tcp h1",
+    "udp h2",
+  ])
+    assert.throws(() => send("r1", command));
+  assert.throws(() => send("s1", "ping h2"));
+  graph.links.pop();
+  assert.throws(() => send("r1", "ping 10.0.12.2"));
+  assert.equal(term.network(graph, null).interfaces["r2.4"], undefined);
+});
 test("numbered routers retain their own modes and independently saved startup after reopening", () => {
   const lab = routed(),
     { send, open, device } = lab;
