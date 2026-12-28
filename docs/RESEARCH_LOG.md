@@ -2247,3 +2247,55 @@ From development/infra/local/console, python3 -B -m unittest discover -q
 --check on the four changed Python files exited 0. NOT_RUN on a physical
 second client, a real gateway change, native Linux or Windows. The view
 cannot determine which devices belong to the owner or enforce on them.
+
+### NETLAB-WIFI-SCOPE · 2026-12-28 · What one Wi-Fi station can know
+
+**Question.** Can one Mac account for every client of its existing Wi-Fi
+network with no router access, no client installations and no traffic to
+other devices? Claude Code independently reviewed the question with tools
+disabled. It received the constraints only. Its answer is a design review.
+The following results come from the Mac.
+
+**VERIFIED on this Mac at 2efd247.** Using /usr/bin/swift with CoreWLAN,
+enumerate CWWiFiClient.shared().interfaces() and check powerOn() and
+interfaceMode(). One radio was powered on in station mode. Compare that
+interface name in memory to the observed router_identity interface in
+network_view.network_snapshot(local_report=True). It matched. The same
+interface and gateway address had a workstation peer with role router and
+source lease. This establishes the Mac's path to a gateway. A gateway and a
+Wi-Fi access point can be separate devices.
+
+From the project root, python3 -B development/infra/local/console --json
+network exited 0 with and without --local-report. The first read did not
+load the published inventory. Both found one lease-supported gateway.
+
+Set PYTHONPATH to development/infra/local/console. Call network_snapshot
+with local_report=True at monotonic offsets 3 × i seconds, i from 0 to 20.
+The 20 intervals span 60 seconds. Including the last read, elapsed time
+was 60.2 s. Round 1000 × (end − start) for each read in monotonic seconds.
+The median of 21 reads was 224 ms and the maximum was 431 ms. Each had
+zero issues, workstation observed, local_site reported, one gateway and
+zero other workstation peers. Each cache had 16 rows, 15 local and one
+unresolved, leaving zero usable rows. Counts only were retained. Repeated
+reads of the same tables are correlated and cannot estimate client coverage.
+
+**Conclusion.** A quiet phone can be associated without changing any of
+these inputs. A visible neighbor may be wired. Two networks with different
+Wi-Fi memberships can therefore yield identical workstation evidence.
+Completeness is unidentifiable from those inputs. A longer window does
+not resolve this. Whether this particular network isolates clients, the
+ground-truth association count and the identity of other clients are NOT_RUN.
+
+**Alternatives.** Keep automatic local observations. Bonjour describes
+advertised services only. For actual Wi-Fi membership, a read-only feed
+from the operator covering each access point could preserve a single
+Annulon installation without sharing router passwords. No such feed is
+configured. Require freshness, active status, coverage and AP identity
+before reporting a total. The current switch collector has no wireless
+reader (docs/DISCOVERY.md, line 167). No probes, device login, packet
+capture, wireless reconfiguration or client installations were performed.
+
+References include [Apple's station and access point modes](https://developer.apple.com/documentation/corewlan/cwinterfacemode),
+[Bonjour services](https://developer.apple.com/bonjour/index.html),
+[Cisco's documented isolation behavior](https://documentation.meraki.com/Wireless/Operate_and_Maintain/How_Tos/Firewall_and_Traffic_Shaping/Wireless_Client_Isolation)
+and the [Broadband Forum associated-device table](https://usp-data-models.broadband-forum.org/tr-181-2-14-0-usp.html).

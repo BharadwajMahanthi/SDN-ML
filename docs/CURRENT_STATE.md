@@ -2603,3 +2603,11 @@ while its binding remains comparable. Changes prompt review only.
 Windows and Linux prefix handling was tested with fixtures. Native runs
 on those platforms, a physical gateway change and coverage of quiet or
 isolated equipment are NOT_RUN. See the console README and research log.
+
+**NETLAB-WIFI-SCOPE · 2026-12-28.** VERIFIED on the Mac using Core WLAN.
+Its active Wi-Fi interface was a station and matched the confirmed gateway
+interface. Across 21 OS samples over 60.2 seconds there was one gateway
+and no other local peer evidence. The Wi-Fi client total remains unknown.
+Membership would require evidence from the access point or its operator.
+No router credentials or per-device software were used. See the research
+log for the observations, counterexample and limits of that conclusion.
