@@ -90,6 +90,12 @@ chassis** or `net.equip(edge, chassis="s24")` in a Python design. A smaller
 chassis must accommodate the cables and configuration, including startup.
 Additional router ports start shut in the interactive editor.
 
+On a GPU-capable device, apply the platform and PSU settings, then select
+**Fits the current chassis and power budget**. Each candidate is checked
+against the first empty bay using the same checks that run on installation.
+The filter includes the power of all installed boards. Clear the filter
+to inspect incompatible boards and see their specific installation errors.
+
 On a switch, open **Config → VLAN interfaces** to assign or remove a VLAN
 gateway and enable IP routing. Assign access or trunk VLANs on the physical
 ports separately. **Expand device** shows a scrollable port list beside the

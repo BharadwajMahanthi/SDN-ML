@@ -82,6 +82,12 @@ def verify(browser, url):
     page.click(".device-library [data-do=gpu]")
     count = page.locator(".part-list button").count()
     assert count > 0
+    page.check("#fits-bay")
+    assert 0 < page.locator(".part-list button:visible").count() < count
+    assert (
+        page.locator('.part-list button:visible:not([data-fits="true"])').count() == 0
+    )
+    page.uncheck("#fits-bay")
     layout("GPU")
     page.click("[data-do=expand]")
     layout("expanded")
@@ -102,8 +108,15 @@ def verify(browser, url):
     page.click("[data-set=restore]")
     page.wait_for_selector("[data-set=unsvi]")
     layout("config")
+    page.reload()
+    page.select_option("#layout", "routers")
+    page.wait_for_selector(".traffic #src")
+    layout("routed traffic")
+    for width in (320, 768, 1440):
+        page.set_viewport_size({"width": width, "height": 800})
+        assert page.locator("#src").evaluate("s=>s.clientWidth") >= 200
     assert not errors, errors[:12]
-    print(f"{len(SIZES)} sizes × 4 panels, {count} GPU entries, switch restore OK")
+    print(f"{len(SIZES)} sizes × 5 panels, {count} GPU entries, switch restore OK")
 
 
 def main():
@@ -117,7 +130,8 @@ def main():
             with sync_playwright() as driver:
                 engine = "chromium" if args.browser == "chrome" else args.browser
                 browser = getattr(driver, engine).launch(
-                    channel="chrome" if args.browser == "chrome" else None, timeout=15000
+                    channel="chrome" if args.browser == "chrome" else None,
+                    timeout=15000,
                 )
                 try:
                     verify(browser, f"http://127.0.0.1:{http.server_port}/#lab")

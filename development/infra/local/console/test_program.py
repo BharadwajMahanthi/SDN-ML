@@ -161,6 +161,47 @@ class Declarations(unittest.TestCase):
 
 @unittest.skipUnless(executable(), "requires native release binary")
 class Program(unittest.TestCase):
+    def test_chassis_forward_across_vlans_or_two_routers_and_recover(self):
+        for routed in (False, True):
+            with self.subTest(routed=routed):
+                net = Network()
+                a = net.add_host("workstation", ip="10.1.0.20/24", gateway="10.1.0.1")
+                b = net.add_host("compute", ip="10.2.0.20/24", gateway="10.2.0.1")
+                net.equip(a, profile="laptop")
+                net.equip(b, profile="gpu", gpu="l4", cards=1)
+                s = net.add_switch("distribution")
+                net.equip(s, chassis="s24")
+                net.add_link(a, s, port2=24, vlan=10)
+                if routed:
+                    t = net.add_switch("access")
+                    net.equip(t, chassis="s8")
+                    net.add_link(b, t, port2=8, vlan=20)
+                    west, east = net.add_router("west"), net.add_router("east")
+                    net.equip(west, chassis="r2")
+                    net.equip(east, chassis="r4")
+                    net.add_link(s, west, port1=1, port2=1, vlan=10)
+                    net.add_link(t, east, port1=1, port2=1, vlan=20)
+                    net.add_link(west, east, port1=2, port2=4)
+                    net.interface(west, 1, "10.1.0.1/24")
+                    net.interface(east, 1, "10.2.0.1/24")
+                    net.interface(west, 2, "10.12.0.1/30")
+                    net.interface(east, 4, "10.12.0.2/30")
+                    net.route(west, "10.2.0.0/24", "10.12.0.2")
+                    net.route(east, "10.1.0.0/24", "10.12.0.1")
+                    cable = (west, east)
+                else:
+                    net.add_link(b, s, port2=2, vlan=20)
+                    net.interface(s, 10, "10.1.0.1/24")
+                    net.interface(s, 20, "10.2.0.1/24")
+                    cable = (s, a)
+                self.assertTrue(net.ping(a, b)["ok"])
+                net.set_link(*cable, False)
+                failed = net.ping(a, b)
+                self.assertFalse(failed["ok"])
+                self.assertIn("timeout", failed["output"])
+                net.set_link(*cable, True)
+                self.assertTrue(net.ping(a, b)["ok"])
+
     def test_network_chassis_survive_native_validation(self):
         design = build_network("""
 s=net.add_switch("edge")

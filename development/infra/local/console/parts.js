@@ -34,6 +34,7 @@ const partsPanel = ((hw) => {
       }).join("")}</div>
       <output role="status" id="part-message">Drag a board or choose one, then select a bay.</output>
       <label>GPU catalog · ${Object.keys(cards).length} built-in<input id="find-card" type="search" placeholder="Filter by name, memory or power" maxlength="64"></label>
+      <label class="checkline"><input type="checkbox" id="fits-bay">Fits the current chassis and power budget</label>
       <div class="part-list"></div>
       <details id="custom-board"><summary>Custom PCIe board</summary>
         <label>Board name<input id="board-name" maxlength="64"></label>
@@ -82,18 +83,32 @@ const partsPanel = ((hw) => {
         chassis: $("#platform").value,
         psu: $("#psu").valueAsNumber,
       }));
-    const search = $("#find-card");
+    const search = $("#find-card"),
+      fits = $("#fits-bay");
+    const free = Array.from({ length: hw.system(h).bays }, (_, i) => i).find(
+      (i) => h.boards[i] == null,
+    );
     function filter() {
       const q = search.value.trim().toLowerCase();
-      for (const b of buttons.keys())
-        b.hidden = !b.textContent.toLowerCase().includes(q);
-      msg.textContent = [...buttons.keys()].some((b) => !b.hidden)
-        ? "Choose a board to install."
-        : "No match. Enter a custom board below.";
+      let count = 0;
+      for (const b of buttons.keys()) {
+        b.hidden =
+          !b.textContent.toLowerCase().includes(q) ||
+          (fits.checked && b.dataset.fits !== "true");
+        if (!b.hidden) count++;
+      }
+      msg.textContent = count
+        ? `${count} shown · Select a board, then an empty bay.`
+        : fits.checked && free === undefined
+          ? "All bays occupied. Remove a board first."
+          : fits.checked
+            ? "No matching boards fit the applied settings."
+            : "No match. Enter a custom board below.";
       chosen = undefined;
       for (const b of buttons.keys()) b.setAttribute("aria-pressed", "false");
     }
     search.oninput = filter;
+    fits.onchange = filter;
     $("#select-board").onclick = () => {
       const custom = {
         name: $("#board-name").value.trim(),
@@ -108,6 +123,7 @@ const partsPanel = ((hw) => {
           draft.remove();
         }
         search.value = "";
+        fits.checked = false;
         filter();
         draft = option(custom);
         list.prepend(draft);
@@ -124,6 +140,16 @@ const partsPanel = ((hw) => {
       const p = hw.card(id);
       const b = document.createElement("button");
       const custom = typeof id !== "string";
+      // Every bay within a chassis shares the same limits. Use the actual
+      // installation validator, including the other boards already present.
+      if (free !== undefined) {
+        try {
+          hw.replaceBoard(h, free, id);
+          b.dataset.fits = "true";
+        } catch (error) {
+          b.title = error.message;
+        }
+      }
       b.innerHTML = `<b>${custom ? "Custom · " : ""}${esc(p.name)}</b><small>${modes[p.kind]} · ${p.gb} GB · ${p.watts} W${p.width ? " · " + p.width + " slot" + (p.width > 1 ? "s" : "") + " · " + p.length + " mm" : ""}${p.psu ? " · " + p.psu + " W PSU" : ""}</small>`;
       b.setAttribute("aria-pressed", "false");
       buttons.set(b, id);

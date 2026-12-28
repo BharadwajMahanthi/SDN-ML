@@ -2176,3 +2176,24 @@ applied the console changes to d5fdf89 after that claim was released.
   ../netlab/Cargo.toml` ran 20. All exited 0. These results cover simulated
   chassis, CLI and GUI behavior. Physical switching, other operating systems,
   soak, mutation of these UI changes and comprehensive IOS parity NOT_RUN.
+
+### NETLAB-ROUTER-FEED · follow-up after 446bfbd
+
+The clean checkout gate for 446bfbd reported merge eligible (5,483 executed
+in the full suite). A longer hostname in the routed editor then exposed a
+clipped From selector. Its one-quarter share of the row was too small.
+Stacked both fields in a narrow dock and shared space evenly elsewhere.
+Added a fit filter calling the actual GPU installation validator.
+`check_layout.py chrome` and `check_layout.py webkit` each exited 0 for
+19 viewport sizes × 5 panels = 95 combinations. A browser drag placed
+an R4 with four jacks. After selecting S24 port 24, setting access VLAN 10,
+adding its gateway and enabling routing, the CLI showed all four commands
+and the selected jack was still 24.
+
+The `Program.test_chassis_forward_across_vlans_or_two_routers_and_recover`
+designs were run through `Network.ping` from a laptop to a GPU server.
+The S24 path delivered in 9 virtual ms, timed out at 2,000 virtual ms with
+the laptop cable down, then delivered in 9 virtual ms. The S24–R2–R4–S8
+path measured 21, 2,000 and 21 virtual ms with the inter-router cable cut
+for the middle run. Loading the exported six-device project through Netlab
+and clicking Run once also gave 21 virtual ms. These are simulated times.

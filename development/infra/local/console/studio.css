@@ -988,13 +988,25 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
+.test-fields {
+  container: endpoints / inline-size;
+}
 .route {
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: end;
 }
 .route.routed {
-  grid-template-columns: minmax(60px, 1fr) auto minmax(0, 3fr);
   grid-column: 1/-1;
+}
+/* Keep long device names and routed destinations legible in the narrow dock. */
+@container endpoints (max-width: 510px) {
+  .test-fields .route {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .route > svg {
+    display: none;
+  }
 }
 .route svg {
   margin-bottom: 11px;

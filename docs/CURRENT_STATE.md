@@ -2584,3 +2584,8 @@ VLAN interface editor and startup restore were exercised in the local
 console. See [console instructions](../development/infra/local/console/README.md)
 and the research log. Device configurations are simulation inputs. Physical
 router management and full vendor firmware emulation remain NOT_RUN.
+
+The follow-up checks also cover the traffic form, filtering the GPU list by
+available power and physical fit, and two virtual paths through the new
+chassis. Both lost connectivity on a deliberate cable cut and recovered on
+reconnection. See `test_chassis_forward_across_vlans_or_two_routers_and_recover`.
