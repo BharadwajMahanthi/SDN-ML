@@ -20,6 +20,13 @@ def main() -> int:
         "--json", action="store_true", help="print projected data as JSON"
     )
     commands = parser.add_subparsers(required=True, dest="command")
+    publish = commands.add_parser(
+        "publish-local",
+        help="publish private workstation observations without probing devices",
+    )
+    publish.add_argument(
+        "--once", action="store_true", help="publish one snapshot and exit"
+    )
     commands.add_parser("status", help="list recorded verifier runs")
     commands.add_parser(
         "capabilities", help="list declared capabilities by reference profile"
@@ -65,6 +72,11 @@ def main() -> int:
     )
     for command in (web, network):
         command.add_argument(
+            "--local-report",
+            action="store_true",
+            help="read the separate workstation site.json",
+        )
+        command.add_argument(
             "--site-report",
             type=Path,
             help="read a local site report on each authorized network refresh",
@@ -84,6 +96,10 @@ def main() -> int:
         help="permit explicit header sampling only on this adapter with --enable-network",
     )
     args = parser.parse_args()
+    if args.command == "publish-local":
+        from local_inventory import publish
+
+        return publish(once=args.once)
     if args.command == "vpn":
         result = vpn_command(args.action, args.profile)
         print(json.dumps(result, indent=None if args.json else 2))
@@ -115,7 +131,7 @@ def main() -> int:
         print(json.dumps(site, indent=None if args.json else 2))
         return 0 if site["status"] == "reported" else 1
     if args.command == "network":
-        record = network_snapshot(args.site_report)
+        record = network_snapshot(args.site_report, local_report=args.local_report)
         print(json.dumps(record, indent=None if args.json else 2))
         return 1 if record["issues"] else 0
     root = next(
@@ -139,6 +155,8 @@ def main() -> int:
             parser.error("--observe-interface requires --enable-network")
         if args.site_report and not args.enable_network:
             parser.error("--site-report requires --enable-network")
+        if args.local_report and not args.enable_network:
+            parser.error("--local-report requires --enable-network")
         if args.transport and not args.observe_interface:
             parser.error("--transport requires --observe-interface")
         return serve(
@@ -150,6 +168,7 @@ def main() -> int:
             args.observe_interface,
             args.transport,
             args.site_report,
+            args.local_report,
         )
 
     data = snapshot(root, getattr(args, "report", None))

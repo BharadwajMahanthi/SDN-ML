@@ -1,9 +1,49 @@
-#site-map {
+#local-map:not(:empty),
+#site-map,
+#cache-counts:not(:empty) {
   padding: 12px 18px;
   overflow-wrap: anywhere;
   color: #afc3dc;
   font-size: 13px;
   border-bottom: 1px solid var(--line);
+}
+#local-map .local-route {
+  display: grid;
+  grid-template-columns: minmax(145px, 23%) minmax(0, 1fr);
+  align-items: center;
+  gap: 28px;
+  margin: 12px 0;
+}
+.local-peers {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr));
+  overflow: auto;
+  max-height: 200px;
+}
+.local-route .adapter {
+  position: relative;
+}
+.local-route .adapter:after {
+  position: absolute;
+  content: "";
+  left: 100%;
+  top: 50%;
+  width: 29px;
+  border-top: 1px dashed #86d6ce;
+}
+@media (max-width: 660px) {
+  #local-map .local-route {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .local-route .adapter:after {
+    top: 100%;
+    left: 50%;
+    height: 13px;
+    width: 0;
+    border-left: 1px dashed #86d6ce;
+  }
 }
 .site-fabric.board {
   margin-top: 12px;

@@ -12,7 +12,7 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
-from site_report import read_site
+from site_report import read_local_site, read_site
 
 # Bound each local tool separately and never include its diagnostics in the API.
 MAX_BYTES = 2 * 1024 * 1024
@@ -216,7 +216,12 @@ def _usable(addr: str) -> bool:
     return not (ip.is_unspecified or ip.is_loopback or ip.is_multicast)
 
 
-def network_snapshot(site_report: Path | None = None) -> dict:
+def network_snapshot(
+    site_report: Path | None = None,
+    *,
+    local_report: bool = False,
+    include_sockets: bool = True,
+) -> dict:
     """Capture each source independently. Absence of a row cannot attest absence."""
     issues = []
 
@@ -230,7 +235,7 @@ def network_snapshot(site_report: Path | None = None) -> dict:
     interfaces = collect("Interfaces", _interfaces)
     streams = [
         (*row, kind.upper())
-        for kind in ("tcp", "udp")
+        for kind in (("tcp", "udp") if include_sockets else ())
         for row in collect(kind.upper() + " sockets", lambda k=kind: _connections(k))
     ]
     if sys.platform == "darwin":
@@ -248,6 +253,10 @@ def network_snapshot(site_report: Path | None = None) -> dict:
         gateways = collect("IPv4 routes", lambda: _gateways(4))
         gateways += collect("IPv6 routes", lambda: _gateways(6))
     result = project(interfaces, streams, neighbors, issues, gateways)
+    if local_report:
+        result["local_site"] = read_local_site()
+        if result["local_site"]["status"] != "reported":
+            issues.append("Local inventory " + result["local_site"]["status"] + ".")
     if site_report is not None:
         result["site"] = read_site(site_report)
         status = result["site"]["status"]
@@ -275,15 +284,31 @@ def project(interfaces, streams, neighbors, issues, gateways=()):
                 bindings.setdefault(addr, set()).add(name)
         except (ValueError, AttributeError):
             skipped += 1
-    cache_rows = ((name, raw) for name, raw, mac in neighbors if _unicast(mac))
-    for target, rows in ((cache, cache_rows), (routes, gateways)):
-        for name, raw in rows:
-            try:
-                addr = interface_address(name, raw)
-                if _usable(addr) and addr not in bindings:
-                    target.add((name, addr))
-            except (ValueError, AttributeError):
-                skipped += 1
+    stats = {"rows": 0, "local": 0, "unresolved": 0, "excluded": 0, "duplicate": 0}
+    for name, raw, mac in neighbors:
+        stats["rows"] += 1
+        try:
+            addr = interface_address(name, raw)
+            if addr in bindings:
+                stats["local"] += 1
+            elif not _usable(addr):
+                stats["excluded"] += 1
+            elif not _unicast(mac):
+                stats["unresolved"] += 1
+            elif (name, addr) in cache:
+                stats["duplicate"] += 1
+            else:
+                cache.add((name, addr))
+        except (ValueError, AttributeError):
+            skipped += 1
+            stats["excluded"] += 1
+    for name, raw in gateways:
+        try:
+            addr = interface_address(name, raw)
+            if _usable(addr) and addr not in bindings:
+                routes.add((name, addr))
+        except (ValueError, AttributeError):
+            skipped += 1
     for src, sport, dst, dport, protocol in streams:
         try:
             src, dst = _address(src), _address(dst)
@@ -314,6 +339,7 @@ def project(interfaces, streams, neighbors, issues, gateways=()):
         "observed_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "platform": sys.platform,
         "issues": issues,
+        "cache_stats": stats,
         "interfaces": [
             {"name": n, "address": a}
             for n, a in bounded(

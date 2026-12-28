@@ -188,13 +188,15 @@ const networkView = (() => {
     selectedPeer,
     failed,
     onVisibility,
-    expiry;
+    expiry,
+    localExpiry;
   function stop() {
     stopSampling?.();
     stopSampling = null;
     version++;
     clearTimeout(timer);
     clearTimeout(expiry);
+    clearTimeout(localExpiry);
     if (onVisibility)
       document.removeEventListener("visibilitychange", onVisibility);
     history = selectedPeer = onVisibility = undefined;
@@ -248,7 +250,7 @@ const networkView = (() => {
       selectedSiteDevice = siteSource = undefined;
       root.textContent = site
         ? site.status === "unavailable"
-          ? "Managed devices · Waiting for a readable collector report"
+          ? "Managed network · No switch report available. The workstation view cannot list every client on the router."
           : "Managed devices · Report " +
             site.status +
             ". No site topology displayed."
@@ -348,6 +350,42 @@ const networkView = (() => {
       paintSite(site);
     };
   }
+  function paintLocal(label) {
+    const root = $("#local-map"),
+      report = latest.local_site;
+    clearTimeout(localExpiry);
+    if (!report?.devices) {
+      root.textContent = report
+        ? "Workstation report " + report.status + "."
+        : "";
+      return;
+    }
+    const remaining = report.expires_at * 1000 - Date.now();
+    const expired = failed || report.status === "stale" || remaining <= 0;
+    if (!expired)
+      localExpiry = setTimeout(() => {
+        if (latest?.local_site === report) paintLocal(label);
+      }, remaining);
+    const peers = report.devices.slice(1);
+    const gatewayCount = peers.filter((p) => p.role === "router").length;
+    root.innerHTML = `<div class="spread"><h3>Local network</h3>
+      <span class="${expired ? "warn" : "good"}">${expired ? "Stale" : paused ? "Paused" : "Published"} · ${new Date(report.observed_at * 1000).toLocaleTimeString()}</span></div>
+      <div class="local-route">
+        <div class="adapter"><b>${ico("server")} This workstation</b><small>${esc(latest.platform)}</small></div>
+        <div class="local-peers">${
+          peers
+            .map(
+              (
+                p,
+              ) => `<div class="peer ${p.role === "router" ? "gateway" : ""} ${matching(p.address) ? "watch" : ""}">
+          <b>${p.role === "router" ? "Default router" : "Cached address"}</b><small>${esc(p.interface)} · ${label(p.address)}</small></div>`,
+            )
+            .join("") ||
+          "No remote bindings or corroborated routers in this report."
+        }</div>
+      </div>
+      <small>Router addresses supported by a lease or cache · ${gatewayCount} &nbsp; Other cached addresses · ${peers.length - gatewayCount}. Logical view only.</small>`;
+  }
   function paint() {
     paintSite(latest.site);
     const {
@@ -367,6 +405,7 @@ const networkView = (() => {
       if (!ids.has(ip)) ids.set(ip, "Address " + (ids.size + 1));
       return ids.get(ip);
     };
+    paintLocal(label);
     const groups = new Map();
     function group(name) {
       if (!groups.has(name))
@@ -501,6 +540,10 @@ const networkView = (() => {
     $("#cacheinfo").textContent = neighbors.length
       ? "Cached addresses can be stale or refer to the same device."
       : "No usable neighbor bindings returned. Other devices may still be connected.";
+    const counts = latest.cache_stats;
+    $("#cache-counts").textContent = counts
+      ? `Neighbor cache · ${counts.rows} rows · ${counts.local} local · ${counts.unresolved} without a usable hardware binding · ${counts.excluded} excluded · ${counts.duplicate} duplicate`
+      : "";
   }
   function observationPanel(active) {
     if (!data.observation_point) return;
@@ -622,7 +665,8 @@ const networkView = (() => {
    <pre>python3 development/infra/local/console vpn list
 python3 development/infra/local/console vpn connect PROFILE
 python3 development/infra/local/console vpn disconnect PROFILE</pre></details>
-   <div id="netissue" role="status"></div><div id="site-map"></div><div id="counts"></div>
+   <div id="netissue" role="status"></div><div id="local-map"></div><div id="site-map"></div><div id="counts"></div>
+   <div id="cache-counts"></div>
  <details class="net-history"><summary id="logtitle">Recent changes</summary><p>Added (+) and missing (−) rows in consecutive snapshots. Missing rows do not establish a disconnect. Latest 20 changes in this view.</p><div id="netlog"></div></details>
  <div class="netlegend"><span>Select a peer to inspect sockets</span><span>Connected</span><span>Cache</span><span>Watchlist</span><span>Gateway</span></div>
  <div id="peer-detail" hidden><span id="peer-title"></span><button id="clear-peer">All sockets</button></div>
@@ -648,7 +692,7 @@ python3 development/infra/local/console vpn disconnect PROFILE</pre></details>
         $("#netissue").textContent =
           "Snapshot failed. Previous observations are stale.";
         $("#nettime").textContent = "Stale";
-        if (latest) paintSite(latest.site);
+        if (latest) paint();
       } finally {
         pending = false;
         if (active === version && !paused) {

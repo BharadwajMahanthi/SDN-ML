@@ -1,5 +1,6 @@
 """Read a collector's site report. Claims stay separate from host and lab state."""
 
+import ipaddress
 import re
 import time
 from collections import defaultdict
@@ -22,6 +23,38 @@ ROLES = {
     "bridge+router": "routing switch",
 }
 Endpoint = tuple[str, str]
+LOCAL_SOURCE = "Annulon workstation"
+LOCAL_HOST = "This workstation"
+
+
+def local_path() -> Path:
+    return Path.home() / ".annulon" / "local" / "site.json"
+
+
+def read_local_site() -> dict:
+    report = read_site(local_path())
+    if "devices" not in report:
+        return report
+    host, *peers = report["devices"]
+    if (
+        report["source"] != LOCAL_SOURCE
+        or report["links"]
+        or host["id"] != LOCAL_HOST
+        or host["capabilities"] != ["station"]
+    ):
+        return {"status": "invalid"}
+    for row in peers:
+        name, _, address = row["id"].rpartition(" / ")
+        if not name or row["capabilities"] not in ([], ["router"]):
+            return {"status": "invalid"}
+        try:
+            ip = ipaddress.ip_address(address)
+        except ValueError:
+            return {"status": "invalid"}
+        if ip.is_multicast or ip.is_unspecified or ip.is_loopback or str(ip) != address:
+            return {"status": "invalid"}
+        row.update(interface=name, address=address)
+    return report
 
 
 def _fields(value, required, optional=()):

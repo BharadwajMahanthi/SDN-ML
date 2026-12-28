@@ -151,3 +151,35 @@ Live network distinguishes workstation evidence from reported device
 links. A collector report never creates a lab device or enables a
 configuration command against a live system. Measurements and remaining
 coverage limits are in the NETLAB-LIVE entry in RESEARCH_LOG.md.
+
+### 28 December · NETLAB-SITE research handoff to DISCOVERY-03
+
+Claude's DISCOVERY-02 record at 44b5d8e confirmed that the managed
+publisher has no configured switch here. The expected site file was
+absent. In an aggregate macOS check at 19:00 local, network_snapshot
+returned 46 TCP + 9 UDP = 55 connected sockets and 27 peer addresses.
+arp -an returned zero rows. ndp -an yielded 16 parsed rows, 15 local
+and one incomplete. No usable remote neighbor binding was dropped by
+the projection in that sample. A second read compared the IPv4 default
+next hop from numeric netstat to the local DHCP router and server
+identifier options. Both matched. No socket peer matched the adapter's
+IPv4 subnet in that read. This provides a real router observation even
+when the cache contains no other devices.
+
+Retain the managed handoff path. Publish separate workstation evidence
+in the same v1 format under an owner-private local subdirectory. Do not
+infer switch ports, physical links, identity, or reachability from a
+route or binding. The workstation report must age out if collection fails.
+
+VERIFIED on macOS using the console's publish-local and the live web
+view with --local-report. The owner-only file at ~/.annulon/local/site.json
+contained one host and one router address, mode 0600, zero port links.
+Publication advanced from 19:04:54 to 19:04:59, a five-second interval.
+Pausing at the 19:05:55 report produced Stale at expiry, then Resume
+displayed the 19:06:05 report. The managed file remained absent.
+One lint run rejected two dict constructors. Changed these to literals.
+python3 -B -m unittest discover -s console -q ran 71 tests and node --test
+console/*.test.cjs ran 42 in development/infra/local. Both exited 0.
+The tests cover writer exclusion, expiry, symlink rejection and
+preservation of the previous file. Full network visibility, physical
+switch telemetry and native Linux and Windows collection remain NOT_RUN.

@@ -410,6 +410,42 @@ No scans, packet injection, remote name lookups or changes to interfaces occur.
   and scoped routes. They do not establish which route a flow took. Select a
   peer to narrow the socket table, then **All sockets** to clear selection.
 
+### Passive workstation publisher
+
+For a local feed without a switch, run the following from the repository
+root in two terminals. Use the same unprivileged account. The publisher
+uses the discovery package's v1 exporter and atomic file writer.
+
+```sh
+PYTHONPATH=development/src python3 development/infra/local/console publish-local
+python3 development/infra/local/console serve --enable-lab --enable-network --local-report
+```
+
+On Windows use `$env:PYTHONPATH = "development/src"` in PowerShell and
+invoke the first command with `python`. The containing user profile must
+have private access controls. The Windows publisher is unverified.
+
+The first command replaces `~/.annulon/local/site.json` five seconds after
+each collection. Use `--once` for one sample. Ctrl+C stops the publisher.
+The file remains on disk and expires after 15 seconds. Unix directories
+must be private to the account and published files use mode 0600.
+Only one writer may run at a time. No boot or login job is created.
+An incomplete host snapshot leaves the prior file in place to expire.
+Run `python3 development/infra/local/console network --local-report`
+to inspect both sources locally. CLI output contains addresses.
+
+The local report includes the observing workstation, cached remote
+address bindings, and default routers supported by a cache binding or
+a matching local DHCP router option on macOS. It contains no socket
+list, hardware addresses, credentials or inferred physical cables.
+A binding can be old. Multiple addresses may correspond to one device.
+The cache counters explain which entries were discarded. A zero count
+means no usable remote bindings were returned in this read.
+
+Add `--site-report FILE` to the server for the independent managed feed.
+The workstation publisher never writes that feed. Complete client
+visibility requires corresponding evidence from the network equipment.
+
 ### Optional site report
 
 Use `python3 development/infra/local/console site FILE` for an offline

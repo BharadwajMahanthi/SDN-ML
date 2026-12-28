@@ -44,6 +44,7 @@ def server(
     observe_interface: str | None = None,
     transport: bool = False,
     site_report: Path | None = None,
+    local_report: bool = False,
 ) -> HTTPServer:
     review = ResponseReview() if enable_lab else None
     sessions = Sessions()
@@ -121,7 +122,7 @@ def server(
             if self.path == "/api/network":
                 if not enable_network:
                     return self.reply(403)
-                result = network_snapshot(site_report)
+                result = network_snapshot(site_report, local_report=local_report)
                 result["vpn"] = vpn_status()
                 if result["issues"]:
                     print(
@@ -252,6 +253,7 @@ def serve(
     observe_interface: str | None = None,
     transport: bool = False,
     site_report: Path | None = None,
+    local_report: bool = False,
 ) -> int:
     try:
         with server(
@@ -263,6 +265,7 @@ def serve(
             observe_interface,
             transport,
             site_report,
+            local_report,
         ) as http:
             print(
                 f"Annulon  http://127.0.0.1:{http.server_port}/   Ctrl+C to stop",
