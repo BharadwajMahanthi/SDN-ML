@@ -1838,3 +1838,27 @@ manager found by Ruff. A gateway sed request was refused. Used
 repo_query lines for the README instead. No mutation, sustained load,
 packaging, privileged action, physical capture, Windows or Linux run
 in this task. These are virtual lab measurements only.
+
+## 2026-12-28 — Netlab's purpose redefined by the owner (ADR-072)
+
+The owner rejected the reading that Netlab is only a development aid: it
+is to discover and map a real enterprise network, monitor it and stop
+attacks. Written up as ADR-072, status proposed, before any code, as
+AGENTS.md §5 requires. The design carries Annulon's existing boundary to
+the network: the core detects and asks, the broker holds switch
+credentials and acts, every action narrow, time-bounded, reversible and
+verified. New: a rehearsal step, using Netlab on the observed model to
+predict a response's effect before it is applied — a use of the simulator
+that does not treat simulation as evidence, because each prediction is
+checked against what the network then did.
+
+Input read for this: a 44-page ChatGPT research print on Packet Tracer's
+design, found untracked in the repository root (its title is an unrelated
+project's status note). Its sound points — one authoritative engine,
+event-driven time, nothing fabricated, mandatory failure tests — match
+this repository's rules; its suggested stack differs from what is built
+and was not adopted. A keyword search of Netlab's tests found nothing for
+spanning tree, DHCP, "HTTP down while ping succeeds" or a wrong subnet
+mask (a keyword is not proof a test asserts the behaviour). My first search
+returned zero for everything because zsh does not split an unquoted
+variable; caught and re-run under bash.

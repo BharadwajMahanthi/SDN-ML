@@ -2078,3 +2078,113 @@ It does not supply Linux network namespaces or arbitrary guest programs.
 
 **Status.** Accepted for local Netlab. Evidence and negative controls
 belong in RESEARCH_LOG under NETLAB-SESSION. No new broker privileges.
+
+## ADR-072 · Netlab becomes the network's model: discover, map, rehearse, protect · 2026-12-28
+
+**Status.** Proposed. Owner direction recorded; nothing below is built.
+Three decisions are the owner's and are listed at the end.
+
+**Problem.** Owner, 2026-12-28: Netlab is not only a development aid. Once
+connected to a real network — the example is an IT company on five floors
+with many switches and routers — it must work out automatically what each
+device is, map the whole network, monitor it, stop an attack as it starts,
+and support the entire infrastructure.
+
+**Current approach.** Netlab is a userspace simulator with no connection to
+any real network; its results are not evidence about one (AGENTS.md, "Real
+systems only"). Annulon observes hosts it runs on, and its SDN pack observes
+one OpenFlow switch (host-hijack detection, `SUPPORTED` on REF-VM only). The
+only enforcement backend is nftables on the host the broker runs on. Nothing
+can discover, map or act on a switch or router it does not control.
+
+**Proposal.** Five layers. Each is useful alone, and each is evidenced
+before the next is trusted.
+
+1. **Discovery, read-only and scoped.** An operator-written allowlist of
+   subnets and device addresses bounds everything; nothing outside it is
+   probed. Passive first: LLDP and CDP announcements, ARP, DHCP and
+   spanning-tree frames seen from a sensor (a mirror port, a host agent, or
+   the SDN controller). Active only when an operator supplies credentials:
+   SNMPv3 (LLDP-MIB neighbours, BRIDGE-/Q-BRIDGE-MIB forwarding tables,
+   IF-MIB, IP-MIB ARP and routes, ENTITY-MIB), NETCONF or gNMI where the
+   device offers them, SSH only as a last resort. Every fact carries its
+   source, time and confidence.
+2. **One observed model.** What each device *is* — switch, router, access
+   point, firewall, host — is inferred from evidence (forwarding tables, LLDP
+   capability bits, routing tables, which ports carry many MACs) with a
+   confidence, and "unknown" is an allowed answer. This model is separate
+   from Netlab's simulated one, and it is kept over time, so change itself
+   is a signal: a new switch on an access port, a MAC that moves, a link
+   LLDP claims that forwarding tables contradict.
+3. **The twin.** Netlab loads the observed model so a response can be
+   rehearsed before it is applied: "if this access port is shut, who loses
+   what?" The rehearsal is a prediction, labelled as one, and it is checked
+   after the fact against what the network did. A response whose rehearsal
+   would cut a protected scope is refused before it reaches the broker.
+4. **Detection.** The existing logic, generalised from one OpenFlow switch:
+   host-location hijack (KF-137…148), link fabrication, rogue devices, and
+   the host agent's findings joined to where on the network the host is.
+5. **Response, only through the broker.** New enforcement backends behind
+   the existing `Enforcer` interface: an OpenFlow rule where the network is
+   software-defined; shutting or re-VLANing one access port over NETCONF or
+   SNMP; an 802.1X change-of-authorisation to a quarantine VLAN. Device
+   credentials are held by the broker, never by the core, so a compromised
+   core still cannot command a switch (the load-bearing property, applied to
+   the network). Every action is narrow (one port or one MAC), time-bounded
+   (held on the device where it supports a timer, as ADR-066 did for
+   nftables), reversible, and checked after it is applied. Protected scopes
+   are never touched: trunks and uplinks, core and distribution links, the
+   management network, DNS/DHCP/directory servers, and Annulon's own path.
+
+**Proposed autonomy, for the owner to confirm.**
+
+| Tier | Example | Default |
+|---|---|---|
+| A | one access port of a single host with a `SUPPORTED` finding, for at most 10 minutes, rehearsal showing no protected scope affected | automatic |
+| B | a server's port, several ports, a VLAN change, anything longer | operator approval |
+| C | trunks, uplinks, core, management, infrastructure servers | never automatic |
+
+**Benefits.** One picture of the network that is evidence-based rather than
+drawn; containment at the switch port, which also covers devices that
+cannot run an agent (printers, phones, IoT); every response rehearsed before
+it is applied; the existing broker boundary carried over unchanged.
+
+**Costs.** A credential store and per-vendor device adapters; SNMP polling
+load on real switches; a much larger test surface.
+
+**Risks.**
+- **An automated port shutdown can cause the outage it is meant to
+  prevent.** This is why tier A is narrow, why rehearsal must pass first,
+  and why tier C is never automatic.
+- **Misclassification.** A switch taken for a host, or the reverse, breaks
+  both the map and the protected scopes. Confidence and "unknown" are part
+  of the model so that a guess is never treated as a fact.
+- **Switch credentials are a prize.** Held by the broker only, least
+  privilege, read-only by default and write only where a backend needs it.
+- **Discovery can look like an attack.** Hence the allowlist, rate limits,
+  and passive-first.
+- **Vendors differ.** The first families are an owner decision; claims are
+  per vendor and per profile, never "all switches".
+
+**Migration.** None yet. The simulator is unchanged; importing an observed
+model comes after discovery is evidenced.
+
+**Evidence required before any of it is claimed.**
+1. Discovery on a real multi-device lab in REF-VM — Linux bridges or OVS in
+   standalone mode as switches, FRR as routers, real `lldpd` and `snmpd`,
+   hosts in namespaces, ground truth known. Measured: device roles and links
+   found, wrong and missed. Negative controls: a host announcing itself as a
+   switch over LLDP; a device outside the allowlist that must not be probed.
+2. Rehearsal accuracy on the same lab: predicted versus measured
+   reachability after each action, including actions the rehearsal said
+   would be refused.
+3. Response on the same lab, end to end: time from finding to port blocked,
+   bystanders unaffected, release at the deadline with the broker dead,
+   protected scopes refused.
+
+**Owner decisions.**
+1. The autonomy tiers above: confirm or change where A ends.
+2. Which device families come first (vendor, or open software such as FRR
+   and Open vSwitch).
+3. The deployment form for a real site: an appliance on a mirror port, the
+   SDN controller, or both.

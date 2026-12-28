@@ -2469,3 +2469,13 @@ state during a run. Edit saved settings in Design. No host networking or
 broker authority is added. Windows and Linux execution for this revision
 are NOT_RUN. Next lab task is DHCP lease acquisition, expiry and recovery
 under a server outage. Existing controller work is independent.
+
+### Direction (2026-12-28): Netlab becomes the network's model — ADR-072, proposed
+
+Owner: Netlab will connect to real networks, identify every device,
+map the network, monitor it and stop attacks. Recorded as ADR-072 before
+any implementation: scoped discovery → one observed model → Netlab as the
+twin that rehearses each response → detection → response only through the
+broker, with device credentials held by the broker. Nothing of it exists
+yet; Netlab today touches no real network. Three owner decisions are open
+in the ADR (autonomy tiers, first device families, deployment form).
