@@ -2188,3 +2188,39 @@ model comes after discovery is evidenced.
    and Open vSwitch).
 3. The deployment form for a real site: an appliance on a mirror port, the
    SDN controller, or both.
+
+### ADR-072, amendment 1 · one product, two deployments · 2026-12-28
+
+**Owner, same day:** it is multipurpose. Besides a company's network, it
+must also run on a product server — the example is a server running LLMs —
+monitor it and secure it.
+
+**What already covers this.** The server case is Annulon's original scope
+(ADR-027): the host agent observes processes and connections, the detector
+judges egress against policy, and the broker applies narrow, time-bounded
+restrictions with nftables. With the core unprivileged on Linux (ADR-067)
+and the red team's results (RT-01, RT-02), that boundary is measured on two
+kernels. Nothing in the amendment changes it.
+
+**What an LLM server adds, to be designed and evidenced separately:**
+
+| Threat | Signal the host already sees, or could |
+|---|---|
+| a tool-using model or agent, prompt-injected, reaching out to an attacker | outbound connection from the inference or agent process to a destination its policy does not allow |
+| the model or agent spawning a shell or a downloader | a process start whose parent is the inference or agent process |
+| model weights or fine-tuning data copied out | reads of the model directory by a process that is not the server, followed by large egress |
+| the model API exposed beyond its intended network | a new listening socket on an all-interfaces address |
+| the GPU hijacked (mining, an unknown job) | a GPU process that is not a known workload |
+
+Response is the same as for any workload: restrict the offending process's
+egress through the broker, never kill the model server by default, protected
+scopes include the server's own management path.
+
+**Evidence required.** A real model server on REF-VM (a small open model
+behind its own HTTP API) and, as attacks, each row above performed against
+it, with an independent prober and a negative control per row. Until then
+every row is `NOT_RUN`.
+
+**Deployment, one codebase.** The same core and broker run on a server
+(host agent), on a network sensor or controller (the network side of this
+ADR), or both; which detectors and backends load is configuration.

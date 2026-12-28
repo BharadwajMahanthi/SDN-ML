@@ -2479,3 +2479,6 @@ twin that rehearses each response → detection → response only through the
 broker, with device credentials held by the broker. Nothing of it exists
 yet; Netlab today touches no real network. Three owner decisions are open
 in the ADR (autonomy tiers, first device families, deployment form).
+ADR-072 amendment 1: the same product also secures a single server, for
+example one serving LLMs — Annulon's original host scope, with five
+LLM-specific threats listed and all `NOT_RUN`.

@@ -1862,3 +1862,15 @@ spanning tree, DHCP, "HTTP down while ping succeeds" or a wrong subnet
 mask (a keyword is not proof a test asserts the behaviour). My first search
 returned zero for everything because zsh does not split an unquoted
 variable; caught and re-run under bash.
+
+**Same day, Packet Tracer.** The owner installed Cisco Packet Tracer 9.2.0.
+This session cannot operate a desktop window, so I read what the install
+ships instead. Its local help (2,556 pages, version-matched) documents an
+IPC API with `addDevice`, `createLink`, `enterCommand` and readers for
+routing, ARP and MAC tables, reachable two ways: an external application
+over PTMP on TCP 39000 (the bundled specification shows challenge-response
+authentication against an id and key that Packet Tracer must already hold
+from a registered app file, which the local help does not explain how to
+produce), or a Script Module, JavaScript running inside Packet Tracer.
+The 334 bundled sample networks are in Packet Tracer's encrypted format
+and were not opened. Nothing was copied into the repository.
