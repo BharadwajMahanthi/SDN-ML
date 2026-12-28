@@ -1,7 +1,7 @@
 "use strict";
 // Coordinates are presentation only. Only IDs, links and traffic choices reach Netlab.
 const studioView = ((nodeConsole) => {
-  const types = { h: "Host", s: "Switch", r: "Router" };
+  const { types, profile } = nodeConsole.hardware;
   const endName = (e, id) => id + " " + nodeConsole.portName(e.ports[id]);
   const endpoints = (e) => endName(e, e.a) + " ↔ " + endName(e, e.b);
   const descriptionFor = (n) =>
@@ -21,6 +21,9 @@ const studioView = ((nodeConsole) => {
     labels: "M3 3h9l9 9-9 9-9-9z M7 7h1v1H7z",
     pause: "M7 5v14M17 5v14",
     h: "M2 4h20v13H2z M8 21h8 M12 17v4",
+    laptop: "M4 4h16v13H4z M4 17l-3 3h22l-3-3M10 18h4",
+    server: "M2 3h20v7H2zM2 14h20v7H2zM6 6h1M6 17h1M12 6h6M12 17h6",
+    gpu: "M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3m-6 14v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3",
     r: "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0 M7 7l10 10m0-4v4h-4M7 11V7h4M7 17l10-10m-4 0h4v4M11 17H7v-4",
     s: "M2 6h20v12H2z M5 14h1 M9 14h1 M13 14h1 M17 14h2 M5 10h14",
     link: "M8 12l-2 2a4 4 0 0 0 6 6l4-4a4 4 0 0 0 0-6 M16 12l2-2a4 4 0 0 0-6-6l-4 4a4 4 0 0 0 0 6",
@@ -216,6 +219,7 @@ const studioView = ((nodeConsole) => {
           cidr,
           startup,
           detached,
+          ...nodeConsole.hardware.settings(id, item.hardware),
           ...nodeConsole.deviceSettings(item),
         };
       }),
@@ -437,12 +441,22 @@ const studioView = ((nodeConsole) => {
     }
     return vacancy(graph.nodes);
   }
-  function add(kind, point) {
+  function add(model, point) {
+    const kind = nodeConsole.hardware.hostProfiles.includes(model)
+      ? "h"
+      : model;
     if (graph.nodes.length >= 64)
       return message("This design already has 64 devices.");
     const fresh = nodeConsole.nextDevice(kind, graph.nodes);
     if (!fresh)
       return message("This design already has 32 nodes of that type.");
+    if (model !== kind)
+      Object.assign(
+        fresh,
+        nodeConsole.hardware.settings(fresh.id, {
+          profile: model,
+        }),
+      );
     const spot = point
       ? placement(graph.nodes, point.x, point.y)
       : suggestPosition(kind);
@@ -537,11 +551,11 @@ const studioView = ((nodeConsole) => {
   }
   function portPicker() {
     function select(id, key) {
-      return `<label>${types[id[0]]} · ${id}<select id="port-${key}">${nodeConsole
+      return `<label>${types[profile(node(id))]} · ${id}<select id="port-${key}">${nodeConsole
         .portChoices(graph.links, id)
         .map(({ number, label, peer }) => {
           const ip = node(id).interfaces?.[number];
-          return `<option value="${number}" ${peer ? "disabled" : ""}>${label}${peer ? " · in use by " + peer : ip ? " · " + ip : ""}</option>`;
+          return `<option value="${number}" ${peer ? "disabled" : nodeConsole.session(id).port === number ? "selected" : ""}>${label}${peer ? " · in use by " + peer : ip ? " · " + ip : ""}</option>`;
         })
         .join("")}</select></label>`;
     }
@@ -584,6 +598,22 @@ const studioView = ((nodeConsole) => {
       <path d="M-28 7h40" stroke="#101834" stroke-width="6" stroke-dasharray="6 2"/>
       <path d="M19 7h9" stroke="#a7bcff" stroke-width="3" stroke-dasharray="3 3"/>
     </g>
+    <g id="laptop-glyph" stroke="#a1ecfb" stroke-width="1.5" stroke-linejoin="round">
+      <rect x="-24" y="-22" width="48" height="33" rx="3" fill="#172d47"/>
+      <rect x="-20" y="-18" width="40" height="25" rx="1" fill="url(#screen)"/>
+      <path d="M-24 11h48l8 9h-64z" fill="#447993"/><path d="M-7 17H7M-9-12l6 6-6 6M0 0h10" fill="none" stroke-width="2.2"/>
+    </g>
+    <g id="server-glyph" stroke="#a0d5ff" stroke-width="1.5">
+      <rect x="-28" y="-20" width="56" height="40" fill="#213f63" rx="4"/>
+      <path d="M-28 0h56M-17-10h24M-17 10h24" stroke-width="3"/>
+      <path d="M16-10h5M16 10h5" stroke-width="5" stroke="#6dffd0"/>
+    </g>
+    <g id="gpu-glyph" stroke="#bb9dfd" stroke-width="1.5">
+      <rect x="-30" y="-20" width="60" height="40" fill="#36245d" rx="5"/>
+      <path d="M-22-12h44M-22 12h44" stroke-width="3" stroke-dasharray="3 2"/>
+      <circle cx="-12" r="8" fill="#231736"/><circle cx="12" r="8" fill="#231736"/>
+      <path d="M-17 0h10m14 0h10" stroke="#d0b7ff" stroke-width="4"/>
+    </g>
     <g id="host-glyph" stroke-linejoin="round">
       <path d="M-5 11v7l-9 4v2h28v-2l-9-4v-7" fill="#367785" stroke="#9bdeea" stroke-width="1.3"/>
       <rect x="-26" y="-23" width="52" height="36" rx="4" fill="#142637" stroke="#90e6eb" stroke-width="1.7"/>
@@ -595,7 +625,10 @@ const studioView = ((nodeConsole) => {
     const { id, x, y, name } = n,
       host = id[0] === "h";
     const description = descriptionFor(n);
-    const title = esc(name || id) + " · " + description;
+    const title =
+      esc(name || id) + " · " + types[profile(n)] + " · " + description;
+    const glyph =
+      profile(n).length === 1 ? types[profile(n)].toLowerCase() : profile(n);
     const font = moreCompact ? 25 : compact ? 20 : 16;
     const label = name && labels && name.length <= 11 ? name : id;
     const caption = (text, dy, px, cls = "") => {
@@ -613,10 +646,10 @@ const studioView = ((nodeConsole) => {
       host && labels && !moreCompact
         ? caption(description, offset + font + 6, compact ? 16 : 13, "addr")
         : "";
-    return `<g transform="translate(${x} ${y})" class="unit ${id[0]} ${id === focus || first === id ? "picked" : ""}" data-pick="${id}" role="button" aria-label="${types[id[0]]} ${id}" tabindex="0">
+    return `<g transform="translate(${x} ${y})" class="unit ${id[0]} ${id === focus || first === id ? "picked" : ""}" data-pick="${id}" role="button" aria-label="${types[profile(n)]} ${id}" tabindex="0">
       <title>${title}</title>
       <rect class="halo" x="-38" y="-28" width="76" height="56" rx="10"/>
-      ${nameplate ? `<use href="#${types[id[0]].toLowerCase()}-glyph"/>${nameplate}${addr}` : `<rect class="tagged-device" x="-31" y="-19" width="62" height="38" rx="6"/><text font-size="${font - 1}">${id}</text>`}
+      ${nameplate ? `<use href="#${glyph}-glyph"/>${nameplate}${addr}` : `<rect class="tagged-device" x="-31" y="-19" width="62" height="38" rx="6"/><text font-size="${font - 1}">${id}</text>`}
     </g>`;
   }
   function wireLabel(e, up, count) {
@@ -674,7 +707,7 @@ const studioView = ((nodeConsole) => {
     }
     return null;
   }
-  function cable(e, used) {
+  function cable(e, used, annotations) {
     const up = simulation ? counters(e)?.up : nodeConsole.enabled(e),
       a = node(e.a),
       b = node(e.b),
@@ -710,14 +743,25 @@ const studioView = ((nodeConsole) => {
       if (t >= 0.45) return "";
       return `<circle cx="${n.x + sign * dx * t}" cy="${n.y + sign * dy * t}" r="4.5"/>`;
     };
-    return `<g class="wire ${key(e) === focus ? "picked" : ""} ${up ? (count?.admitted ? "sent" : "") : "cut"}" data-pick="${key(e)}" role="button" aria-label="Link ${endpoints(e)}" tabindex="0">
+    const classes = `wire ${key(e) === focus ? "picked" : ""} ${up ? (count?.admitted ? "sent" : "") : "cut"}`;
+    annotations.push(
+      `<g class="${classes}" data-pick="${key(e)}" aria-hidden="true">${badge}${portBadge(a, b)}${portBadge(b, a)}</g>`,
+    );
+    return `<g class="${classes}" data-pick="${key(e)}" role="button" aria-label="Link ${endpoints(e)}" tabindex="0">
     <title>${endpoints(e)} · ${value}</title>
-    <path class="hit" d="${d}"/><path class="strand" d="${d}"/>${led(a, 1)}${led(b, -1)}${badge}${portBadge(a, b)}${portBadge(b, a)}</g>`;
+    <path class="hit" d="${d}"/><path class="strand" d="${d}"/>${led(a, 1)}${led(b, -1)}</g>`;
   }
   function draw() {
     const used = graph.nodes.map(({ x, y }) => ({ x, y, w: 76, h: 56 }));
     const units = graph.nodes.map((n) => device(n, used)).join("");
-    return hardware + graph.links.map((e) => cable(e, used)).join("") + units;
+    // Draw labels after every cable so the next strand cannot cross a port name.
+    const annotations = [];
+    return (
+      hardware +
+      graph.links.map((e) => cable(e, used, annotations)).join("") +
+      annotations.join("") +
+      units
+    );
   }
   function inspector() {
     if (joining && second) return portPicker();
@@ -738,9 +782,9 @@ const studioView = ((nodeConsole) => {
               .join("");
 
     return (
-      `<div class="row spread"><h3>${n ? types[n.id[0]] + " " + focus : endpoints(e)}</h3><button data-do="delete" aria-label="Remove ${focus}">${labIcon("clear")}</button></div>` +
+      `<div class="row spread"><h3>${n ? types[profile(n)] + " " + focus + (n.name ? " · " + esc(n.name) : "") : endpoints(e)}</h3><button data-do="delete" aria-label="Remove ${focus}">${labIcon("clear")}</button></div>` +
       (n
-        ? `${terminal()}<div class="nodeactions"><button data-do="store" title="Copy running-config to startup-config">Save config</button><button data-do="from">${labIcon("link")} Connect</button>${n.id[0] !== "s" ? `<button data-do="ping-from" ${!canPing(focus) ? "disabled" : ""}>${labIcon("ping")} Ping from ${focus}</button>` : ""}</div>
+        ? `${devicePanel.render(n, graph, terminal, expanded, result?.desktop?.id === n.id ? result.desktop.summary : "")}<div class="nodeactions"><button data-do="store" title="Copy running-config to startup-config">Save config</button><button data-do="from">${labIcon("link")} Connect</button>${n.id[0] !== "s" ? `<button data-do="ping-from" ${!canPing(focus) ? "disabled" : ""}>${labIcon("ping")} Ping from ${focus}</button>` : ""}</div>
            <div class="pins">${
              graph.links
                .filter((l) => touches(l, focus))
@@ -757,8 +801,14 @@ const studioView = ((nodeConsole) => {
   }
   function inventory() {
     if (!graph.nodes.length) return "<p>Add hosts or routers to start.</p>";
+    const floors = new Map();
+    for (const n of graph.nodes) {
+      const floor = n.hardware?.floor || "";
+      if (!floors.has(floor)) floors.set(floor, []);
+      floors.get(floor).push(n);
+    }
     return `<div class="inventory"><h3>Devices <small>${graph.nodes.length}</small></h3>
-      ${graph.nodes.map((n) => `<button data-edge="${n.id}">${labIcon(n.id[0])}<b>${esc(n.name || n.id)}</b><span>${descriptionFor(n)}</span>${ico("arrow", 13)}</button>`).join("")}
+      ${[...floors].map(([floor, nodes]) => (floor || floors.size > 1 ? `<h3>${floor ? "Floor " + esc(floor) : "Unassigned"} <small>${nodes.length}</small></h3>` : "") + nodes.map((n) => `<button data-edge="${n.id}" title="${esc(nodeConsole.hardware.describe(n))}">${labIcon(profile(n))}<b>${esc(n.name || n.id)}</b><span>${descriptionFor(n)}</span>${ico("arrow", 13)}</button>`).join("")).join("")}
       <h3>Links <small>${graph.links.length}</small></h3>
       ${graph.links.map((e) => `<button data-edge="${key(e)}">${labIcon("link")}<b>${key(e)}</b><span title="${endpoints(e)}">${wireLabel(e, nodeConsole.enabled(e), counters(e))}</span>${ico("arrow", 13)}</button>`).join("")}</div>`;
   }
@@ -894,7 +944,7 @@ const studioView = ((nodeConsole) => {
     }
   }
 
-  async function run(terminalId) {
+  async function run(terminalId, desktop = false) {
     if (busy) return;
     const error =
       !data.lab.enabled || !data.lab.installed
@@ -905,6 +955,7 @@ const studioView = ((nodeConsole) => {
     if (error) {
       resetRun();
       if (terminalId) nodeConsole.log(terminalId, "% " + error);
+      if (desktop) nodeConsole.session(terminalId).notice = error;
       show();
       if (terminalId) $("#line")?.focus();
       return message(error);
@@ -929,6 +980,30 @@ const studioView = ((nodeConsole) => {
       if (!terminalId)
         pane = result.metrics?.events?.length ? "events" : "output";
       decision = initialDecision(result.metrics?.events || [], result.ok);
+      if (desktop) {
+        const plan = nodeConsole.hardware.placement(node(terminalId));
+        const measured = result.metrics?.elapsed_ms != null;
+        const outcome = !measured
+          ? "Run unavailable"
+          : result.ok
+            ? "Delivered"
+            : "Traffic failed";
+        const summary = [
+          `${mode.toUpperCase()} ${src} → ${dst}${mode === "http" ? ":" + port : ""}`,
+          measured
+            ? outcome + " · " + result.metrics.elapsed_ms + " virtual ms"
+            : outcome + " · " + result.output.slice(0, 200),
+        ];
+        if (plan && mode === "http" && measured)
+          summary.push(
+            plan.missing
+              ? "Insufficient per-card capacity"
+              : result.ok
+                ? "Placement and HTTP path passed"
+                : "HTTP path unavailable",
+          );
+        result.desktop = { id: terminalId, summary: summary.join("\n") };
+      }
       if (terminalId)
         nodeConsole.log(
           terminalId,
@@ -977,6 +1052,9 @@ const studioView = ((nodeConsole) => {
         resetRun();
         break;
       case "h":
+      case "laptop":
+      case "gpu":
+      case "server":
       case "s":
       case "r":
         return add(action);
@@ -1048,11 +1126,65 @@ const studioView = ((nodeConsole) => {
     show();
   }
   function focusControl(id) {
-    const target = node(id) ? $("#line") : $("#delay");
+    const target = node(id)
+      ? $("#line") || $('.device-tabs [aria-pressed="true"]')
+      : $("#delay");
     target?.focus();
   }
+  // Pointer capture keeps local drags working in embedded browsers that
+  // start HTML drag-and-drop but never dispatch a drop. No OS drag data.
+  function bindPlacement(source, targetAt, drop) {
+    let active, target, moved;
+    function reset() {
+      target?.classList.remove("drop-target");
+      source.classList.remove("dragging");
+      active = target = null;
+    }
+    source.onpointerdown = (e) => {
+      if (!e.isPrimary || e.button !== 0 || active) return;
+      moved = false;
+      active = e;
+      source.setPointerCapture(e.pointerId);
+    };
+    function update(e) {
+      if (!active || e.pointerId !== active.pointerId) return;
+      if (
+        !moved &&
+        Math.hypot(e.clientX - active.clientX, e.clientY - active.clientY) < 4
+      )
+        return;
+      moved = true;
+      source.classList.add("dragging");
+      const next = targetAt(
+        source.ownerDocument.elementFromPoint(e.clientX, e.clientY),
+      );
+      if (next !== target) {
+        target?.classList.remove("drop-target");
+        target = next;
+        target?.classList.add("drop-target");
+      }
+    }
+    source.onpointermove = update;
+    source.onpointercancel = source.onlostpointercapture = (e) => {
+      if (active?.pointerId === e.pointerId) reset();
+    };
+    source.onpointerup = (e) => {
+      if (active?.pointerId !== e.pointerId) return;
+      update(e);
+      const dest = target;
+      reset();
+      if (dest) drop(dest, e);
+    };
+    source.addEventListener(
+      "click",
+      (e) => {
+        if (moved && e.detail) e.stopImmediatePropagation();
+      },
+      true,
+    );
+  }
   function gestures(svg) {
-    let drag, palette;
+    let drag;
     const point = (e) =>
       new DOMPoint(e.clientX, e.clientY).matrixTransform(
         svg.getScreenCTM().inverse(),
@@ -1084,25 +1216,13 @@ const studioView = ((nodeConsole) => {
         actions("delete");
       }
     };
-    for (const tool of desk.querySelectorAll("[draggable]")) {
-      tool.ondragstart = (e) => {
-        if (busy) return e.preventDefault();
-        palette = tool.dataset.do;
-        e.dataTransfer.setData("text/plain", palette);
-        e.dataTransfer.effectAllowed = "copy";
-      };
-      tool.ondragend = () => {
-        palette = null;
-      };
+    for (const tool of desk.querySelectorAll(".creation [data-place]")) {
+      bindPlacement(
+        tool,
+        (hit) => (!busy && hit && svg.contains(hit) ? svg : null),
+        (_, e) => add(tool.dataset.do, point(e)),
+      );
     }
-    svg.ondragover = (e) => {
-      if (palette && !busy) e.preventDefault();
-    };
-    svg.ondrop = (e) => {
-      e.preventDefault();
-      if (palette && !busy) add(palette, point(e));
-      palette = null;
-    };
     svg.onpointerdown = (event) => {
       if (busy || event.button !== 0) return;
       const id = event.target.closest("[data-pick]")?.dataset.pick || "";
@@ -1190,28 +1310,36 @@ const studioView = ((nodeConsole) => {
       <div class="entry"><label for="line">${esc(nodeConsole.prompt(n))}</label><input aria-label="Device command" autocomplete="off" spellcheck="false" id="line" maxlength="100" placeholder="show interfaces"><button data-do="submit">Send</button></div>
       </section>`;
   }
-  function submit(text) {
+  function submit(input) {
     const n = node(focus);
-    if (!n || !text.trim() || busy) return;
-    nodeConsole.log(n.id, nodeConsole.prompt(n) + " " + text);
+    if (!n || busy) return;
+    const state = nodeConsole.session(n.id);
+    state.notice = "";
     let queued = false;
     try {
-      const response = nodeConsole.execute(n, text, {
-        graph,
-        metrics: result?.metrics,
-        edit: (fn) => change(fn, n.id),
-        traffic: (kind, a, b, p, name) => {
-          query = name || "";
-          mode = kind;
-          src = a;
-          dst = b;
-          if (p) port = p;
-          queued = true;
-          return "";
-        },
-      });
-      if (response) nodeConsole.log(n.id, response);
+      for (const text of Array.isArray(input) ? input : [input]) {
+        if (!text.trim()) continue;
+        nodeConsole.log(n.id, nodeConsole.prompt(n) + " " + text);
+        const response = nodeConsole.execute(n, text, {
+          graph,
+          metrics: result?.metrics,
+          edit: (fn) => change(fn, n.id),
+          traffic: (kind, a, b, p, name) => {
+            query = name || "";
+            mode = kind;
+            src = a;
+            dst = b;
+            if (p) port = p;
+            queued = true;
+            return "";
+          },
+        });
+        if (response) nodeConsole.log(n.id, response);
+        if (state.tab !== "cli")
+          state.notice = response || "Configuration updated.";
+      }
     } catch (error) {
+      if (state.tab !== "cli") state.notice = error.message;
       nodeConsole.log(n.id, "% " + error.message);
     }
     if (queued) return run(n.id);
@@ -1366,6 +1494,19 @@ for floor in range(1, 3):
     for desk in range(1, 4):
         pc = net.add_host(f"pc-{floor}-{desk}")
         net.add_link(pc, sw, port2=desk)`;
+  const floorsExample = `core = net.add_switch("core")
+net.equip(core, floor="1", rack="A")
+for floor in range(1, 6):
+    sw = net.add_switch(f"edge-{floor}")
+    net.equip(sw, floor=f"{floor}", rack="B")
+    net.add_link(core, sw, port1=floor, port2=24)
+    pc = net.add_host(f"desk-{floor}")
+    net.equip(pc, profile="laptop", floor=f"{floor}")
+    net.add_link(pc, sw, port2=1)
+server = net.add_host("inference")
+net.equip(server, profile="gpu", floor="5", rack="C", cards=2,
+          gpu="l4", model="Lab model", memory=16, replicas=2)
+net.add_link(server, "edge-5", port2=2)`;
   let draft = starter;
   function loadProject(project) {
     const imported = readDesign(JSON.stringify(project));
@@ -1395,13 +1536,18 @@ for floor in range(1, 3):
         <h3>Routing</h3><code>net.interface("west", 3,\n    "10.0.0.1/24")\nnet.route("west",\n    "0.0.0.0/0", "10.0.0.3")</code></div>
       </div>
       <output role="status">${graph.nodes.length ? "Building replaces the canvas. Undo restores the previous project." : "Change the example or write a new topology."}</output>
-      <footer><button id="starter">Example</button><button id="clearCode">Clear</button>
+        <footer><button id="starter">Example</button><button id="floorsExample">Five floors + GPU</button><button id="clearCode">Clear</button>
       <button id="saveCode">Download .py</button>
       <button class="primary" id="buildCode">Build network</button></footer>`;
     view.append(dialog);
     const editor = dialog.querySelector("textarea"),
       status = dialog.querySelector("output");
     editor.value = draft;
+    $("#floorsExample").onclick = () => {
+      editor.value = draft = floorsExample;
+      status.textContent =
+        "Editable example · five laptop clients and one model plan.";
+    };
     editor.oninput = () => {
       draft = editor.value;
       status.textContent = "";
@@ -1490,7 +1636,7 @@ for floor in range(1, 3):
       inspect: second
         ? "Ports"
         : node(focus)
-          ? "Console"
+          ? "Device"
           : selected()
             ? "Link"
             : "Devices",
@@ -1518,14 +1664,24 @@ for floor in range(1, 3):
   }
   function tools() {
     const tool = (k, title, label = "", disabled = false, pressed = null) =>
-      `<button data-do="${k}" title="${title}" aria-label="${title}" ${disabled ? "disabled" : ""} ${pressed == null ? "" : `aria-pressed="${pressed}"`} ${Object.hasOwn(types, k) ? 'draggable="true"' : ""}>${labIcon(k)}${label ? `<span>${label}</span>` : ""}</button>`;
+      `<button data-do="${k}" title="${title}" aria-label="${title}" ${disabled ? "disabled" : ""} ${pressed == null ? "" : `aria-pressed="${pressed}"`} ${Object.hasOwn(types, k) ? "data-place" : ""}>${labIcon(k)}${label ? `<span>${label}</span>` : ""}</button>`;
     return `<div class="labtools">
       <select id="layout" aria-label="Load topology">${choice === "custom" ? '<option value="custom" selected disabled>Custom</option>' : ""}${Object.entries(
         presets,
       )
         .map(([k, v]) => option(k, v, choice))
         .join("")}</select>
-      <div class="creation">${tool("h", "Add host", "Host")}${tool("s", "Add switch", "Switch")}${tool("r", "Add router", "Router")}${tool("link", "Connect nodes", "Link", false, joining)}${tool("ping", "Ping between devices", "Ping", !canPing(), pinging)}</div>
+      <div class="creation">${Object.entries(types)
+        .map(([key, label]) =>
+          tool(
+            key,
+            "Add " + (key === "gpu" ? label : label.toLowerCase()),
+            label,
+          ),
+        )
+        .join(
+          "",
+        )}${tool("link", "Connect nodes", "Link", false, joining)}${tool("ping", "Ping between devices", "Ping", !canPing(), pinging)}</div>
       <div class="files">${tool("code", "Python topology", "Python", !data.lab.enabled)}${tool("undo", "Undo edit", "", !history.past.length)}${tool("redo", "Redo edit", "", !history.future.length)}${tool("open", "Open topology")}${tool("save", "Save topology")}</div>
       <input type="file" hidden id="loadfile" accept=".json">
       </div>`;
@@ -1596,11 +1752,13 @@ for floor in range(1, 3):
         return;
       }
       if (button.dataset.do === "expand") {
-        const draft = $("#line").value;
+        const draft = $("#line")?.value;
         expanded = !expanded;
         show();
-        $("#line").value = draft;
-        $("#line").focus();
+        if (draft !== undefined) {
+          $("#line").value = draft;
+          $("#line").focus();
+        }
         return;
       }
       if (button.dataset.do === "submit") return submit($("#line").value);
@@ -1687,6 +1845,21 @@ for floor in range(1, 3):
       };
   }
   function bindInspector() {
+    devicePanel.bind(node(focus), {
+      nodes: graph.nodes,
+      bindPlacement,
+      show,
+      change,
+      submit,
+      test: (kind, peer) => {
+        const inbound = !!node(focus).hardware?.model;
+        mode = kind;
+        src = inbound ? peer : focus;
+        dst = inbound ? focus : peer;
+        nodeConsole.session(focus).notice = "";
+        run(focus, true);
+      },
+    });
     if ($("#tunnel"))
       $("#tunnel").onchange = (event) => {
         const link = selected(),
@@ -1770,6 +1943,7 @@ for floor in range(1, 3):
   }
   if (typeof module !== "undefined")
     module.exports = {
+      bindPlacement,
       placement,
       reserve,
       relocate,
@@ -1781,6 +1955,7 @@ for floor in range(1, 3):
       endpointsFor,
       readDesign,
       preset,
+      floorsExample,
     };
   return { show, stop };
 })(typeof module !== "undefined" ? require("./terminal.js") : nodeConsole);

@@ -1,3 +1,49 @@
+#site-map {
+  padding: 12px 0;
+  overflow-wrap: anywhere;
+  color: #afc3dc;
+}
+.site-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 12px;
+  margin: 12px 0;
+}
+.site-floors,
+.site-detail {
+  max-height: 380px;
+  overflow: auto;
+  background: #0c1421;
+  border: 1px solid #2c3e53;
+  padding: 12px;
+  border-radius: 8px;
+}
+.site-floors section > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(144px, 100%), 1fr));
+  gap: 6px;
+  margin: 6px 0 14px;
+}
+.site-floors button,
+.site-detail > div {
+  display: grid;
+  gap: 5px;
+  justify-content: start;
+  text-align: left;
+  white-space: normal;
+  padding: 9px;
+}
+.site-floors [aria-pressed="true"] {
+  background: #113f51;
+  border-color: #71d2e6;
+}
+.site-detail > div {
+  border-top: 1px solid #28384b;
+}
+.site-floors small,
+.site-detail small {
+  color: #9acadd;
+}
 .workbench {
   display: flex;
   flex-direction: column;
@@ -464,8 +510,21 @@
 .creation [data-do="ping"] svg {
   color: #f6c375;
 }
-.labtools [draggable] {
+.labtools [data-place],
+.part-list button {
   cursor: grab;
+  user-select: none;
+  touch-action: pan-y;
+}
+.labtools [data-place].dragging,
+.part-list button.dragging {
+  cursor: grabbing;
+  background: #193750;
+}
+.bays button.drop-target,
+#design.drop-target {
+  outline: 2px solid #87ceff;
+  outline-offset: -3px;
 }
 .labtools [aria-pressed="true"],
 .zoom [aria-pressed="true"] {
@@ -572,6 +631,12 @@
 #design .wire text {
   fill: #c3d6ef;
   font-weight: 480;
+}
+#design .wire .port-label {
+  stroke: #0b1320;
+  stroke-linejoin: round;
+  stroke-width: 4;
+  paint-order: stroke;
 }
 .wire circle {
   fill: #67d7ba;
@@ -952,9 +1017,240 @@
   height: clamp(150px, calc(100dvh - 390px), 72dvh);
   font-size: 13px;
 }
-.desk.reading .inspector:has(.term) {
+.desk.reading .inspector {
   margin-inline: auto;
   width: min(100%, 1040px);
+}
+.device-tabs {
+  display: flex;
+  gap: 3px;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--labline);
+}
+.device-tabs button {
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: 8px 5px;
+  background: none;
+  border-radius: 0;
+  font-size: 12px;
+  color: #b3c5dc;
+  flex: 1;
+}
+.device-tabs [aria-pressed="true"] {
+  color: #93eef2;
+  border-color: #51cad6;
+}
+.devicefield {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+.gpuplan:not([hidden]) {
+  display: grid;
+  gap: 12px;
+}
+.inspector .equivalent {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #080f19;
+  color: #b4e5eb;
+  margin: 0;
+  font-size: 12px;
+  padding: 12px;
+  border-radius: 6px;
+  max-height: 14em;
+  overflow: auto;
+}
+#device-notice:empty {
+  display: none;
+}
+#device-notice {
+  color: #9bdeea;
+}
+#parts,
+#custom-board[open] {
+  display: grid;
+  gap: 10px;
+}
+#custom-board summary {
+  cursor: pointer;
+  color: #9bcafc;
+}
+#parts .devicefield {
+  grid-template-columns: minmax(0, 1fr) 76px auto;
+  align-items: end;
+}
+#parts output {
+  font-size: 12px;
+  color: #a4dce4;
+  line-height: 1.4;
+}
+.part-list,
+.bays {
+  display: grid;
+  gap: 5px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr));
+}
+.part-list {
+  max-height: 214px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+#parts button[hidden] {
+  display: none;
+}
+.part-list button,
+.bays button {
+  display: grid;
+  text-align: left;
+  white-space: normal;
+  justify-content: stretch;
+  min-width: 0;
+  gap: 3px;
+  padding: 9px;
+  background: #131f31;
+}
+.part-list button[aria-pressed="true"],
+.part-list button:hover,
+.bays button:hover {
+  background: #193750;
+  border-color: #87ceff;
+}
+.part-list small,
+.bays small {
+  display: block;
+  color: #9eafc7;
+  font-size: 11px;
+}
+.bays button {
+  grid-template-columns: auto 1fr;
+  gap: 12px;
+  align-items: center;
+  border: 1px dashed #527089;
+}
+.bays b {
+  display: grid;
+  place-items: center;
+  border-radius: 5px;
+  background: #233046;
+  width: 27px;
+  height: 30px;
+  color: #9ac9ff;
+}
+.bays span {
+  overflow-wrap: anywhere;
+}
+.bays .occupied {
+  background: linear-gradient(115deg, #332753, #191c34);
+  border: 1px solid #816da1;
+}
+.bays .occupied b {
+  background: #604b8b;
+  color: #fff;
+}
+.chassis {
+  border: 1px solid #566982;
+  border-left: 5px double #5c6d7e;
+  border-right: 5px double #5c6d7e;
+  border-radius: 7px;
+  background: linear-gradient(175deg, #314158, #182335);
+  padding: 10px;
+  font:
+    12px/1.5 ui-monospace,
+    monospace;
+  box-shadow:
+    inset 0 2px 0 #68788b33,
+    0 3px 6px #0003;
+}
+.chassis .spread {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.jacks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(30px, 1fr));
+  gap: 4px;
+  margin-top: 10px;
+}
+.jacks .jack {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 4px;
+  font:
+    11px/1.1 ui-monospace,
+    monospace;
+  padding: 4px 2px;
+  background: #0c1422;
+  border: 1px solid #48596c;
+  border-radius: 3px;
+  max-width: 76px;
+  min-width: 0;
+}
+.jack i {
+  position: relative;
+  width: 19px;
+  height: 13px;
+  border: 1px solid #8997a4;
+  background:
+    linear-gradient(#0000 54%, #111c2b 55%),
+    repeating-linear-gradient(90deg, #a59165 0px 1px, #111c2b 1px 3px);
+}
+.jack i::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  right: 1px;
+  width: 5px;
+  height: 3px;
+  background: #52667c;
+}
+.jack.up i::after {
+  background: #56efba;
+}
+.jack.down i::after,
+.jack.disabled i::after {
+  background: #f7b55a;
+}
+.jacks .jack[aria-pressed="true"],
+.jacks .jack:hover {
+  background: #154558;
+  border-color: #5de2eb;
+}
+.creation [data-do="gpu"] svg {
+  color: #c9a4ff;
+}
+.labtools .creation {
+  min-width: 0;
+  overflow-x: auto;
+}
+.labtools .creation button {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+@media (max-width: 1350px) {
+  .labtools .creation button {
+    padding-inline: 6px;
+    gap: 5px;
+  }
+}
+@media (min-width: 541px) and (max-width: 1140px) {
+  .labtools .creation button span {
+    display: none;
+  }
+}
+@media (max-width: 540px) {
+  .labtools .creation {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .labtools .creation button {
+    min-width: 0;
+    gap: 3px;
+    padding-inline: 2px;
+    white-space: normal;
+  }
 }
 .desk.reading .canvas {
   display: none;

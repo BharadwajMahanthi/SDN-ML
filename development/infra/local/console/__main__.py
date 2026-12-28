@@ -10,6 +10,7 @@ from lab_runner import TOPOLOGIES, demo, executable
 from local_server import serve
 from network_view import network_snapshot, observe_adapter
 from packets import inspect_file
+from site_report import read_site
 from vpn import vpn_command
 
 
@@ -41,6 +42,9 @@ def main() -> int:
         "network",
         help="one passive OS network snapshot (local addresses and TCP peers)",
     )
+    commands.add_parser(
+        "site", help="project an authorized collector report offline"
+    ).add_argument("report", type=Path)
     vpn = commands.add_parser(
         "vpn", help="inspect or request changes to your system VPN profiles"
     )
@@ -58,6 +62,11 @@ def main() -> int:
     )
     web.add_argument(
         "--enable-network", action="store_true", help="allow local OS network snapshots"
+    )
+    web.add_argument(
+        "--site-report",
+        type=Path,
+        help="read a local site report on each authorized network refresh",
     )
     observe = commands.add_parser(
         "observe", help="sample local Ethernet metadata for up to two seconds"
@@ -100,6 +109,10 @@ def main() -> int:
             else f"{count} frames. The private report contains raw bytes."
         )
         return 0
+    if args.command == "site":
+        site = read_site(args.report)
+        print(json.dumps(site, indent=None if args.json else 2))
+        return 0 if site["status"] == "reported" else 1
     if args.command == "network":
         record = network_snapshot()
         print(json.dumps(record, indent=None if args.json else 2))
@@ -123,6 +136,8 @@ def main() -> int:
             parser.error("Expected a port from 0 to 65535")
         if args.observe_interface and not args.enable_network:
             parser.error("--observe-interface requires --enable-network")
+        if args.site_report and not args.enable_network:
+            parser.error("--site-report requires --enable-network")
         if args.transport and not args.observe_interface:
             parser.error("--transport requires --observe-interface")
         return serve(
@@ -133,6 +148,7 @@ def main() -> int:
             args.enable_network,
             args.observe_interface,
             args.transport,
+            args.site_report,
         )
 
     data = snapshot(root, getattr(args, "report", None))

@@ -9,18 +9,85 @@ const networkView = (() => {
     watch = [],
     latest = null;
   const period = 3000;
+  let selectedSiteDevice, siteSource;
   function stop() {
     stopSampling?.();
     stopSampling = null;
     version++;
     clearTimeout(timer);
     latest = null;
+    selectedSiteDevice = siteSource = undefined;
     ids.clear();
   }
   function matching(...values) {
     return values.some((value) => watch.includes(String(value).toLowerCase()));
   }
+  function paintSite(site) {
+    const root = $("#site-map");
+    $("#reveal").textContent =
+      (showAddresses ? "Mask" : "Show") +
+      (site?.devices ? " addresses and site labels" : " addresses");
+    if (!site?.devices) {
+      root.onclick = null;
+      selectedSiteDevice = siteSource = undefined;
+      root.textContent = site
+        ? "Site report " + site.status + "."
+        : "Connect a local inventory feed with --site-report FILE.";
+      return;
+    }
+    const { devices, links } = site;
+    if (siteSource !== site.source) selectedSiteDevice = undefined;
+    siteSource = site.source;
+    const labels = new Map(devices.map((d, i) => [d.id, "Device " + (i + 1)]));
+    const name = (id) =>
+      showAddresses ? esc(id) : labels.get(id) || "Unlisted peer";
+    const current =
+      devices.find((d) => d.id === selectedSiteDevice) ||
+      devices.find((d) => d.service?.shortfall) ||
+      devices[0];
+    selectedSiteDevice = current.id;
+    const floors = new Map();
+    for (const [index, d] of devices.entries()) {
+      const floor = d.floor ?? "";
+      if (!floors.has(floor)) floors.set(floor, []);
+      floors
+        .get(floor)
+        .push(
+          `<button data-site="${index}" aria-pressed="${current === d}"><b>${name(d.id)}</b><small>${esc(d.role)}${d.service?.shortfall ? " · below target" : ""}</small></button>`,
+        );
+    }
+    const neighbors = links.filter(
+      (l) => l.a === current.id || l.b === current.id,
+    );
+    const s = current.service;
+    const expired =
+      site.status === "stale" || Date.now() >= site.expires_at * 1000;
+    const old = root.querySelector(".site-floors");
+    const top = old?.scrollTop ?? 0,
+      focused = root.contains(document.activeElement);
+    root.innerHTML = `<div class="spread"><h3>Site map · ${devices.length} devices</h3>
+    <span class="${expired ? "warn" : ""}">${paused ? "Paused · " : ""}${expired ? "Stale" : "Reported"} · ${new Date(site.observed_at * 1000).toLocaleString()}</span></div>
+    <p>${showAddresses ? esc(site.source) + " · " : ""}${links.filter((l) => l.state === "reciprocal").length} reciprocal links · ${links.filter((l) => l.state === "conflict").length} conflicts · ${site.without_reciprocal.length} devices without reciprocal links</p>
+    <div class="site-grid"><div class="site-floors">${[...floors].map(([f, buttons], i) => `<section><b>${f ? (showAddresses ? "Floor " + esc(f) : "Group " + (i + 1)) : "Floor unknown"}</b><div>${buttons.join("")}</div></section>`).join("")}</div>
+    <div class="site-detail"><h3>${name(current.id)}${showAddresses && current.rack ? " · Rack " + esc(current.rack) : ""}</h3>
+    <p>Capabilities · ${esc(current.capabilities.join(" / ") || "unknown")}</p>
+    ${s ? `<p class="${s.shortfall ? "warn" : ""}">${showAddresses ? esc(s.model) : "Model"} · ${s.ready} ready / ${s.desired} requested</p>` : ""}
+    ${neighbors.map((l) => `<div><b>${name(l.a)} ${showAddresses ? esc(l.port_a) : ""} ${l.state === "reciprocal" ? "↔" : "→"} ${name(l.b)} ${showAddresses ? esc(l.port_b) : ""}</b><small>${esc(l.state)}</small></div>`).join("") || "No port reports"}</div></div>
+    <small>Source-reported inventory only. A reciprocal link has matching reports from both ports. Unreported devices and connections remain unknown.</small>`;
+    root.querySelector(".site-floors").scrollTop = top;
+    if (focused)
+      root
+        .querySelector('[aria-pressed="true"]')
+        ?.focus({ preventScroll: true });
+    root.onclick = (e) => {
+      const b = e.target.closest("[data-site]");
+      if (!b) return;
+      selectedSiteDevice = devices[+b.dataset.site].id;
+      paintSite(site);
+    };
+  }
   function paint() {
+    paintSite(latest.site);
     const {
       interfaces,
       neighbors,
@@ -231,7 +298,7 @@ const networkView = (() => {
    <pre>python3 development/infra/local/console vpn list
 python3 development/infra/local/console vpn connect PROFILE
 python3 development/infra/local/console vpn disconnect PROFILE</pre></details>
-   <div id="netissue" role="status"></div><div id="counts"></div>
+   <div id="netissue" role="status"></div><div id="site-map"></div><div id="counts"></div>
  <div class="netlegend"><span>Logical associations</span><span>Connected peer</span><span>Cached only</span><span>Watchlist</span></div>
  <div id="netgraph" class="board"></div>
  <div class="netnotes"><p id="cacheinfo"></p><p>Refreshes 3 seconds after each read. Cached entries do not establish presence. A single host cannot see all switches, other clients’ traffic, short flows or unconnected datagrams.</p></div></div>
@@ -250,6 +317,10 @@ python3 development/infra/local/console vpn disconnect PROFILE</pre></details>
           $("#netissue").textContent =
             "Snapshot failed. Previous observations are stale.";
           $("#nettime").textContent = "Stale";
+          if (latest?.site?.devices) {
+            latest.site.status = "stale";
+            paintSite(latest.site);
+          }
         }
       }
       if (active === version && !paused) timer = setTimeout(update, period);
@@ -269,8 +340,6 @@ python3 development/infra/local/console vpn disconnect PROFILE</pre></details>
     };
     $("#reveal").onclick = () => {
       showAddresses = !showAddresses;
-      $("#reveal").textContent =
-        (showAddresses ? "Mask" : "Show") + " addresses";
       if (latest) paint();
     };
     $("#applywatch").onclick = () => {

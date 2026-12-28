@@ -71,6 +71,7 @@ class _Declarations:
             "add_host": self.net.add_host,
             "add_switch": self.net.add_switch,
             "add_router": self.net.add_router,
+            "equip": self.net.equip,
             "add_link": self.net.add_link,
             "interface": self.net.interface,
             "route": self.net.route,

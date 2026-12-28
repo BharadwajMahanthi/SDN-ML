@@ -104,3 +104,35 @@ comparison is NOT_RUN.
 Next measure DHCP assignment, renewal, expiry and server loss using the
 same session clock. Other gaps include redundant switching, dynamic routing,
 multiple concurrent workloads and native verification on Windows and Linux.
+
+## Hands-on comparison on macOS · 2026-12-28
+
+Built and configured an eight-device topology in Packet Tracer 9.2.0.
+The endpoints were a PC and server on one LAN, a laptop and server on
+the other. Each LAN used a 2960-24TT and a 2911. Both routers had a
+static route through a /30 transit network. Rebuilt the same addresses
+and adjacencies in the local Python API and loaded the JSON with the
+studio reader. See NETLAB-PT-REVIEW in RESEARCH_LOG for the port mapping
+and packet sequence.
+
+| Workflow | Observed in Packet Tracer | Annulon scope |
+|---|---|---|
+| Wiring and boot | The router cables initially showed red at both ends. | New router ports in the toolbar start disabled. The numbered faceplate uses the same per-port configuration as the terminal. No IOS boot sequence or module hot-plug model. |
+| Configuration | Config emitted commands. Link and line state changed after activation. | Config runs the lab parser. CLI, physical jacks, static routes, VLANs and startup restore share state. The CLI implements a subset. |
+| Endpoints | The PC, laptop and servers provided device-specific tools. | Hosts have IP settings, terminal, ping and HTTP. GPU servers also expose per-card replica planning. No guest OS or model execution. |
+| Delivery | Seven Simple PDUs included three failures and four successes. | Four directions delivered before and after a cut, and timed out during it. Fresh Netlab trials did not reproduce the initial failures. |
+| Site | The logical workspace represented the devices placed there. | A separate read-only site projection consumes reported roles, links and service counts. A single report cannot establish complete physical coverage. |
+
+### Hardware data boundaries
+
+[Catalog and source keys](../development/infra/local/console/components.json)
+cover 64 reference profiles. The inputs include
+[NVIDIA workstation specifications](https://www.nvidia.com/en-us/products/workstations/professional-desktop-gpus/),
+[GeForce FE dimensions](https://www.nvidia.com/en-us/geforce/graphics-cards/40-series/rtx-4090/),
+[AMD Radeon PRO](https://www.amd.com/en/products/graphics/workstations/radeon-pro/w7800.html),
+[Intel Arc](https://www.intel.com/content/www/us/en/products/sku/241598/intel-arc-b580-graphics/specifications.html),
+[AMD Instinct](https://www.amd.com/content/dam/amd/en/documents/instinct-business-docs/product-briefs/instinct-mi210-brochure.pdf)
+and [Advantech board dimensions, p. 43](https://advcloudfiles.advantech.com/ecatalog/2024/04160922.pdf#page=43).
+Specific board variants can differ. Fit is conditional on the chassis
+assumptions documented in the [console guide](../development/infra/local/console/README.md#device-and-workload-planning).
+Full component qualification and a complete list of production GPUs remain open.

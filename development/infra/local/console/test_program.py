@@ -24,6 +24,24 @@ for floor in range(1,3):
 
 
 class Declarations(unittest.TestCase):
+    def test_component_mismatches_are_rejected_before_project_export(self):
+        for spec in [
+            'profile="laptop", gpu="l4", cards=1',
+            'profile="gpu", gpu="l4", cards=True',
+            'profile="gpu", gpu="missing", cards=1',
+            'profile="gpu", gpu="h100-sxm", cards=1',
+            'profile="gpu", gpu="l4", cards=5',
+            'profile="gpu", gpu="h200", cards=3',
+            'profile="gpu", gpu="h200", cards=1, chassis="edge"',
+            'profile="h", gpu="rtx5090", cards=1, psu=800',
+            'profile="h", gpu="rtx4090", cards=1, chassis="tower"',
+            'profile="h", gpu="rtx4090", cards=2, chassis="full", psu=1199',
+            'profile="gpu", model="model", memory=12',
+            'profile="gpu", floor=1',
+        ]:
+            with self.assertRaises(ValueError):
+                build_network('x=net.add_host("a")\nnet.equip(x,' + spec + ")")
+
     def test_literal_and_loop_boundaries(self):
         full = "a" * 64
         allowed = [
@@ -126,6 +144,29 @@ class Declarations(unittest.TestCase):
 
 @unittest.skipUnless(executable(), "requires native release binary")
 class Program(unittest.TestCase):
+    def test_gpu_project_and_fifth_floor_loss_recovery(self):
+        net = build_network("""core=net.add_switch("core")
+for floor in range(1,6):
+    s=net.add_switch(f"edge-{floor}")
+    net.equip(s,floor=f"{floor}")
+    net.add_link(core,s,port2=24)
+    h=net.add_host(f"pc-{floor}")
+    net.equip(h,profile="laptop",floor=f"{floor}")
+    net.add_link(h,s)
+x=net.add_host("inference")
+net.equip(x,profile="gpu",gpu="l4",cards=2,model="model",memory=16,replicas=2)
+net.add_link(x,"edge-5")""")
+        nodes = net.project()["nodes"]
+        self.assertEqual(nodes[-1]["hardware"]["boards"], ["l4", "l4"])
+        nodes[-1]["hardware"]["boards"].clear()
+        self.assertEqual(len(net.project()["nodes"][-1]["hardware"]["boards"]), 2)
+        for up in (True, False, True):
+            net.set_link("core", "edge-5", up)
+            run = net.run("http", "pc-1", "inference")
+            self.assertIn("elapsed_ms", run["metrics"])
+            self.assertIs(run["ok"], up)
+            self.assertTrue(net.ping("pc-1", "pc-2")["ok"])
+
     def test_two_center_layout_groups_each_lan(self):
         project = campus(2).project()
         nodes = {n["name"]: n for n in project["nodes"]}

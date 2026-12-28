@@ -5,11 +5,13 @@ import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
+from annulon_netlab import COMPONENTS
 from evidence import snapshot
 from lab_runner import TOPOLOGIES, demo, executable, experiment
 from lab_session import SessionError, Sessions
 from network_view import network_snapshot, observe_adapter
 from packets import MAX_CAPTURE, dissect
+from site_report import read_site
 from topology_source import build_network
 from vpn import vpn_status
 from web_review import ResponseReview
@@ -21,6 +23,9 @@ ASSETS = {
     "/packets.js": ("packets.js", "text/javascript"),
     "/packets.css": ("packets.css", "text/css"),
     "/terminal.js": ("terminal.js", "text/javascript"),
+    "/hardware.js": ("hardware.js", "text/javascript"),
+    "/device.js": ("device.js", "text/javascript"),
+    "/parts.js": ("parts.js", "text/javascript"),
     "/studio.js": ("studio.js", "text/javascript"),
     "/simulation.js": ("simulation.js", "text/javascript"),
     "/simulation.css": ("simulation.css", "text/css"),
@@ -39,6 +44,7 @@ def server(
     enable_network: bool = False,
     observe_interface: str | None = None,
     transport: bool = False,
+    site_report: Path | None = None,
 ) -> HTTPServer:
     review = ResponseReview() if enable_lab else None
     sessions = Sessions()
@@ -117,6 +123,11 @@ def server(
                 if not enable_network:
                     return self.reply(403)
                 result = network_snapshot()
+                if site_report is not None:
+                    result["site"] = read_site(site_report)
+                    status = result["site"]["status"]
+                    if status != "reported":
+                        result["issues"].append(f"Site report {status}.")
                 result["vpn"] = vpn_status()
                 if result["issues"]:
                     print(
@@ -134,6 +145,7 @@ def server(
                 "enabled": enable_lab,
                 "installed": bool(executable()),
                 "presets": TOPOLOGIES,
+                "components": COMPONENTS,
             }
             self.reply(200, json.dumps(data).encode(), "application/json")
 
@@ -245,10 +257,18 @@ def serve(
     enable_network: bool = False,
     observe_interface: str | None = None,
     transport: bool = False,
+    site_report: Path | None = None,
 ) -> int:
     try:
         with server(
-            root, report, port, enable_lab, enable_network, observe_interface, transport
+            root,
+            report,
+            port,
+            enable_lab,
+            enable_network,
+            observe_interface,
+            transport,
+            site_report,
         ) as http:
             print(
                 f"Annulon  http://127.0.0.1:{http.server_port}/   Ctrl+C to stop",

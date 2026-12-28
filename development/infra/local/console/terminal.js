@@ -1,6 +1,6 @@
 "use strict";
 // This console edits a lab design. Only normalized configuration reaches Rust.
-const nodeConsole = (() => {
+const nodeConsole = ((hardware) => {
   const sessions = new Map();
   const address = (n) => n.cidr || "10.0.0." + n.id.slice(1) + "/24";
   const enabled = (e) => e.up && !e.disabled?.length;
@@ -39,6 +39,11 @@ const nodeConsole = (() => {
     );
     if (!id) return null;
     const device = { id };
+    // New interactive routers ship shut. Imported projects and declared topologies keep their own state.
+    if (kind === "r")
+      device.detached = Object.fromEntries(
+        numbers(id).map((p) => [p, { down: true }]),
+      );
     if (kind === "h" && addressInUse(device, nodes)) {
       // At most 31 other hosts occupy this /24. Pick the first free lab address.
       device.cidr = Array.from({ length: 32 }, (_, i) =>
@@ -487,6 +492,18 @@ const nodeConsole = (() => {
       edit(() => (n.startup = value));
       return "Startup configuration saved in this project. Save topology to keep it on disk.";
     }
+    if (cmd === "show inventory")
+      return (
+        hardware.describe(n) +
+        "\n" +
+        numbers(id).length +
+        " ports · " +
+        ports.length +
+        " cabled"
+      );
+    if (cmd === "show workload" && host) return hardware.workload(n);
+    if (cmd === "enable" && !state.mode)
+      return "Lab configuration commands available.";
     if (cmd === "show running-config")
       return configText(id, snapshot(n, ports));
     if (cmd === "show startup-config" || cmd === "reload") {
@@ -502,6 +519,7 @@ const nodeConsole = (() => {
       return [
         "show running-config | show startup-config | show interfaces | show ip interface brief | show counters",
         "write memory | copy running-config startup-config | reload",
+        host ? "show inventory | show workload" : "show inventory",
         host
           ? "ping <host or IP> | udp <host> [port] | tcp <host> [port] | http <host> [port] | dns <server> [hN.test] | web <server> [hN.test]"
           : router
@@ -858,6 +876,8 @@ const nodeConsole = (() => {
     throw Error("Unsupported command. Enter help.");
   }
   return {
+    hardware,
+    portConfig,
     address,
     routerPorts,
     routerLink,
@@ -884,5 +904,5 @@ const nodeConsole = (() => {
     session,
     reset: () => sessions.clear(),
   };
-})();
+})(typeof module !== "undefined" ? require("./hardware.js") : labHardware);
 if (typeof module !== "undefined") module.exports = nodeConsole;

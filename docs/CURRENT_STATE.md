@@ -2482,3 +2482,25 @@ in the ADR (autonomy tiers, first device families, deployment form).
 ADR-072 amendment 1: the same product also secures a single server, for
 example one serving LLMs — Annulon's original host scope, with five
 LLM-specific threats listed and all `NOT_RUN`.
+
+### 2026-12-28 · Device planning and site reports (NETLAB-PT-REVIEW)
+
+ADR-073 adds Physical, Config, CLI, Desktop and Attributes where
+applicable, 64 GPU profiles, seven lab chassis, custom PCIe boards,
+per-card placement checks and the editable Five floors + GPU design.
+New interactive router ports require activation. The studio and Python
+share the component table. Old projects keep their link settings.
+
+VERIFIED on this Mac for local simulator interactions only. Packet
+Tracer 9.2.0 and Netlab both routed across two switches and two routers.
+The initial Packet Tracer failures are recorded in RESEARCH_LOG along
+with the Netlab cut and recovery. No inference or physical enforcement
+was exercised. Native Windows and Linux checks for these changes are NOT_RUN.
+
+Handoff to DISCOVERY-01. The console accepts the v1 local file via
+`site FILE` and `serve --enable-network --site-report FILE`. Its read-only
+projection displays roles, gaps and optional readiness, with site labels
+masked by default in the UI. The other task's exporter was checked offline
+using its two-switch fixture. Live collection, identity assurance, alerts
+and enforcement each need their own evidence. Next verify an authorized
+collector's atomically refreshed file through the console on a real site.

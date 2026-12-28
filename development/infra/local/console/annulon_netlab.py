@@ -9,6 +9,52 @@ from copy import deepcopy
 from pathlib import Path
 
 import lab_runner as runner
+from evidence import read_artifact
+
+COMPONENTS, _ = read_artifact(Path(__file__).with_name("components.json"))
+
+
+def _assembly(
+    kind: str, gpu: str, cards: int, chassis: str | None, psu: int | None
+) -> dict:
+    """Validate a homogeneous set of cards against the shared bay specifications."""
+    if (
+        type(cards) is not int
+        or cards < 0
+        or not isinstance(gpu, str)
+        or bool(cards) != bool(gpu)
+    ):
+        raise ValueError("Supply a GPU catalog ID and a positive card count together.")
+    if kind not in COMPONENTS["defaults"]:
+        if gpu or chassis is not None or psu is not None:
+            raise ValueError("This device has no GPU slots.")
+        return {}
+    if chassis is None:
+        chassis = COMPONENTS["defaults"][kind]
+    system = COMPONENTS["systems"].get(chassis) if isinstance(chassis, str) else None
+    if not system or kind not in system["profiles"] or cards > system["bays"]:
+        raise ValueError("Incompatible chassis or too many cards.")
+    if psu is None:
+        psu = system["psu"]
+    if type(psu) is not int or not system["base"] <= psu <= 10000:
+        raise ValueError("Invalid power supply budget.")
+    if gpu:
+        part = COMPONENTS["cards"].get(gpu)
+        if (
+            not part
+            or part["kind"] != system["kind"]
+            or part["width"] > system["width"]
+            or (
+                system["length"]
+                and (not part["length"] or part["length"] > system["length"])
+            )
+        ):
+            raise ValueError("GPU does not match the slot, cooling or clearance.")
+        if part["watts"] > system["perBay"] or psu < max(
+            part["psu"], system["base"] + cards * part["watts"]
+        ):
+            raise ValueError("Insufficient power for this GPU configuration.")
+    return {"chassis": chassis, "psu": psu, "boards": [gpu] * cards}
 
 
 def _positions(nodes: list[str], links: list[dict]) -> dict[str, tuple[int, int]]:
@@ -63,6 +109,7 @@ class Network:
         self._links: list[dict] = []
         self._addresses: dict[str, str] = {}
         self._network: dict[str, dict] = {}
+        self._hardware: dict[str, dict] = {}
 
     def _device(self, name: str) -> str:
         if name in self._names:
@@ -115,6 +162,59 @@ class Network:
 
     def add_router(self, name: str) -> str:
         return self._add("r", name)
+
+    def equip(
+        self,
+        device: str,
+        *,
+        profile: str | None = None,
+        floor: str = "",
+        rack: str = "",
+        cards: int = 0,
+        gpu: str = "",
+        chassis: str | None = None,
+        psu: int | None = None,
+        model: str = "",
+        memory: int | None = None,
+        replicas: int | None = None,
+    ) -> None:
+        """Install a matched set of boards. Use GB for whole-replica budgets."""
+        node = self._device(device)
+        kind = node[0] if profile is None else profile
+        allowed = (
+            ("h", "laptop", "server", "gpu") if node.startswith("h") else (node[0],)
+        )
+        if kind not in allowed:
+            raise ValueError("Incompatible device profile.")
+        for label in (floor, rack):
+            if (
+                not isinstance(label, str)
+                or label.strip() != label
+                or not re.fullmatch(r"[A-Za-z0-9 ._-]{0,32}", label)
+            ):
+                raise ValueError("Invalid floor or rack label.")
+        attrs = {"profile": kind, "floor": floor, "rack": rack}
+        attrs.update(_assembly(kind, gpu, cards, chassis, psu))
+        if not isinstance(model, str) or (
+            model
+            and (
+                "boards" not in attrs
+                or model.strip() != model
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}", model)
+            )
+        ):
+            raise ValueError("Supply a short model label for a GPU-capable system.")
+        if "boards" in attrs:
+            attrs["model"] = model
+        for key, value in (("memory", memory), ("replicas", replicas)):
+            limit = COMPONENTS["limits"][key]
+            if model:
+                if type(value) is not int or not 1 <= value <= limit:
+                    raise ValueError(f"Supply {key} between 1 and {limit}.")
+                attrs[key] = value
+            elif value is not None:
+                raise ValueError(f"Unexpected {key} for this profile.")
+        self._hardware[node] = attrs
 
     def interface(self, device: str, port: int, ip: str) -> None:
         """Assign an IPv4 prefix to a router port or a switch VLAN interface."""
@@ -280,6 +380,8 @@ class Network:
         for node, name in self._names.items():
             x, y = positions[node]
             row = {"id": node, "x": x, "y": y}
+            if node in self._hardware:
+                row["hardware"] = deepcopy(self._hardware[node])
             if node != name:
                 row["name"] = name
             if node in self._addresses:

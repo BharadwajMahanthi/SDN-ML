@@ -66,14 +66,20 @@ python3 development/infra/local/console serve --enable-lab --enable-network
 ```
 
 The studio opens **Blank**. Choose **Write Python**, load a saved project,
-or start with a selectable design like **Two routers**. Click Host, Switch or Router for automatic placement, or drag
+or start with a selectable design like **Two routers**. Click a host, laptop,
+server, GPU server, switch or router for automatic placement, or drag
 one from the toolbar onto the diagram. Then choose
 **Link** and the two devices. Pick a numbered interface at each end and
 click **Connect ports**. Occupied ports show their peer and cannot be reused.
 The cable ends are independent. Removing a cable frees both numbers and
 leaves local port configuration on the device. Older files without port
 numbers get the first available number in design order. Drag to arrange. Select a link for availability,
-one-way delay in virtual ms or rate in Mbps. Select a node for its terminal.
+one-way delay in virtual ms or rate in Mbps. Select a node and open **CLI**
+for its terminal. Router ports on newly placed devices start disabled.
+Open **Physical**, choose a numbered port and use **Enable** in **Config**
+or `no shutdown` after selecting the interface in the CLI. Assigning an
+address does not enable the interface. Saved designs, presets and Python
+declarations keep their configured link state.
 Save and reopen a local topology JSON file to retain the design, including
 the assigned addresses and disabled interfaces. A browser reload starts fresh.
 Undo and redo step through design edits. Imported devices with overlapping
@@ -205,9 +211,55 @@ routes to both LANs. Try the following in order.
 4. To keep this lab, save each device's startup settings as needed,
    then choose **Save topology**. Reopen the JSON with **Open topology**.
 
+### Device and workload planning
+
+1. Open **Python topology → Five floors + GPU → Build network**. Click
+   **inference** on floor 5 and open **Physical → Expand device**.
+2. Filter for L40S. Drag it into bay 3 or choose the card then the bay.
+   The power estimate becomes 894 W. Try a GeForce card in the remaining
+   bay to see a cooling mismatch. Click an occupied bay to remove its board.
+   Select a platform and PSU and press **Apply** before installing parts.
+3. Use **Attributes** to change floor, rack and model budget. In **Desktop**
+   check the plan alongside a ping or HTTP GET. A model changes the test
+   direction to inbound from the selected client. A reply checks the virtual
+   path. No inference, GPU code, runtime or model files are involved.
+4. **Save config** stores the network startup state on a device. Save the
+   project JSON to retain the topology, components, model plan and network
+   configuration across browser reloads. Use `show inventory` and, on hosts,
+   `show workload` in the device terminal to inspect the plan.
+
+Host accepts compact, workstation and full tower chassis. Server and GPU
+server support forced-air PCIe, and GPU server also supports SXM4 and SXM5
+platforms. A laptop has no replaceable GPU here. Each bay has independent
+space and power limits. SXM modules must match. Supply must cover base plus
+board power and each published minimum system PSU where recorded. The
+64 catalog profiles use nominal dimensions and board power for the specific
+reference variants in [components.json](components.json). Each entry links
+to `sources` via `source` and optionally `lengthSource`. A zero PSU field
+means no additional minimum is modeled. The seven chassis are lab presets.
+These checks omit CPU, chipset, PCIe lanes, connectors, cable bends,
+transient load, drivers and vendor qualification.
+
+For an unlisted PCIe variant, use **Custom PCIe board**, provide all
+fields and select the board. Drag its labeled entry to an empty bay.
+Installed custom designs become reusable on this project's other machines.
+Each replica needs the entered GB including overhead on one board. Capacity
+is the sum of the per-card whole replica counts. VRAM is never pooled.
+
+Python uses the same catalog IDs and chassis limits. For example
+
+```python
+server = net.add_host("inference")
+net.equip(server, profile="gpu", chassis="rack", cards=2, gpu="l4",
+          floor="5", rack="C", model="Lab model", memory=16, replicas=2)
+```
+
+Each `equip` call replaces the device plan. Use the GUI for mixed PCIe
+cards or custom variants. Other device profiles accept floor and rack too.
+
 ### Node consoles
 
-Select a node to open its console in the tools panel. Each node keeps its own prompt,
+Select a node and choose **CLI** in the tools panel. Each node keeps its own prompt,
 interface selection and recent commands in the current tab. Use **Expand**
 for longer output. Enter `help`.
 The command set is deliberately limited to lab devices. No host shell, vendor
@@ -332,6 +384,42 @@ No scans, packet injection, remote name lookups or changes to interfaces occur.
   read. **Pause** freezes the display. **Apply** highlights exact comma- or
   space-separated IPs, numeric ports, TCP or UDP. Other rows remain visible.
   Each source is bounded. More than 512 rows per category triggers a warning.
+
+### Optional site report
+
+Use `python3 development/infra/local/console site FILE` for an offline
+projection. Exit 0 means a current report, 1 means stale, invalid or
+unavailable. The CLI includes inventory labels. For the local web view
+use `serve --enable-network --site-report FILE`. Point it at an authorized
+collector's regular JSON file. The console reads that path at each network
+refresh and masks site labels until you choose to show addresses and labels.
+Publish a complete file via atomic replacement on the same filesystem.
+
+Version 1 accepts a source label, integer Unix seconds in `observed_at`,
+`valid_for_s` from 1 to 3600, 1–1024 devices and at most 4096 directional
+neighbor reports, all within 2 MiB. Each report names the reporting device,
+its port, the peer and the peer's port. A schematic input follows. Its
+timestamp is historical so the viewer will mark it stale.
+
+```json
+{
+  "version": 1, "source": "inventory", "observed_at": 1700000000, "valid_for_s": 300,
+  "devices": [
+    {"id": "edge", "capabilities": ["bridge"], "floor": "5"},
+    {"id": "compute", "capabilities": ["server", "gpu"], "rack": "C",
+     "service": {"model": "model-a", "ready": 1, "desired": 2}}
+  ],
+  "neighbors": [["edge", "p2", "compute", "nic"], ["compute", "nic", "edge", "p2"]]
+}
+```
+
+Supported capabilities are bridge, router, wlan, firewall, station, server
+and gpu. An empty list means unknown. Floor, rack and service are optional.
+Labels start with an ASCII letter or digit and can include spaces, dots,
+underscores, colons, slashes and hyphens up to 64 characters. Avoid outer
+whitespace. Current, reciprocal claims can still be incomplete or wrong.
+One-sided links, unlisted peers and port conflicts remain explicit.
+The file cannot issue lab commands or request a broker action.
 
 ### Optional local Ethernet samples
 

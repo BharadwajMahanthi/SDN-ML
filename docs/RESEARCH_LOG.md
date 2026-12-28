@@ -1874,3 +1874,119 @@ from a registered app file, which the local help does not explain how to
 produce), or a Script Module, JavaScript running inside Packet Tracer.
 The 334 bundled sample networks are in Packet Tracer's encrypted format
 and were not opened. Nothing was copied into the repository.
+
+### 2026-12-28 · NETLAB-PT-REVIEW · direct desktop comparison
+
+VERIFIED in the installed macOS app (bundle com.netacad.PacketTracer9.2.0)
+using the GUI. The short app name failed, so I selected its installed ID.
+In the untitled Logical workspace I placed a 2960-24TT, a PC-PT and a
+Server-PT. Workspace List showed Switch0, PC0 and Server0 powered on,
+positions, zero links and separate end port selectors. PC0 → Desktop →
+IP Configuration opened on FastEthernet0 with blank static IPv4 settings,
+DHCP, IPv6 auto configuration, gateway and DNS controls. The Add Link
+defaults (Console and the same Switch0 port at both ends) returned an
+unsuccessful connection. I dismissed the error and left the three devices
+in the unsaved workspace. No end-to-end Cisco transfer was measured.
+
+REPORTED separately by the owner's six screenshots in this session.
+The switch exposes a physical faceplate, interface list, startup/running
+controls, equivalent commands, CLI interface context and attributes.
+The PC exposes modules and a desktop. Compare workflows against these
+controls without treating a screenshot as evidence about forwarding.
+
+**First implementation check.** On macOS in development/infra/local,
+`node --test --test-reporter=dot console/*.test.cjs` and `python3 -B -m
+unittest discover -s console -q` exited 0 on the pre-existing tests.
+Piped `node -p 'require("./console/studio.js").floorsExample'` to
+`topology_source.build_network`. Project size was 12 nodes (core + five
+switches + five laptops + one GPU server) and 11 links (five uplinks +
+five access cables + one server). Called set_link("edge-5", "core", up)
+for True, False, True, then run("http", "desk-1", "inference") each time.
+VERIFIED in the native userspace lab only. The HTTP results were 200 at
+41 virtual ms, timeout at 30000 virtual ms with a truncated event trace,
+and 200 at 41 virtual ms. The model budget is planning input. Inference,
+physical delivery and containment were NOT_RUN.
+
+**Packet Tracer 9.2.0 on macOS, background logical workspace.** Built an
+eight-node site from an empty canvas. Two 2911s joined on 10.10.12.0/30
+(.1 on Router0 Gi0/1 and .2 on Router1 Gi0/0). Each remaining LAN port
+(Gi0/0 on Router0 and Gi0/1 on Router1) is .1 on 10.10.1.0/24 or
+10.10.2.0/24 through its own 2960-24TT. Set the other LAN's static
+route via the opposite transit address. Saved both running configs to
+virtual NVRAM. PC0 and Laptop0 use .10 on their respective LANs, Server0
+and Server1 use .20. Config → FastEthernet0 exposed address controls
+missing from the servers' Desktop accessibility tree.
+
+Workspace List showed six red ends on the three router cables initially.
+A changed checkbox value alone did not enable a port on reopen. Used the
+visible On control and checked the generated no shutdown, link and line
+protocol messages. Four enabled interfaces yielded 14 green ends (seven
+cables × two). Realtime → Simple PDU → Scenario 0 Last Status, in order,
+retains rows 0–6. PC0 to Laptop0 failed twice, Server0 to Server1 failed,
+then Server1 to Server0, Server0 to Server1, Laptop0 to PC0 and PC0 to
+Laptop0 succeeded. Four successes and three failures. No intervening
+route change. Cache warm-up is a HYPOTHESIS, the table cannot give a
+cause. VERIFIED only for these simulator interactions. No .pkt save
+dialog was opened. Newly placed GUI routers in Netlab now require
+explicit port activation, preserving existing projects and Python defaults.
+
+**Matched layout.** In the output directory, routed_office.py creates
+the same seven adjacencies, aliases and addresses with Network, mapping
+router Gi0/0 and Gi0/1 to Netlab ports 1 and 2. Switch0 ports 1, 2 and 3
+lead to PC0, Server0 and Router0. Switch1 ports 1, 2 and 3 lead to
+Router1, Laptop0 and Server1. The browser's readDesign read the exported
+JSON as 8 nodes, 7 links. With development/infra/local/console and the
+output directory on PYTHONPATH, call routed_office.build(), set_link on
+Router0 and Router1 for True, False, True, then ping both ways between
+PC0 and Laptop0 and both ways between Server0 and Server1 at each step.
+All four reported 21 virtual ms on each intact run, all four timed out
+at 2000 virtual ms during disconnection. Exit 0 for the 12 assertions.
+Separate Netlab runs start fresh. They did not reproduce Packet Tracer's
+first failures. No simulator timings are wall-clock network latencies.
+
+**Component checks.** The first 48-card draft lacked five PCIe lengths.
+Added nominal lengths from the sources keyed by source or lengthSource
+in components.json. 6.6 and 10.5 inches × 25.4 rounded up to 168 and
+267 mm. SXM has no PCIe slot width or length. Added 12 GeForce FE boards
+and four server cards, giving 64 total. Lab chassis budgets are explicit
+assumptions. Device tests check catalog source keys, fit, conflicting
+form factors, PSU thresholds, VRAM placement and invalid imports.
+
+**Browser check.** Five floors + GPU, Physical, expand device, filter
+L40S. A background drag on the initial HTML drag handler selected the
+card but left bay 3 empty at 544 W. Click-to-place worked. Replaced this
+with a shared, local pointer handler. In a fresh build, drag alone set
+bay 3 and raised 400 + 2 × 72 = 544 W to 894 W (+350 W). Dragging a
+4090 into bay 4 was refused and power stayed at 894 W. Desktop showed
+floor(24/16) × 2 + floor(48/16) = 5 whole replicas. Inbound GET from h1
+reached h6 in 41 virtual ms. Dragging a router onto this canvas added
+one router with Gi0/1 disabled. Undo restored 6 hosts, 6 switches and
+11 links. Prior browser check on the original 2-card layout used
+Save config on s1, shut Gi0/5, then restored startup. GET changed
+from 41 virtual ms to timeout at 30000 and back to 41.
+
+**Integration with DISCOVERY-01.** Offline only, against the concurrent
+producer in the shared tree. Used test_model.pair() and NOW, then
+site_report(build_model(pair(), NOW), "paired") → project_site at NOW
+and NOW + 300 seconds. Exit 0. Both yielded three devices, one reciprocal
+and one one-sided link. Status moved from reported to stale. This is a
+contract check using a fixture, not a survey of any physical site.
+
+**Custom boards and final checks.** The custom design tile initially
+supported selection only. Added project-scoped reuse and the same drag
+as catalog cards. An explicitly user-defined 200 W test board moved the
+five-floor plan from 544 to 744 W, reappeared as custom, and disappeared
+after Undo. Repeated L40S drag and HTTP GET gave 894 W and 41 virtual ms.
+In development/infra/local, `python3 -B -m unittest discover -s console -q`
+ran 62 tests, `node --test console/*.test.cjs` ran 33, and
+`cargo test --locked -q --manifest-path netlab/Cargo.toml` ran 10 + 4 +
+20 = 34. Each exited 0. Ruff flagged import order during development,
+fixed before rerunning the check. These checks cover local logic, file
+validation, UI interactions and the native lab. Hardware deployment,
+component certification, mutation, load and cross-OS runs for this
+revision are NOT_RUN.
+
+The first staged check_secrets failed on the long public H200 NVL
+retailer URL in components.json (high entropy). Substituted the
+product brief p. 7 for the same nominal 10.5-inch two-slot specification.
+The unchanged scanner then returned OK, exit 0.

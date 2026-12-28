@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import stat
 from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime
@@ -71,10 +73,17 @@ def _decode(data: bytes) -> dict:
     return value
 
 
-def _read(path: Path) -> tuple[dict, str]:
-    if path.is_symlink() or not path.is_file():
+def read_artifact(path: Path) -> tuple[dict, str]:
+    """Read one bounded regular file, rejecting replacement between checks."""
+    before = path.lstat()
+    if not stat.S_ISREG(before.st_mode):
         raise ValueError("Missing regular file")
-    with path.open("rb") as handle:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    flags |= getattr(os, "O_BINARY", 0)
+    with os.fdopen(os.open(path, flags), "rb") as handle:
+        current = os.fstat(handle.fileno())
+        if not stat.S_ISREG(current.st_mode) or not os.path.samestat(before, current):
+            raise ValueError("Artifact replaced during open")
         raw = handle.read(MAX_FILE + 1)
     if len(raw) > MAX_FILE:
         raise ValueError("Artifact too large")
@@ -174,7 +183,7 @@ def _check_measurements(data: dict, answers: dict) -> None:
 
 
 def run_view(path: Path, key: str) -> dict:
-    data, digest = _read(path)
+    data, digest = read_artifact(path)
     answers, verdict, note = _checks(key, data)
     _check_measurements(data, answers)
     env = data.get("environment", data)
@@ -234,7 +243,7 @@ def run_view(path: Path, key: str) -> dict:
 
 
 def capabilities(path: Path) -> list[dict]:
-    data, _ = _read(path)
+    data, _ = read_artifact(path)
     rows = []
     if data.get("schema_version") != 1:
         raise ValueError("Unsupported capability format")
@@ -312,7 +321,7 @@ INVALID = (
 
 # An explicit data contract for the finite set of historical recordings.
 # Updating this list is a review step, never a side effect of loading a run.
-QUESTIONS = _read(Path(__file__).with_name("questions.json"))[0]
+QUESTIONS = read_artifact(Path(__file__).with_name("questions.json"))[0]
 
 
 def snapshot(root: Path, report: Path | None = None) -> dict:

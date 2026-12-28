@@ -2224,3 +2224,35 @@ every row is `NOT_RUN`.
 **Deployment, one codebase.** The same core and broker run on a server
 (host agent), on a network sensor or controller (the network side of this
 ADR), or both; which detectors and backends load is configuration.
+
+## ADR-073 · Device planning and attributed site reports · 2026-12-28
+
+**Status.** Accepted for the local console. ADR-072 remains proposed for
+collectors, rehearsal and enforcement.
+
+**Problem and current approach.** The console models ports, forwarding and
+traffic. It has no compute budget and local socket observations cannot tell
+us which floor a server is on or which switch port it uses.
+
+**Proposal.** Keep optional hardware and placement in the editable project,
+outside the startup network configuration. Render the same ports and apply
+the same command parser in Physical, Config and CLI. A placement test checks
+whole replicas per card and runs the existing isolated HTTP experiment
+separately from any inference. No execution of model files.
+
+Use the existing opt-in network read path to accept a bounded, versioned
+local report from an operator-selected collector. Show source, time, gaps,
+role evidence, reciprocal port reports and service health separately from
+the OS snapshot. Keep unknowns, disagreements and unavailable data visible.
+No credentials, probes, automatic trust, live configuration or route from
+reports into the broker or lab traffic commands.
+
+**Benefits, costs and risks.** An integration can refresh a multi-floor
+view without giving the console device access. The collector and its clock
+remain trust assumptions. A report can be incomplete or wrong. Resource
+budgets omit runtime overhead unless included by the planner.
+
+**Migration and evidence.** Existing project files and launches without a
+feed remain valid. Test conflicting, malformed, replaced and stale reports,
+old file import, CLI equivalence, capacity limits and a cut virtual link.
+Site deployment and inference require independent measurements.
