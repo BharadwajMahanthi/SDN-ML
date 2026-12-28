@@ -2551,3 +2551,16 @@ NOT_RUN.
 
 Next: a real managed switch, or comparison of successive scans. The v1 report still
 has no field for findings, so the console cannot show attack warnings.
+
+## 2026-12-28 · DISCOVERY-03 · repeated scans with change detection
+
+`python -m annulon.discovery.watch --config FILE --state DIR --site-report
+~/.annulon/site.json --interval 60` repeats the scan, keeps an inventory across
+restarts, and writes what appeared, moved, disconnected or returned to
+`DIR/changes.jsonl`. VERIFIED on REF-VM only, six runs in three parts, with idle and
+undisturbed networks as controls ([DISCOVERY](DISCOVERY.md), KF-161). The site report
+format is unchanged, so the console shows the map and not the changes; that needs a
+field agreed with NETLAB. Physical switches remain NOT_RUN.
+
+KF-162: `tools/mutate.py` could reuse a previous mutant's compiled code. Fixed.
+Mutation results for fast tests outside discovery need to be run again.

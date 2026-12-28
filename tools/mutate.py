@@ -151,6 +151,18 @@ def _release_lock() -> None:
 MUTANT_TIMEOUT_SECONDS = float(os.environ.get("ANNULON_MUTANT_TIMEOUT", "180"))
 
 
+def _environment() -> dict[str, str]:
+    """No compiled file is written or read while mutating.
+
+    Python trusts a compiled file whose source has the same size and the same
+    modification time in whole seconds. Two mutants of equal length tested
+    within a second matched, so the second was judged by running the first
+    (KF-162). Nothing exists below the null device, so nothing is found there.
+    """
+    return {**os.environ, "ANNULON_MUTATION_RUN": "1", "PYTHONDONTWRITEBYTECODE": "1",
+            "PYTHONPYCACHEPREFIX": os.path.join(os.devnull, "none")}
+
+
 class BaselineFailed(SystemExit):
     """The nominated tests do not pass on unmutated source."""
 
@@ -172,7 +184,7 @@ def check_baseline(tests: list[str]) -> None:
         [sys.executable, "-m", "pytest", *tests, "-x", "-q",
          "-p", "no:cacheprovider", "--no-header"],
         capture_output=True, text=True, cwd=REPO, timeout=600,
-        env={**os.environ, "ANNULON_MUTATION_RUN": "1"})
+        env=_environment())
     if result.returncode != 0:
         tail = (result.stdout + result.stderr).strip().splitlines()[-3:]
         raise BaselineFailed(
@@ -235,7 +247,7 @@ def run(module: Path, tests: list[str], *, limit: int | None = None,
                     # These are the only pytest runs that are supposed to
                     # see mutated source; the repository conftest refuses
                     # every other one while the lock is held.
-                    env={**os.environ, "ANNULON_MUTATION_RUN": "1"})
+                    env=_environment())
             except subprocess.TimeoutExpired:
                 # The mutant made a test hang. That is a detection, but a
                 # poor one -- nothing asserted, a run merely never ended

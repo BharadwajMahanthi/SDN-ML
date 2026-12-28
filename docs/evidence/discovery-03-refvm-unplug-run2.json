@@ -1,0 +1,57 @@
+{
+ "experiment": "refvm-discovery-watch-unplug",
+ "steps": [
+  {
+   "step": "an unplugged computer is reported although the router remembers it",
+   "expected": [
+    [
+     "host_disconnected",
+     "c2:c1:9d:2e:c7:b6",
+     "port down: floor5 p1"
+    ]
+   ],
+   "reported": [
+    {
+     "at": "2026-12-28T13:48:27+00:00",
+     "kind": "host_disconnected",
+     "subject": "c2:c1:9d:2e:c7:b6",
+     "detail": "last seen 2026-12-28T13:48:12+00:00; port down: floor5 p1"
+    }
+   ],
+   "seconds": 36.3,
+   "ok": true,
+   "router_still_remembers_it": true
+  },
+  {
+   "step": "plugged in again, it is reported as back",
+   "expected": [
+    [
+     "host_returned",
+     "c2:c1:9d:2e:c7:b6",
+     "on floor5 p1"
+    ]
+   ],
+   "reported": [
+    {
+     "at": "2026-12-28T13:48:56+00:00",
+     "kind": "host_returned",
+     "subject": "c2:c1:9d:2e:c7:b6",
+     "detail": "on floor5 p1"
+    }
+   ],
+   "seconds": 19.7,
+   "ok": true
+  }
+ ],
+ "error": null,
+ "interval_seconds": 5,
+ "environment": {
+  "attested_by": "annulon-attest-platform.service, as root, each boot",
+  "kernel_machine": "aarch64",
+  "kernel_release": "6.8.0-155-generic",
+  "product_name": "Apple Virtualization Generic Platform",
+  "profile": "REF-VM/ubuntu-lima-aarch64",
+  "sys_vendor": "Apple Inc."
+ },
+ "verdict": "VERIFIED"
+}

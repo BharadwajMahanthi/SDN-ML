@@ -30,6 +30,7 @@ def agent(name, n, ip, peer, peer_ip, forwarding=2):
         c.SYS_NAME: {(0,): name.encode()},
         c.IF_NAME: {(5,): b"e5", (6,): b"e6", (6, 1): b"nested"},
         c.IF_MAC: {(5,): a, (6,): b, (7,): b"", (6, 1): raw(77)},
+        c.IF_OPER_STATUS: {(5,): 1, (6,): 2, (7,): 4, (5, 1): 2},
         c.IP_ADDR_IFINDEX: {address: 5, (127, 0, 0, 1): 1, (10, 9): 5, (10, 8, 0, 1): 5,
                             (10, 7, 0, 1): 5},
         c.IP_ADDR_MASK: {address: "255.255.255.0", (127, 0, 0, 1): "255.0.0.0",
@@ -84,7 +85,7 @@ def test_every_field_of_one_agent():
     assert f.networks == ("10.0.0.1/24",)
     assert f.macs == {text(1), text(2)}
     assert f.arp == (("10.0.0.255", text(91), "e5"), ("10.0.0.60", text(91), "if9"))
-    assert f.bridge_ports == {"e5", "e6"}
+    assert f.bridge_ports == {"e5", "e6"} and f.down_ports == {"e6"}
     assert f.learned == ((text(91), "e6"), (text(255), "e6"))
     assert f.port_ids == {"e5": text(1), "e6": "5:" + b"e6".hex(), "lldp3": "7:78"}
     (n,) = f.neighbours

@@ -1,0 +1,118 @@
+{
+ "experiment": "refvm-discovery-watch-outage",
+ "steps": [
+  {
+   "step": "cutting floor 3 off is one report, not one per computer",
+   "expected": [
+    [
+     "device_unreachable",
+     "floor3",
+     "10.50.0.13"
+    ]
+   ],
+   "reported": [
+    {
+     "at": "2026-12-28T13:47:18+00:00",
+     "kind": "device_unreachable",
+     "subject": "floor3",
+     "detail": "10.50.0.13 does not answer; hosts behind it cannot be observed"
+    }
+   ],
+   "seconds": 25.5,
+   "ok": true
+  },
+  {
+   "step": "and its return is one report",
+   "expected": [
+    [
+     "device_returned",
+     "floor3",
+     ""
+    ]
+   ],
+   "reported": [
+    {
+     "at": "2026-12-28T13:47:43+00:00",
+     "kind": "device_returned",
+     "subject": "floor3",
+     "detail": "answers at 10.50.0.13"
+    }
+   ],
+   "seconds": 19.2,
+   "ok": true
+  },
+  {
+   "step": "a computer taking the address of one that was unplugged",
+   "expected": [
+    [
+     "host_appeared",
+     "f2:cf:f4:25:8f:3a",
+     "on floor2"
+    ],
+    [
+     "address_taken_over",
+     "10.50.0.141",
+     "was 1a:8f:06:bf:41:03"
+    ],
+    [
+     "host_disconnected",
+     "1a:8f:06:bf:41:03",
+     "port down: floor4 p1"
+    ]
+   ],
+   "reported": [
+    {
+     "at": "2026-12-28T13:48:02+00:00",
+     "kind": "address_taken_over",
+     "subject": "10.50.0.141",
+     "detail": "was 1a:8f:06:bf:41:03 (no longer holds it), now f2:cf:f4:25:8f:3a on floor2 p3"
+    },
+    {
+     "at": "2026-12-28T13:48:02+00:00",
+     "kind": "host_appeared",
+     "subject": "f2:cf:f4:25:8f:3a",
+     "detail": "on floor2 p3 as 10.50.0.141"
+    },
+    {
+     "at": "2026-12-28T13:48:08+00:00",
+     "kind": "host_disconnected",
+     "subject": "1a:8f:06:bf:41:03",
+     "detail": "last seen 2026-12-28T13:47:58+00:00; port down: floor4 p1"
+    }
+   ],
+   "seconds": 39.1,
+   "ok": true
+  },
+  {
+   "step": "a computer starting to announce itself as a switch",
+   "expected": [
+    [
+     "finding_started",
+     "floor2 p3",
+     "unverified_infrastructure_claim"
+    ]
+   ],
+   "reported": [
+    {
+     "at": "2026-12-28T13:48:44+00:00",
+     "kind": "finding_started",
+     "subject": "floor2 p3",
+     "detail": "unverified_infrastructure_claim: announces bridge+router as f2:cf:f4:25:8f:3a but has not authenticated"
+    }
+   ],
+   "seconds": 17.1,
+   "ok": true
+  }
+ ],
+ "error": null,
+ "interval_seconds": 5,
+ "environment": {
+  "attested_by": "annulon-attest-platform.service, as root, each boot",
+  "kernel_machine": "aarch64",
+  "kernel_release": "6.8.0-155-generic",
+  "product_name": "Apple Virtualization Generic Platform",
+  "profile": "REF-VM/ubuntu-lima-aarch64",
+  "sys_vendor": "Apple Inc."
+ },
+ "verdict": "VERIFIED"
+}

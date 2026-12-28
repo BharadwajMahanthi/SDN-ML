@@ -2079,3 +2079,37 @@ killed, crawl 70 of 71, survivors unchanged in kind from DISCOVERY-01.
 
 NOT_RUN: any physical switch, repeated scanning, publication from Linux to a
 console on another machine.
+
+### 2026-12-28 · DISCOVERY-03 · repeated scans and what changed
+
+The rule chosen first: absence is reported only by something that could have seen it.
+Each scan is compared with an inventory, not with the previous scan. The lab then
+showed four times that the rule had not been followed far enough.
+
+1. outage part, 3 of 4 steps failed: `host_silent` for two hosts with no known port and
+   for a server known only through the router. Exempted both; 4 of 4 twice.
+2. Reasoning about real ageing times (300 s on a Linux bridge), not a failing run,
+   showed the exemption was too narrow: every idle computer would be reported. The
+   rule became "its port is down". Two controls were added to the lab: bridge ageing
+   set to 3 s so that all ten office computers are forgotten, and an unplugged
+   computer that the router still lists.
+3. Two lab faults. The router dropped its entry if the cable was cut within seconds of
+   traffic, while the entry was in state DELAY; the lab now waits for it to settle. And
+   the outside switch's second address was seen only if that switch happened to speak;
+   the lab now makes it speak.
+4. With those fixed, the idle control failed in both runs: `finding_cleared` for
+   `several_stations_on_one_port`, because one of two addresses had been forgotten.
+   Same cause, in findings. Fixed; all parts passed twice.
+
+Mutation testing: a `watch.py` mutant killed in one run survived the next. By hand it
+was killed 3 of 3. Cause: compiled-file reuse in `tools/mutate.py` (KF-162). On the
+corrected tool: `changes.py` 105 of 105 killed, `crawl.py` 74 of 75, `model.py` 42 of 42,
+`scope.py` 16 of 16, `snmp.py` 58 of 59, `watch.py` 21 of 27. The six in `watch.py`: two are
+signal handling, which the lab exercises by stopping the process; the others are an empty
+write, the exact journal size limit, an explicit close and the `__main__` guard.
+
+One earlier claim was wrong: two `snmp.py` survivors were recorded as covered by a later
+check. For OID values they were not, and a stray line was joined to the value. Tested now.
+
+NOT_RUN: physical switches, vendor agents, long soak, load, an interval other than 5 s
+in the lab, and mutation of other modules on the corrected tool.

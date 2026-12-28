@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Protocol
 
 from annulon.discovery.model import (
-    DeviceFacts, Neighbour, NetworkModel, build_model, site_report,
+    UNNAMED_PORT, DeviceFacts, Neighbour, NetworkModel, build_model, site_report,
 )
 from annulon.discovery.scope import Scope, ScopeError
 from annulon.discovery.snmp import (
@@ -40,6 +40,7 @@ IP_ADDR_MASK = "1.3.6.1.2.1.4.20.1.3"
 ARP_MAC = "1.3.6.1.2.1.4.22.1.2"
 IF_NAME = "1.3.6.1.2.1.31.1.1.1.1"
 IF_MAC = "1.3.6.1.2.1.2.2.1.6"
+IF_OPER_STATUS = "1.3.6.1.2.1.2.2.1.8"
 BRIDGE_PORT_IFINDEX = "1.3.6.1.2.1.17.1.4.1.2"
 FDB_PORT = "1.3.6.1.2.1.17.4.3.1.2"
 FDB_STATUS = "1.3.6.1.2.1.17.4.3.1.3"
@@ -47,6 +48,8 @@ LLDP_LOCAL = "1.0.8802.1.1.2.1.3"
 LLDP_REMOTE = "1.0.8802.1.1.2.1.4.1.1"
 LLDP_REMOTE_ADDR = "1.0.8802.1.1.2.1.4.2.1.3"
 
+#: down, notPresent, lowerLayerDown. "Unknown" is not evidence that a port is down.
+_IF_DOWN = (2, 6, 7)
 _FDB_LEARNED = 3
 _CAPABILITIES = ("other", "repeater", "bridge", "wlan", "router", "telephone",
                  "docsis", "station")
@@ -92,6 +95,8 @@ def collect(client: Walker, address: str) -> DeviceFacts:
     if len(set(if_names.values())) != len(if_names):
         if_names = {i: f"if{i}" for i in if_names}
 
+    down = {i[0] for i, v in walk(IF_OPER_STATUS).items() if len(i) == 1 and v in _IF_DOWN}
+
     masks = walk(IP_ADDR_MASK)
     networks = []
     for index in walk(IP_ADDR_IFINDEX):
@@ -118,7 +123,7 @@ def collect(client: Walker, address: str) -> DeviceFacts:
         # Agents cache the interface table, so a port plugged in seconds ago can
         # have learned addresses and no name yet. Dropping it would hide exactly
         # the newest device on the network.
-        return if_names.get(port_if.get(number)) or f"bridge-port-{number}"
+        return if_names.get(port_if.get(number)) or f"{UNNAMED_PORT}{number}"
 
     status = walk(FDB_STATUS)
     learned = []
@@ -178,18 +183,24 @@ def collect(client: Walker, address: str) -> DeviceFacts:
         macs=frozenset(m for m in if_macs.values() if _unicast(m)),
         networks=tuple(networks),
         bridge_ports=frozenset(map(bridge_port, port_if)),
+        down_ports=frozenset(n for i, n in if_names.items() if i in down),
         learned=tuple(learned), arp=tuple(arp), neighbours=tuple(neighbours))
 
 
 def crawl(client: Walker, scope: Scope, seeds: list[str],
-          now: datetime | None = None) -> NetworkModel:
-    """Breadth-first from the seeds. Every address passes the scope first."""
+          now: datetime | None = None, *, known: tuple[str, ...] = ()) -> NetworkModel:
+    """Breadth-first from the seeds. Every address passes the scope first.
+
+    ``known`` are devices seen before. They are asked directly, so losing one
+    neighbour announcement does not make everything behind it look gone.
+    """
     for seed in seeds:
         if not scope.permits(seed):
             raise ScopeError(f"seed {seed!r} is outside the allowlist")
     answers: list[DeviceFacts] = []
     unanswered, unusable, refused = [], [], []
-    wave, seen = list(dict.fromkeys(seeds)), set(seeds)
+    wave = list(dict.fromkeys([*seeds, *filter(scope.permits, known)]))[:MAX_DEVICES]
+    seen = set(wave)
 
     def attempt(address: str) -> DeviceFacts | list[str]:
         """The device, or the list its address belongs in."""

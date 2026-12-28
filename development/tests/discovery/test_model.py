@@ -202,3 +202,14 @@ def test_silence_and_an_unreadable_answer_are_different_facts(error, field):
     model = crawl(Failing(), Scope.parse(["10.0.0.0/24"]), ["10.0.0.1"], NOW)
     assert getattr(model, field) == ("10.0.0.1",) and not model.devices
     assert {len(model.unanswered), len(model.unusable)} == {0, 1}
+
+
+def test_a_station_says_whether_a_switch_learned_it_or_a_router_resolved_it():
+    sw = DeviceFacts("10.0.0.1", "sw", "02:00:00:00:01:00", bridge_ports=frozenset({"p1"}),
+                     down_ports=frozenset({"p9"}), learned=(("02:00:00:00:00:05", "p1"),),
+                     arp=(("10.0.0.5", "02:00:00:00:00:05", "vlan10"),
+                          ("10.0.0.6", "02:00:00:00:00:06", "vlan10")))
+    model = build_model([sw], datetime(2026, 12, 28, tzinfo=timezone.utc))
+    assert [(s.ports, s.learned) for s in model.stations] == [
+        ((("sw", "p1"),), True), ((("sw", "vlan10"),), False)]
+    assert model.devices[0].down_ports == ("p9",)

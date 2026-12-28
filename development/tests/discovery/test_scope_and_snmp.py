@@ -62,6 +62,7 @@ def test_values_wrap_and_types_are_kept():
     "Timeout: No Response\n",
     f".{BASE}.1 = Opaque: 1\n",
     f"{BASE}.1 = INTEGER: 1\n",
+    f".{BASE}.1 = OID: .1.3\nnot a row\n",
 ])
 def test_a_malformed_answer_fails_the_whole_table(out):
     with pytest.raises(SnmpError):

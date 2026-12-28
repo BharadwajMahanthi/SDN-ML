@@ -373,6 +373,16 @@
       ],
       "evidence": "docs/evidence/discovery-01-refvm-run1.json lying_hosts",
       "status": "covered"
+    },
+    {
+      "id": "INV-037",
+      "statement": "Nothing is reported as gone on the evidence of a device that could not have seen it.",
+      "rationale": "Switches forget quiet hosts and stop answering; false alarms at that scale would hide a real change.",
+      "tests": [
+        "development/tests/discovery/test_changes.py"
+      ],
+      "evidence": "docs/evidence/discovery-03-refvm-hosts-run1.json, docs/evidence/discovery-03-refvm-outage-run1.json",
+      "status": "covered"
     }
   ]
 }

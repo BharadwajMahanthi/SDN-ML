@@ -4317,3 +4317,30 @@ tools.
 A scan with no answers published an empty report over the previous one, which the
 console rejects as invalid. The previous report is now kept and goes stale by its
 own clock. VERIFIED on macOS from the command line and by unit test.
+
+### KF-161 — a quiet computer was reported as gone
+
+Repeated scans reported a host missing from three scans as silent. Switches and
+routers forget any idle machine in minutes, so this was a false alarm for every idle
+computer. It appeared on REF-VM for a server known only to the router and for two
+computers with no known port. The first fix, exempting those, was not enough: the
+same would have happened to every computer overnight. A host is now reported only
+when its port is down. Two relatives were found by looking for the family. A router's
+leftover entry could make an idle host look moved to the router, or hide that it was
+unplugged. And a finding that several machines share a port was cleared when one
+fell quiet. Family: absence from a cache read as absence from the world. VERIFIED on
+REF-VM; controls `discovery-03-control-unwitnessed-silence.json` and
+`discovery-03-control-idle-finding-cleared.json`.
+
+### KF-162 — the mutation tool could judge one mutant by running another
+
+Python reuses a compiled file when the source has the same size and the same time in
+whole seconds. `<` to `<=` and `or` to `and` both add one character, so when the tests
+took under a second the second mutant ran the first one's code. Noticed because a
+mutant was killed in one run and survived the next. It can produce a false kill as
+easily as a false survival. The tool now neither reads nor writes compiled files; its
+regression test fails on the old tool. The six discovery modules were run again.
+**Mutation results recorded earlier for other modules, where the tests run in about a
+second or less, have not been, and are REPORTED until they are.** Family: a measuring
+tool that reuses a previous measurement. VERIFIED on macOS by
+`tests/tools/test_mutate_bytecode.py`.

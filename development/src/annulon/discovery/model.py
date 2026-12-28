@@ -25,6 +25,8 @@ __all__ = ["DeviceFacts", "Neighbour", "Device", "Link", "Claim", "Station",
            "Finding", "NetworkModel", "build_model", "site_report"]
 
 Port = tuple[str, str]                      # (device id, port name)
+#: Names a bridge port whose real name the agent has not given yet.
+UNNAMED_PORT = "bridge-port-"
 
 
 @dataclass(frozen=True)
@@ -52,6 +54,7 @@ class DeviceFacts:
     macs: frozenset[str] = frozenset()
     networks: tuple[str, ...] = ()          # "10.0.0.1/24"
     bridge_ports: frozenset[str] = frozenset()
+    down_ports: frozenset[str] = frozenset()
     learned: tuple[tuple[str, str], ...] = ()   # (mac, port name)
     arp: tuple[tuple[str, str, str], ...] = ()  # (ip, mac, port name)
     neighbours: tuple[Neighbour, ...] = ()
@@ -65,6 +68,8 @@ class Device:
     roles: tuple[str, ...]                  # subset of bridge, router; () = unknown
     evidence: tuple[str, ...]
     also_at: tuple[str, ...] = ()
+    macs: tuple[str, ...] = ()
+    down_ports: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -91,12 +96,14 @@ class Station:
 
     ``ports`` are the unconfirmed ports a bridge learned it on or, when no
     bridge knows it, the router port that resolved it. Empty means it exists
-    and nothing observed says where.
+    and nothing observed says where. ``learned`` tells the two apart: a router
+    remembers an address long after the switches have forgotten its host.
     """
 
     mac: str
     ports: tuple[Port, ...]
     addresses: tuple[str, ...]
+    learned: bool = True
 
     @property
     def located(self) -> bool:
@@ -176,7 +183,8 @@ def build_model(answers: list[DeviceFacts], observed_at: datetime, *,
     devices = []
     for ident, (f, also) in merged.items():
         roles, why = _roles(f)
-        devices.append(Device(ident, f.address, f.name, roles, why, also))
+        devices.append(Device(ident, f.address, f.name, roles, why, also,
+                              tuple(sorted(f.macs)), tuple(sorted(f.down_ports))))
 
     by_chassis: dict[str, set[str]] = defaultdict(set)
     for ident, f in facts.items():
@@ -272,6 +280,7 @@ def build_model(answers: list[DeviceFacts], observed_at: datetime, *,
             if mac not in own_macs:
                 here = (ident, port)
                 resolved[mac].update({here} - trunk_ports)
+    learned = set(seen)
     # A bridge's learned port is closer than the router that resolved the
     # address, so ARP places a host only when no bridge has seen it.
     for mac, ports in resolved.items():
@@ -290,7 +299,8 @@ def build_model(answers: list[DeviceFacts], observed_at: datetime, *,
                 ", ".join(f"{d} {p}" for d, p in sorted(ports))
                 + ": moved, forged, or an unconfirmed link in between"))
         stations.append(Station(mac, tuple(sorted(ports)),
-                                tuple(sorted(ips[mac], key=ipaddress.IPv4Address))))
+                                tuple(sorted(ips[mac], key=ipaddress.IPv4Address)),
+                                mac in learned))
 
     return NetworkModel(
         observed_at, tuple(sorted(devices, key=lambda d: d.id)),

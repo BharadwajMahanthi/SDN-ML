@@ -1,0 +1,132 @@
+{
+ "experiment": "refvm-discovery-watch-hosts",
+ "steps": [
+  {
+   "step": "first scan states the starting point",
+   "reported": [
+    {
+     "at": "2026-12-28T13:42:45+00:00",
+     "kind": "baseline_recorded",
+     "subject": "network",
+     "detail": "7 devices, 6 cables, 14 hosts accepted as the starting point"
+    },
+    {
+     "at": "2026-12-28T13:42:45+00:00",
+     "kind": "finding_started",
+     "subject": "core annex",
+     "detail": "unverified_infrastructure_claim: announces bridge as fa:c6:0f:c4:fb:4a but has not authenticated"
+    },
+    {
+     "at": "2026-12-28T13:42:45+00:00",
+     "kind": "finding_started",
+     "subject": "core annex",
+     "detail": "several_stations_on_one_port: 2 addresses: an unmanaged switch, a hypervisor, or forged source addresses"
+    }
+   ],
+   "expected": [
+    [
+     "baseline_recorded",
+     "network",
+     "7 devices, 6 cables"
+    ],
+    [
+     "finding_started",
+     "core annex",
+     "several_stations_on_one_port"
+    ],
+    [
+     "finding_started",
+     "core annex",
+     "unverified_infrastructure_claim"
+    ]
+   ],
+   "ok": true
+  },
+  {
+   "step": "control: a network left alone reports nothing",
+   "expected": [],
+   "reported": [],
+   "seconds": 14.6,
+   "ok": true
+  },
+  {
+   "step": "a computer plugged in is reported once",
+   "expected": [
+    [
+     "host_appeared",
+     "72:23:53:b1:3b:da",
+     "on floor2"
+    ]
+   ],
+   "reported": [
+    {
+     "at": "2026-12-28T13:43:05+00:00",
+     "kind": "host_appeared",
+     "subject": "72:23:53:b1:3b:da",
+     "detail": "on floor2 p3 as 10.50.0.160"
+    }
+   ],
+   "seconds": 15.0,
+   "ok": true
+  },
+  {
+   "step": "a computer moved between floors is reported once",
+   "expected": [
+    [
+     "host_moved",
+     "8a:e1:fc:df:c2:1c",
+     "from floor1 p1 to floor5 p3"
+    ]
+   ],
+   "reported": [
+    {
+     "at": "2026-12-28T13:43:20+00:00",
+     "kind": "host_moved",
+     "subject": "8a:e1:fc:df:c2:1c",
+     "detail": "from floor1 p1 to floor5 p3"
+    }
+   ],
+   "seconds": 24.9,
+   "ok": true
+  },
+  {
+   "step": "control: a building of idle computers reports nothing",
+   "expected": [],
+   "reported": [
+    {
+     "at": "2026-12-28T13:43:45+00:00",
+     "kind": "finding_cleared",
+     "subject": "core annex",
+     "detail": "several_stations_on_one_port"
+    }
+   ],
+   "seconds": 25.0,
+   "ok": false,
+   "forgotten_by_their_switch": 10
+  },
+  {
+   "step": "killed and restarted, it neither forgets nor repeats",
+   "expected": [],
+   "reported": [],
+   "seconds": 10.5,
+   "ok": true
+  },
+  {
+   "step": "asked to stop, it stops cleanly",
+   "expected": 0,
+   "reported": 0,
+   "ok": true
+  }
+ ],
+ "error": null,
+ "interval_seconds": 5,
+ "environment": {
+  "attested_by": "annulon-attest-platform.service, as root, each boot",
+  "kernel_machine": "aarch64",
+  "kernel_release": "6.8.0-155-generic",
+  "product_name": "Apple Virtualization Generic Platform",
+  "profile": "REF-VM/ubuntu-lima-aarch64",
+  "sys_vendor": "Apple Inc."
+ },
+ "verdict": "REFUTED"
+}
