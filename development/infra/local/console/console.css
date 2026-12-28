@@ -1051,6 +1051,22 @@ dialog[open] {
   }
 }
 @media (max-width: 620px), (max-height: 500px) and (max-width: 1050px) {
+  [data-page="lab"] dialog {
+    margin: 0;
+    inset: 0 auto 0 0;
+    width: min(90vw, 340px);
+    max-width: none;
+    height: 100dvh;
+    max-height: 100dvh;
+    overflow: auto;
+    border-radius: 0 14px 14px 0;
+  }
+  [data-page="lab"] #choices {
+    max-height: none;
+  }
+  [data-page="lab"] #jump::after {
+    content: "Menu";
+  }
   :root {
     --side: 0px;
     --inset: 14px;

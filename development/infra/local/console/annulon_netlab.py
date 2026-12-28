@@ -26,6 +26,15 @@ def _assembly(
     ):
         raise ValueError("Supply a GPU catalog ID and a positive card count together.")
     if kind not in COMPONENTS["defaults"]:
+        if kind in ("r", "s") and chassis is not None and not gpu and psu is None:
+            spec = (
+                COMPONENTS["networkChassis"].get(chassis)
+                if isinstance(chassis, str)
+                else None
+            )
+            if not spec or spec["profile"] != kind:
+                raise ValueError("Choose a compatible network chassis.")
+            return {"chassis": chassis}
         if gpu or chassis is not None or psu is not None:
             raise ValueError("This device has no GPU slots.")
         return {}
@@ -214,7 +223,22 @@ class Network:
                 attrs[key] = value
             elif value is not None:
                 raise ValueError(f"Unexpected {key} for this profile.")
+        if kind in ("r", "s") and chassis is not None:
+            limit = COMPONENTS["networkChassis"][chassis]["ports"]
+            if any(e["ports"].get(node, 0) > limit for e in self._links) or any(
+                int(key.split(".")[1]) > limit
+                for key in self._network.get("interfaces", {})
+                if key.startswith(node + ".")
+            ):
+                raise ValueError("An existing port is outside this chassis.")
         self._hardware[node] = attrs
+
+    def _port_range(self, node: str) -> tuple[int, int]:
+        start, end = runner.PORT_RANGES[node[0]]
+        chassis = self._hardware.get(node, {}).get("chassis")
+        if node[0] in ("r", "s") and chassis is not None:
+            end = COMPONENTS["networkChassis"][chassis]["ports"]
+        return start, end
 
     def interface(self, device: str, port: int, ip: str) -> None:
         """Assign an IPv4 prefix to a router port or a switch VLAN interface."""
@@ -222,6 +246,8 @@ class Network:
         if node.startswith("h") or type(port) is not int:
             raise ValueError("Use a router port number or switch VLAN number.")
         key = "interfaces" if node.startswith("r") else "svis"
+        if key == "interfaces" and not 1 <= port <= self._port_range(node)[1]:
+            raise ValueError("Choose an available router port.")
         self._network.setdefault(key, {})[f"{node}.{port}"] = ip
 
     def route(self, router: str, prefix: str, via: str) -> None:
@@ -232,7 +258,7 @@ class Network:
         self._network.setdefault("routes", {})[node + "=" + prefix] = via
 
     def _port(self, node: str, requested: int | None) -> int:
-        start, end = runner.PORT_RANGES[node[0]]
+        start, end = self._port_range(node)
         used = {e["ports"][node] for e in self._links if node in e["ports"]}
         if requested is None:
             requested = next((p for p in range(start, end + 1) if p not in used), None)

@@ -15,6 +15,7 @@ const studioView = ((nodeConsole) => {
   const size = { w: 800, h: 450 };
   const projectLimit = 512 * 1024;
   const glyphs = {
+    library: "M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z",
     code: "m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18",
     ping: "M2 5h20v14H2zM2 5l10 8L22 5",
     redo: "M21 10H9a6 6 0 0 0 0 12h3 M15 4l6 6-6 6",
@@ -266,6 +267,7 @@ const studioView = ((nodeConsole) => {
       ),
     };
     for (const n of graph.nodes) {
+      nodeConsole.validateChassis(n, graph.links);
       if (graph.links.some((e) => n.detached[e.ports[n.id]]))
         throw Error("Conflicting port configuration.");
     }
@@ -444,7 +446,7 @@ const studioView = ((nodeConsole) => {
     }
     return vacancy(graph.nodes);
   }
-  function add(model, point) {
+  function add(model, point, chassis) {
     const kind = nodeConsole.hardware.hostProfiles.includes(model)
       ? "h"
       : model;
@@ -453,6 +455,8 @@ const studioView = ((nodeConsole) => {
     const fresh = nodeConsole.nextDevice(kind, graph.nodes);
     if (!fresh)
       return message("This design already has 32 nodes of that type.");
+    if (chassis)
+      Object.assign(fresh, nodeConsole.resizeChassis(fresh, [], chassis));
     if (model !== kind)
       Object.assign(
         fresh,
@@ -543,7 +547,11 @@ const studioView = ((nodeConsole) => {
       return message("Remove the host’s existing link before reconnecting.");
     if (graph.links.length >= 63) return message("Link limit reached.");
     for (const end of [first, id]) {
-      if (!nodeConsole.portChoices(graph.links, end).some((p) => !p.peer))
+      if (
+        !nodeConsole
+          .portChoices(graph.links, end, node(end))
+          .some((p) => !p.peer)
+      )
         return message("No free ports on " + end + ".");
     }
     second = focus = id;
@@ -555,7 +563,7 @@ const studioView = ((nodeConsole) => {
   function portPicker() {
     function select(id, key) {
       return `<label>${types[profile(node(id))]} · ${id}<select id="port-${key}">${nodeConsole
-        .portChoices(graph.links, id)
+        .portChoices(graph.links, id, node(id))
         .map(({ number, label, peer }) => {
           const ip = node(id).interfaces?.[number];
           return `<option value="${number}" ${peer ? "disabled" : nodeConsole.session(id).port === number ? "selected" : ""}>${label}${peer ? " · in use by " + peer : ip ? " · " + ip : ""}</option>`;
@@ -1285,11 +1293,11 @@ const studioView = ((nodeConsole) => {
         actions("delete");
       }
     };
-    for (const tool of desk.querySelectorAll(".creation [data-place]")) {
+    for (const tool of desk.querySelectorAll("[data-place]")) {
       bindPlacement(
         tool,
         (hit) => (!busy && hit && svg.contains(hit) ? svg : null),
-        (_, e) => add(tool.dataset.do, point(e)),
+        (_, e) => add(tool.dataset.do, point(e), tool.dataset.chassis),
       );
     }
     svg.onpointerdown = (event) => {
@@ -1697,18 +1705,39 @@ net.add_link(server, "edge-5", port2=2)`;
     dialog.showModal();
     editor.focus();
   }
-  function panels() {
-    if (!graph.nodes.length)
-      return `<section class="dock getting-started" aria-label="Create a network">
-      <h3>Workspace</h3>
-      <button data-do="code" ${data.lab.enabled ? "" : "disabled"}>${labIcon("code")}<span>Write Python<small>Generate devices and links in loops</small></span>${ico("arrow")}</button>
-      <button data-do="open">${labIcon("open")}<span>Open topology<small>Load a local JSON project</small></span>${ico("arrow")}</button>
-      <h3>Tools</h3>
-      <a href="#network">${ico("network")} Live network ${ico("arrow")}</a>
-      <a href="#packets">${ico("packets")} Packet inspector ${ico("arrow")}</a>
-      <a href="#review">${ico("review")} Web security ${ico("arrow")}</a>
+  function library() {
+    const hw = nodeConsole.hardware;
+    const models = Object.entries(hw.catalog().networkChassis || {});
+    const item = (kind, label, spec, key = "") =>
+      `<button data-place data-do="${kind}" data-chassis="${key}" aria-label="Add ${esc(label)}">
+        ${labIcon(kind)}<span>${esc(label)}<small>${esc(spec)}</small></span></button>`;
+    const group = (title, kind) => `<section><h4>${title}</h4><div>
+      ${models
+        .filter(([, v]) => v.profile === kind)
+        .map(([k, v]) => item(kind, v.label, v.ports + " ports", k))
+        .join("")}
+      </div></section>`;
+    return `<section class="dock device-library" aria-label="Device library">
+      <div class="spread"><h3>${labIcon("library")} Device library</h3>
+        ${graph.nodes.length ? '<button data-pane="traffic">Done</button>' : '<button data-do="open">' + labIcon("open") + " Open project</button>"}</div>
+      ${models.length ? group("Routers", "r") + group("Switches", "s") : "<p>Restart the console to load the network chassis library.</p>"}
+      <section><h4>End devices</h4><div>${hw.hostProfiles
+        .map((kind) => {
+          const spec = hw.catalog().systems[hw.catalog().defaults[kind]];
+          return item(
+            kind,
+            kind === "h" ? "Desktop PC" : types[kind],
+            spec
+              ? spec.bays + " GPU " + (spec.bays === 1 ? "bay" : "bays")
+              : "Portable",
+          );
+        })
+        .join("")}</div></section>
       ${data.lab.enabled ? "" : "<p>Start with --enable-lab to build and run networks.</p>"}
       </section>`;
+  }
+  function panels() {
+    if (!graph.nodes.length || pane === "library") return library();
     const tabs = {
       traffic: "Traffic",
       inspect: second
@@ -1781,10 +1810,23 @@ net.add_link(server, "edge-5", port2=2)`;
         : "";
     return `<section class="canvas" aria-label="Topology studio">
        <div class="board"><div class="mapscroll"><svg id="design" width="${zoom * 100}%" height="${zoom * 100}%" viewBox="0 0 800 450" aria-label="Editable lab topology">${draw()}</svg></div>
-       ${graph.nodes.length ? "" : `<div class="blank"><div class="empty-tools">${labIcon("h")}${labIcon("link")}${labIcon("s")}${labIcon("link")}${labIcon("r")}</div><h2>Build your network</h2><p>Drag devices onto the canvas or generate a topology with Python.</p><div><button class="primary" data-do="r">Add a router</button> <button data-do="code" ${data.lab.enabled ? "" : "disabled"}>Write Python</button></div></div>`}</div>
+       ${
+         graph.nodes.length
+           ? ""
+           : `<div class="blank">
+         <div class="empty-tools" aria-hidden="true"><span>${labIcon("h")}</span><i></i><span>${labIcon("s")}</span><i></i><span>${labIcon("r")}</span></div>
+         <h2>Build your network</h2>
+         <p>Drag a device onto the canvas or select one from the library.</p>
+         <div class="launch-actions">
+           <button class="primary" data-do="r">${labIcon("r")} Add a router</button>
+           <button data-do="code" ${data.lab.enabled ? "" : "disabled"}>${labIcon("code")} Write Python</button>
+         </div></div>`
+       }</div>
        <div id="hint" role="status" class="${feedback ? "warn" : ""}">${esc(feedback || note)}${joining || pinging ? '<button data-do="clear-tool">Cancel</button>' : ""}</div>
        <div class="boardinfo"><span class="totals">${hs} host${hs === 1 ? "" : "s"} · ${count} switch${count === 1 ? "" : "es"}${routers ? " · " + routers + " router" + (routers === 1 ? "" : "s") : ""} · ${graph.links.length} link${graph.links.length === 1 ? "" : "s"}</span>
-       <div class="zoom"><button data-do="labels" title="Show link and address labels" aria-label="Show link and address labels" aria-pressed="${labels}">${labIcon("labels")}</button>
+       <div class="zoom">
+       ${graph.nodes.length ? `<button data-pane="library" title="Device library" aria-label="Device library" aria-pressed="${pane === "library"}">${labIcon("library")}</button>` : ""}
+       <button data-do="labels" title="Show link and address labels" aria-label="Show link and address labels" aria-pressed="${labels}">${labIcon("labels")}</button>
        <button data-do="out" aria-label="Zoom out" ${zoom <= 0.75 ? "disabled" : ""}>−</button><button data-do="fit" aria-label="Reset zoom">${Math.round(zoom * 100)}%</button><button data-do="in" aria-label="Zoom in" ${zoom >= 2.5 ? "disabled" : ""}>+</button></div></div>
     </section>`;
   }
@@ -1824,11 +1866,15 @@ net.add_link(server, "edge-5", port2=2)`;
       if (!button.dataset.do && !button.dataset.edge && !button.dataset.pane)
         return;
       e.preventDefault();
+      if (button.dataset.chassis)
+        return add(button.dataset.do, undefined, button.dataset.chassis);
       if (button.dataset.pane) {
         pane = button.dataset.pane;
         cancelTool();
         show();
-        $(`[data-pane="${pane}"]`)?.focus({ preventScroll: true });
+        if (pane === "library")
+          $(".device-library button[data-place]")?.focus();
+        else $(`[data-pane="${pane}"]`)?.focus({ preventScroll: true });
         return;
       }
       if (button.dataset.do === "expand") {
@@ -1927,6 +1973,7 @@ net.add_link(server, "edge-5", port2=2)`;
   function bindInspector() {
     devicePanel.bind(node(focus), {
       nodes: graph.nodes,
+      links: graph.links,
       bindPlacement,
       show,
       change,

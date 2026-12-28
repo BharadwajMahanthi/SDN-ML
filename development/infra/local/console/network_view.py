@@ -19,16 +19,19 @@ MAX_BYTES = 2 * 1024 * 1024
 MAX_ROWS = 512
 
 
-def _read(*args: str) -> str:
+def _read(*args: str, query: str | None = None) -> str:
     with subprocess.Popen(
         args,
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.PIPE if query else subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
     ) as p:
         timer = threading.Timer(4, p.kill)
         timer.start()
         try:
+            if query:
+                with p.stdin:
+                    p.stdin.write(query.encode("ascii"))
             data = p.stdout.read(MAX_BYTES + 1)
             if len(data) > MAX_BYTES:
                 p.kill()
@@ -216,6 +219,67 @@ def _usable(addr: str) -> bool:
     return not (ip.is_unspecified or ip.is_loopback or ip.is_multicast)
 
 
+def _state_value(state: str, key: str) -> str:
+    values = re.findall(rf"(?m)^[ \t]*{re.escape(key)}[ \t]*:[ \t]*(\S+)[ \t]*$", state)
+    if len(values) != 1:
+        raise ValueError("Missing or conflicting network state")
+    return values[0]
+
+
+def _primary_router(snapshot: dict) -> dict:
+    """Use local SystemConfiguration state only. Retain no hardware identifiers."""
+    from ieee_registry import lookup
+
+    def state(key):
+        return _read("/usr/sbin/scutil", query=f"show State:/Network/{key}\n")
+
+    try:
+        global_state = state("Global/IPv4")
+        name = _state_value(global_state, "PrimaryInterface")
+        service = _state_value(global_state, "PrimaryService")
+        address = str(ipaddress.IPv4Address(_state_value(global_state, "Router")))
+        if not re.fullmatch(r"en[0-9]+", name) or not re.fullmatch(
+            r"(?i)[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", service
+        ):
+            return {"status": "unsupported"}
+        pair = {"interface": name, "address": address}
+        report = snapshot["local_site"]
+        if pair not in snapshot["gateways"] or not any(
+            p["role"] == "router" and p["interface"] == name and p["address"] == address
+            for p in report["devices"]
+        ):
+            return {"status": "uncorroborated"}
+        current = state(f"Service/{service}/IPv4")
+        signature = _state_value(current, "NetworkSignature")
+        prefix = f"IPv4.Router={address};IPv4.RouterHardwareAddress="
+        if (
+            _state_value(current, "InterfaceName") != name
+            or _state_value(current, "Router") != address
+            or not signature.startswith(prefix)
+        ):
+            return {"status": "conflict"}
+        mac = signature[len(prefix) :]
+        if "-" in mac or not _unicast(mac) or int(mac.split(":")[0], 16) & 2:
+            return {"status": "unassigned"}
+        summary = _read("/usr/sbin/ipconfig", "getsummary", name)
+        if _state_value(summary, "RouterARPVerified") != "TRUE":
+            return {"status": "unconfirmed"}
+        refreshed = state("Global/IPv4")
+        if any(
+            _state_value(refreshed, k) != value
+            for k, value in (
+                ("PrimaryInterface", name),
+                ("PrimaryService", service),
+                ("Router", address),
+            )
+        ):
+            return {"status": "conflict"}
+        key = "".join(o.zfill(2) for o in mac.upper().split(":"))[:9]
+        return {**pair, "status": "observed", **lookup(key)}
+    except (OSError, ValueError):
+        return {"status": "unavailable"}
+
+
 def network_snapshot(
     site_report: Path | None = None,
     *,
@@ -257,6 +321,8 @@ def network_snapshot(
         result["local_site"] = read_local_site()
         if result["local_site"]["status"] != "reported":
             issues.append("Local inventory " + result["local_site"]["status"] + ".")
+        elif sys.platform == "darwin":
+            result["router_identity"] = _primary_router(result)
     if site_report is not None:
         result["site"] = read_site(site_report)
         status = result["site"]["status"]

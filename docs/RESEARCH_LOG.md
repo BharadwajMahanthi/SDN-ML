@@ -2135,3 +2135,44 @@ report. Mutation testing: `watch.py` 30 of 36, `site_report.py` 78 of 88. The ne
 lines in `site_report.py` have no survivor; the ten are in earlier code and are open.
 
 NOT_RUN: a physical switch, Safari and Firefox, a console on Linux or Windows.
+
+## 2026-12-28 · NETLAB-ROUTER-FEED · macOS evidence and responsive device configuration
+
+Developed against dc3f221 in an isolated checkout during DISCOVERY-04, then
+applied the console changes to d5fdf89 after that claim was released.
+
+- Mac observation, VERIFIED. The `netstat -rn -f inet` default route on the
+  primary adapter matched the installed `ipconfig getoption` router and server
+  identifier. The first read of `arp -an` returned no binding. Of 16 rows from
+  `ndp -an`, 15 belonged to this host and one was incomplete, leaving 0 usable
+  remote bindings. The workstation report still had 2 records (host + router)
+  and 0 physical cables. Socket peers and tunnel routes were excluded.
+- The DHCP data did not establish the manufacturer. The macOS `scutil`
+  Global/IPv4 and primary Service IPv4 dictionaries agreed and the local
+  `ipconfig getsummary` verification was true. `update-registry` installed
+  54,919 distinct assignments from the IEEE MA-L, MA-M and MA-S CSV files
+  at https://standards-oui.ieee.org/ (count of distinct assignment keys in
+  the download, 2026-12-28 UTC). `network --local-report` and WebKit both
+  showed PPC Broadband Inc. as registrant. The local panel showed no raw MAC.
+  Association list, physical ports, exact model and device total unknown.
+  No device probes, router login or manual client exports. A read-only
+  controller client feed is still needed for that evidence.
+- WebKit on dc3f221 with a GPU server placed, before correction. Measuring
+  `scrollHeight > clientHeight + 1` found overflow on all 64 catalog buttons.
+  The first measured 36 CSS px high with a 46 px scroll height. The scrolling
+  grid now uses max-content rows. Launch actions use flex gap instead of
+  collapsing margins. The 768 × 800 view measured a 12 px horizontal gap.
+- `check_layout.py webkit` and `check_layout.py chrome` in the console
+  directory both exited 0. Each checks 19 viewport sizes × 4 views = 76
+  combinations including 320 px and 1920 px widths, plus menu, 24 jacks,
+  VLAN entry, save, removal and restore. Firefox twice stalled before the
+  first layout check and was interrupted (130). Firefox layouts NOT_RUN.
+- The library uses 3 router and 4 switch port profiles in components.json.
+  A first Python integration test supplied just a router and switch, rejected
+  by the native validator for insufficient endpoints. Added a host and an
+  addressed router interface, retaining the validator. From the console
+  directory `python3 -B -m unittest discover -q` ran 79 tests, `node --test
+  *.test.cjs` ran 47, and `cargo test --locked --manifest-path
+  ../netlab/Cargo.toml` ran 20. All exited 0. These results cover simulated
+  chassis, CLI and GUI behavior. Physical switching, other operating systems,
+  soak, mutation of these UI changes and comprehensive IOS parity NOT_RUN.

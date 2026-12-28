@@ -2,19 +2,18 @@
 // GUI adapter for the device console. Port selection and edits go through its command parser.
 const devicePanel = ((cli) => {
   const hw = cli.hardware;
-  const activePort = (n) =>
-    Number.isInteger(cli.session(n.id).port)
-      ? cli.session(n.id).port
-      : n.id[0] === "h"
-        ? 0
-        : 1;
+  function selectedJack(n, rows) {
+    const state = cli.session(n.id);
+    const number = Number.isInteger(state.port) ? state.port : state.jack;
+    return rows.find((x) => x.number === number) || rows[0];
+  }
   function ports(n, graph) {
     const edges = new Map(
       graph.links
         .filter((e) => e.a === n.id || e.b === n.id)
         .map((e) => [e.ports[n.id], e]),
     );
-    return cli.portChoices(graph.links, n.id).map((p) => {
+    return cli.portChoices(graph.links, n.id, n).map((p) => {
       const e = edges.get(p.number);
       const config = e ? cli.portConfig(n, e) : (n.detached?.[p.number] ?? {});
       const state = config.down
@@ -30,9 +29,21 @@ const devicePanel = ((cli) => {
       return { ...p, ...config, remote, state };
     });
   }
+  function chassisPicker(n) {
+    if (!hw.catalog().networkChassis) return "";
+    const options = Object.entries(hw.catalog().networkChassis)
+      .filter(([, spec]) => spec.profile === n.id[0])
+      .map(
+        ([id, spec]) =>
+          `<option value="${id}" ${n.hardware?.chassis === id ? "selected" : ""}>${esc(spec.label)} · ${spec.ports} ports</option>`,
+      );
+    return `<label>Network chassis<span class="devicefield">
+      <select id="network-chassis"><option value="">Standard lab chassis</option>${options.join("")}</select>
+      <button data-set="chassis">Apply</button></span></label>`;
+  }
   function physical(n, rows, p) {
     const profile = hw.profile(n);
-    return `<div class="chassis ${profile}">
+    return `${n.id[0] === "h" ? "" : chassisPicker(n)}<div class="chassis ${profile}">
       <div class="spread"><b>${hw.types[profile]} · ${n.id}</b><small>${rows.filter((x) => x.peer).length} / ${rows.length} cabled</small></div>
       <div class="jacks">${rows
         .map((x) => {
@@ -49,6 +60,17 @@ const devicePanel = ((cli) => {
   }
   function field(label, action, value = "", button = "Set") {
     return `<label>${label}<span class="devicefield"><input maxlength="64" data-value="${action}" value="${esc(value)}"><button data-set="${action}">${button}</button></span></label>`;
+  }
+  function vlanRouting(n) {
+    const interfaces = Object.entries(n.svis || {});
+    return `<section class="config-group">
+      <div class="spread"><h4>VLAN interfaces</h4><button data-set="${n.routing ? "norouting" : "routing"}">${n.routing ? "Disable" : "Enable"} IP routing</button></div>
+      <small>${n.routing ? "Routing enabled" : "Routing disabled"} · Use these IPs as gateways for their VLANs.</small>
+      ${interfaces.map(([id, ip]) => `<div class="spread"><span>VLAN ${esc(id)} · ${esc(ip)}</span><button data-set="unsvi" data-prefix="${esc(id)}" aria-label="Remove VLAN ${esc(id)} address">Remove</button></div>`).join("")}
+      <div class="svi-entry"><label>VLAN<input id="svi-vlan" type="number" min="1" max="4094" placeholder="10"></label>
+      <label>IPv4 / prefix<input id="svi-address" maxlength="18" placeholder="10.10.0.1/24"></label></div>
+      <button data-set="svi">Set VLAN interface</button>
+    </section>`;
   }
   function config(n, rows, p) {
     const sw = n.id[0] === "s",
@@ -67,27 +89,36 @@ const devicePanel = ((cli) => {
           "address",
           host ? cli.address(n) : (n.interfaces?.[p.number] ?? ""),
         );
-    return `<label>Interface<select id="jack-select">${rows.map((x) => `<option value="${x.number}" ${x === p ? "selected" : ""}>${x.label} · ${x.state} · ${x.remote}</option>`).join("")}</select></label>
+    return `<div class="device-config"><section class="config-group">
+      <h4>${host ? "Network adapter" : "Interfaces"}</h4>
+      <label>Interface<select id="jack-select">${rows.map((x) => `<option value="${x.number}" ${x === p ? "selected" : ""}>${x.label} · ${x.state} · ${x.remote}</option>`).join("")}</select></label>
+      ${host ? "" : `<div class="interface-list">${rows.map((x) => `<button data-jack="${x.number}" aria-pressed="${x === p}"><b>${x.label}</b><span>${x.state}</span><small>${esc(n.descriptions?.[x.number] || x.remote)}</small></button>`).join("")}</div>`}
       <button data-set="${p.down ? "up" : "down"}">${p.down ? "Enable" : "Shut down"} ${p.label}</button>
       ${field("Port description", "description", n.descriptions?.[p.number] ?? "")}
       ${vlans}
       ${host ? field("Default gateway", "gateway", n.gateway ?? "") : ""}
+      </section>
+      <div class="config-stack">
+      ${sw ? vlanRouting(n) : ""}
       ${
         n.id[0] === "r"
-          ? `<label>Static route · prefix and next hop<span class="devicefield"><input data-value="route" maxlength="48" placeholder="10.10.2.0/24 10.10.12.2"><button data-set="route">Add</button></span></label>
+          ? `<section class="config-group"><h4>Routing</h4><label>Static route · prefix and next hop<span class="devicefield"><input data-value="route" maxlength="48" placeholder="10.10.2.0/24 10.10.12.2"><button data-set="route">Add</button></span></label>
         ${Object.entries(n.routes || {})
           .map(
             ([prefix, via]) =>
               `<button data-set="unroute" data-prefix="${esc(prefix)}">Remove ${esc(prefix)} via ${esc(via)}</button>`,
           )
-          .join("")}`
+          .join("")}</section>`
           : ""
       }
+      <section class="config-group"><h4>Global settings</h4>
       ${field("Hostname", "name", n.name || n.id)}
+      <button data-do="store">Save running config to startup</button>
       <div class="spread"><small>${n.startup ? "Startup config saved" : "No startup config"}</small>
       ${n.startup ? '<button data-set="restore">Restore startup</button>' : ""}</div>
       <div class="pair"><button data-export="running">Export running</button><button data-export="startup" ${n.startup ? "" : "disabled"}>Export startup</button></div>
       ${n.startup ? (cli.session(n.id).erasePending ? '<div class="pair"><button data-set="confirm">Confirm erase</button><button data-set="cancel">Cancel</button></div>' : '<button data-set="erase">Erase startup</button>') : ""}
+      </section></div></div>
       <small>Equivalent lab commands</small><pre class="equivalent">${esc(cli.session(n.id).log.slice(-6).join("\n") || "Changes also appear in CLI.")}</pre>`;
   }
   function attributes(n) {
@@ -135,7 +166,7 @@ const devicePanel = ((cli) => {
       attributes: "Attributes",
     };
     const rows = ports(n, graph),
-      p = rows.find((x) => x.number === activePort(n));
+      p = selectedJack(n, rows);
     const content = {
       physical: () => physical(n, rows, p),
       config: () => config(n, rows, p),
@@ -159,6 +190,14 @@ const devicePanel = ((cli) => {
     if (action === "erase") return ["erase startup-config"];
     if (action === "confirm" || action === "cancel") return [action];
     if (action === "name") return [...global, "hostname " + value];
+    if (action === "routing" || action === "norouting")
+      return [...global, action === "routing" ? "ip routing" : "no ip routing"];
+    if (action === "svi" || action === "unsvi")
+      return [
+        ...global,
+        "interface vlan " + p,
+        action === "svi" ? "ip address " + value : "no ip address",
+      ];
     if (action === "route" || action === "unroute")
       return [
         ...global,
@@ -191,6 +230,8 @@ const devicePanel = ((cli) => {
       floor: $("#hw-floor").value.trim(),
       rack: $("#hw-rack").value.trim(),
     };
+    if (n.id[0] !== "h" && n.hardware?.chassis)
+      raw.chassis = n.hardware.chassis;
     if (
       profile !== hw.profile(n) &&
       (n.hardware?.boards?.length || n.hardware?.model)
@@ -211,10 +252,26 @@ const devicePanel = ((cli) => {
     }
     return hw.settings(n.id, raw);
   }
-  function bind(n, { nodes, show, change, submit, test, bindPlacement }) {
+  function bind(
+    n,
+    { nodes, links, show, change, submit, test, bindPlacement },
+  ) {
     const root = $(".inspector");
     if (!root || !n) return;
     const state = cli.session(n.id);
+    if ($("#jack-select")) {
+      state.jack = Number($("#jack-select").value);
+      const selected = root.querySelector(
+        '.interface-list [aria-pressed="true"]',
+      );
+      if (selected) {
+        const list = selected.parentElement;
+        list.scrollTop =
+          selected.offsetTop -
+          list.offsetTop -
+          (list.clientHeight - selected.offsetHeight) / 2;
+      }
+    }
     if ($("#hw-profile"))
       $("#hw-profile").onchange = (e) =>
         ($(".gpuplan").hidden = e.target.value === "laptop");
@@ -251,6 +308,23 @@ const devicePanel = ((cli) => {
         return;
       }
       if (kind) test(kind, $("#device-peer").value);
+      if (set === "svi") {
+        return submit(
+          commands(set, $("#svi-vlan").value, $("#svi-address").value.trim()),
+        );
+      }
+      if (set === "unsvi") return submit(commands(set, b.dataset.prefix));
+      if (set === "chassis") {
+        try {
+          const next = cli.resizeChassis(n, links, $("#network-chassis").value);
+          state.port = null;
+          state.notice = "Chassis applied.";
+          change(() => Object.assign(n, next), n.id);
+        } catch (error) {
+          $("#device-notice").textContent = error.message;
+        }
+        return;
+      }
       if (set === "attributes") {
         try {
           const attributes = readAttributes(n);
@@ -264,13 +338,13 @@ const devicePanel = ((cli) => {
         submit(
           commands(
             set,
-            activePort(n),
+            state.jack,
             b.dataset.prefix ??
               root.querySelector('[data-value="' + set + '"]')?.value.trim(),
           ),
         );
     };
   }
-  return { ports, commands, render, bind };
+  return { ports, commands, render, bind, selectedJack };
 })(typeof module !== "undefined" ? require("./terminal.js") : nodeConsole);
 if (typeof module !== "undefined") module.exports = devicePanel;

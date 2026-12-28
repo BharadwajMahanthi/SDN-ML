@@ -99,9 +99,6 @@ mobileBrand.querySelector("linearGradient").id = "mobile-brand";
 mobileBrand.querySelector("path").setAttribute("fill", "url(#mobile-brand)");
 $(".crumb").prepend(mobileBrand);
 $("#labmode").innerHTML = ico("lock", 14) + "Isolated";
-$("#labnav").innerHTML = groups.Network.filter((id) => id !== "lab")
-  .map(navLink)
-  .join("");
 $("#skip").onclick = (e) => {
   e.preventDefault();
   view.focus();
@@ -394,7 +391,7 @@ function render() {
     location.hash = "overview";
     return;
   }
-  $("#category").textContent = p === "lab" ? "Annulon" : groupOf(p);
+  $("#category").textContent = groupOf(p);
   $("#section").innerHTML = ico("arrow", 13) + pages[p];
   document.title = pages[p] + " · Annulon";
   document.querySelectorAll("nav .navitem").forEach((a) => {

@@ -5,6 +5,80 @@ const panel = require("./device.js");
 const hw = term.hardware;
 const { readDesign, bindPlacement } = require("./studio.js");
 
+test("physical model determines jacks, CLI, cables, saved and imported configuration", () => {
+  term.reset();
+  for (const [key, spec] of Object.entries(hw.catalog().networkChassis)) {
+    const n = { ...term.nextDevice(spec.profile, []), x: 100, y: 100 };
+    const graph = { nodes: [n], links: [] };
+    Object.assign(n, term.resizeChassis(n, [], key));
+    const ports = panel.ports(n, graph);
+    assert.equal(ports.length, spec.ports);
+    if (n.id === "r1") assert.ok(ports.every((p) => p.state === "disabled"));
+    const send = (text) => term.execute(n, text, { graph, edit: (fn) => fn() });
+    assert.match(send("show inventory"), new RegExp(spec.label));
+    send("configure terminal");
+    const bad = spec.ports + 1;
+    assert.throws(() => send("interface Gi0/" + bad), /Unknown port/);
+    send("interface Gi0/" + spec.ports);
+    send("description Uplink");
+    send("end");
+    send("write memory");
+    const copy = readDesign(JSON.stringify(graph));
+    assert.equal(copy.nodes[0].hardware.chassis, key);
+    copy.nodes[0].startup.ports[bad] = { down: true };
+    assert.throws(() => readDesign(JSON.stringify(copy)));
+    if (spec.ports < (n.id === "r1" ? 8 : 63)) {
+      const peer = { id: "h1", x: 300, y: 100 };
+      graph.nodes.push(peer);
+      const cable = {
+        a: n.id,
+        b: "h1",
+        up: true,
+        rate: 0,
+        delay: 1,
+        ports: { [n.id]: bad, h1: 0 },
+      };
+      assert.throws(() => term.attach(graph, cable, (fn) => fn()), /outside/);
+      assert.equal(graph.links.length, 0);
+      assert.throws(
+        () => readDesign(JSON.stringify({ ...graph, links: [cable] })),
+        /outside/,
+      );
+    }
+  }
+  const s = { id: "s1", startup: { ports: { 24: { vlan: 10 } } } };
+  assert.throws(() => term.resizeChassis(s, [], "s8"), /outside/);
+  assert.throws(() => term.resizeChassis(s, [], "r2"), /compatible/);
+});
+
+test("switch VLAN GUI, terminal, startup and routed traffic share one configuration", () => {
+  term.reset();
+  const s = { id: "s1", x: 100, y: 100 },
+    graph = { nodes: [s], links: [] };
+  const send = (text) => term.execute(s, text, { graph, edit: (fn) => fn() });
+  const submit = (op, v, ip) =>
+    term.panelCommands(s, panel.commands(op, v, ip)).map(send);
+  submit("select", 24);
+  term.session(s.id).jack = 24;
+  submit("svi", 10, "10.1.0.1/24");
+  assert.equal(panel.selectedJack(s, panel.ports(s, graph)).number, 24);
+  assert.deepEqual(term.network(graph).svis, {});
+  submit("routing");
+  const sv = { "s1.10": "10.1.0.1/24" };
+  assert.deepEqual(term.network(graph).svis, sv);
+  submit("select", 24);
+  send("write memory");
+  submit("unsvi", 10);
+  assert.deepEqual(term.network(graph).svis, {});
+  submit("restore");
+  assert.deepEqual(term.network(readDesign(JSON.stringify(graph))).svis, sv);
+  assert.throws(() => submit("svi", 4095, "10.1.0.1/24"), /4094/);
+  assert.throws(() => submit("svi", 1, "999.1.0.1/24"));
+  assert.deepEqual(term.network(graph).svis, sv);
+  submit("norouting");
+  assert.deepEqual(term.network(graph).svis, {});
+});
+
 test("placement commits once on a local drop and never on cancel, click or a different pointer", () => {
   const classList = new Set();
   classList.remove = classList.delete;

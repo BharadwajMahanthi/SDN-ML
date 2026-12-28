@@ -2570,3 +2570,17 @@ The watcher now publishes a version 2 site report, and the console's Live networ
 shows open warnings and the last 50 changes with it ([DISCOVERY](DISCOVERY.md), ADR-073
 amendment). Consoles started earlier must be restarted. NETLAB: `request_queue_size` in
 `local_server.py` was raised because page loads could lose scripts (KF-163).
+
+## 2026-12-28 · NETLAB-ROUTER-FEED · local router and device workbench
+
+VERIFIED on this Mac with `network --local-report`. The active workstation
+publisher reported this Mac and a gateway. The OS network signature and
+an offline IEEE prefix lookup identified a registrant. No other usable cached
+neighbor was visible at measurement time. No connected-client source was
+available. This makes no assertion about the total device count.
+
+The Netlab sidebar, device library, content-sized GPU cards, port limits,
+VLAN interface editor and startup restore were exercised in the local
+console. See [console instructions](../development/infra/local/console/README.md)
+and the research log. Device configurations are simulation inputs. Physical
+router management and full vendor firmware emulation remain NOT_RUN.

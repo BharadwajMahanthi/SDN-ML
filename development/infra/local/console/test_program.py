@@ -24,6 +24,23 @@ for floor in range(1,3):
 
 
 class Declarations(unittest.TestCase):
+    def test_network_chassis_bounds_before_and_after_cabling(self):
+        base = 's=net.add_switch("edge")\nr=net.add_router("gw")\n'
+        equip = 'net.equip(s,chassis="s8")\nnet.equip(r,chassis="r2")\n'
+        cable = "net.add_link(s,r,port1=8,port2=2)\n"
+        build_network(base + equip + cable)
+        for extra in (
+            equip + cable.replace("=8", "=9"),
+            equip + cable.replace("=2", "=3"),
+            cable.replace("=8", "=9") + equip,
+            'net.equip(s,chassis="r2")',
+            'net.equip(r,chassis="r2",gpu="l4",cards=1)',
+            equip + 'net.interface(r,3,"10.0.0.1/24")',
+            'net.interface(r,3,"10.0.0.1/24")\n' + equip,
+        ):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                build_network(base + extra)
+
     def test_component_mismatches_are_rejected_before_project_export(self):
         for spec in [
             'profile="laptop", gpu="l4", cards=1',
@@ -144,6 +161,22 @@ class Declarations(unittest.TestCase):
 
 @unittest.skipUnless(executable(), "requires native release binary")
 class Program(unittest.TestCase):
+    def test_network_chassis_survive_native_validation(self):
+        design = build_network("""
+s=net.add_switch("edge")
+r=net.add_router("gw")
+h=net.add_host("desk")
+net.equip(s,chassis="s8")
+net.equip(r,chassis="r2")
+net.add_link(s,r,port1=8,port2=2)
+net.add_link(h,s)
+net.interface(r,2,"10.0.0.254/24")
+""").project()
+        self.assertEqual(
+            {n["hardware"]["chassis"] for n in design["nodes"] if "hardware" in n},
+            {"s8", "r2"},
+        )
+
     def test_gpu_project_and_fifth_floor_loss_recovery(self):
         net = build_network("""core=net.add_switch("core")
 for floor in range(1,6):

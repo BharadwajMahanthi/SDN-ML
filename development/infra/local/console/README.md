@@ -17,9 +17,9 @@ modify a firewall, and never starts the privileged device verifiers.
 
 Netlab opens first. **Jump to** (Cmd+K on macOS or Ctrl+K on Windows
 and Linux) finds any workspace. Type a page name, use the arrow keys,
-and press Enter. Escape closes the dialog. Narrow screens show **Pages**.
-The lab uses the full window. Use the workspace switcher to open the
-live network, file inspector or security evidence. Other pages include a sidebar. Status counts
+and press Enter. Escape closes the dialog. Netlab keeps the workspace
+sidebar on desktop, uses icons at tablet widths and opens a **Menu**
+drawer on small screens. Status counts
 on the Capabilities and Evidence runs pages filter the underlying records.
 Select the same count again to clear that filter.
 
@@ -80,6 +80,26 @@ Open **Physical**, choose a numbered port and use **Enable** in **Config**
 or `no shutdown` after selecting the interface in the CLI. Assigning an
 address does not enable the interface. Saved designs, presets and Python
 declarations keep their configured link state.
+
+The **Device library** accepts clicks and drag placement. Reopen it from the
+four squares beside zoom. R2, R4 and R8 provide two, four and eight routed
+ports. S8, S16, S24 and S48 provide the indicated number of switch ports.
+These are simulated Ethernet chassis, without vendor firmware. The generic
+toolbar devices retain their original limits. Use **Physical → Network
+chassis** or `net.equip(edge, chassis="s24")` in a Python design. A smaller
+chassis must accommodate the cables and configuration, including startup.
+Additional router ports start shut in the interactive editor.
+
+On a switch, open **Config → VLAN interfaces** to assign or remove a VLAN
+gateway and enable IP routing. Assign access or trunk VLANs on the physical
+ports separately. **Expand device** shows a scrollable port list beside the
+settings when space allows. Save startup configuration and export the topology
+to keep it. The GUI uses the same lab commands as the terminal.
+
+To check the layout, install Playwright in a test environment and run
+`python check_layout.py webkit` or `python check_layout.py chrome` from this
+directory with the selected browser installed. The check starts an ephemeral
+loopback console with live network access disabled.
 Save and reopen a local topology JSON file to retain the design, including
 the assigned addresses and disabled interfaces. A browser reload starts fresh.
 Undo and redo step through design edits. Imported devices with overlapping
@@ -441,6 +461,22 @@ list, hardware addresses, credentials or inferred physical cables.
 A binding can be old. Multiple addresses may correspond to one device.
 The cache counters explain which entries were discarded. A zero count
 means no usable remote bindings were returned in this read.
+
+With `--local-report` on macOS, fresh observations can also show the primary
+IPv4 gateway's IEEE registrant. The console compares the route, the published
+gateway, the local `scutil` network signature and `ipconfig getsummary`
+verification. Conflicting, changed or locally administered identifiers are
+excluded from attribution. The MAC and service identifier stay out of the
+report, API and logs. The registered organization may differ from the device
+brand. This observation supplies neither a model nor a connected-client list.
+
+From the repository root, install or refresh the optional public prefix index
+with `PYTHONPATH=development/src python3 development/infra/local/console update-registry`.
+This explicit operation downloads all three public IEEE CSV files over HTTPS
+and replaces `~/.annulon/ieee-prefixes.json` after validation. The console
+then performs longest-prefix matching offline and shows the download date.
+No lookup sends a hardware identifier to IEEE. The workstation report format
+is unchanged. Restart older console processes to load the new collectors.
 
 Add `--site-report FILE` to the server for the independent managed feed.
 The workstation publisher never writes that feed. Complete client

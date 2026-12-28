@@ -20,6 +20,10 @@ def main() -> int:
         "--json", action="store_true", help="print projected data as JSON"
     )
     commands = parser.add_subparsers(required=True, dest="command")
+    commands.add_parser(
+        "update-registry",
+        help="download public IEEE assignments for offline gateway identification",
+    )
     publish = commands.add_parser(
         "publish-local",
         help="publish private workstation observations without probing devices",
@@ -96,6 +100,12 @@ def main() -> int:
         help="permit explicit header sampling only on this adapter with --enable-network",
     )
     args = parser.parse_args()
+    if args.command == "update-registry":
+        from ieee_registry import run_update
+
+        report, status = run_update()
+        print(json.dumps(report))
+        return status
     if args.command == "publish-local":
         from local_inventory import publish
 

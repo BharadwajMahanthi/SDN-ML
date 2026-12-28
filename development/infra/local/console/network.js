@@ -443,6 +443,14 @@ const networkView = (() => {
       }, remaining);
     const peers = report.devices.slice(1);
     const gatewayCount = peers.filter((p) => p.role === "router").length;
+    const identity = !expired && latest.router_identity;
+    function registration(p) {
+      if (p.role !== "router" || identity?.status !== "observed" ||
+          identity.address !== p.address || identity.interface !== p.interface) return "";
+      if (identity.registry === "matched")
+        return `<small>IEEE registrant · ${esc(identity.organization)}</small><small>Registry downloaded ${esc(identity.downloaded)} · Model unknown</small>`;
+      return `<small>macOS router binding · IEEE match ${identity.registry === "unknown" ? "unknown" : "unavailable"}</small>`;
+    }
     root.innerHTML = `<div class="spread"><h3>Local network</h3>
       <span class="${expired ? "warn" : "good"}">${expired ? "Stale" : paused ? "Paused" : "Published"} · ${new Date(report.observed_at * 1000).toLocaleTimeString()}</span></div>
       <div class="local-route">
@@ -453,13 +461,15 @@ const networkView = (() => {
               (
                 p,
               ) => `<div class="peer ${p.role === "router" ? "gateway" : ""} ${matching(p.address) ? "watch" : ""}">
-          <b>${p.role === "router" ? "Default router" : "Cached address"}</b><small>${esc(p.interface)} · ${label(p.address)}</small></div>`,
+          <b>${p.role === "router" ? "Default router" : "Cached address"}</b><small>${esc(p.interface)} · ${label(p.address)}</small>${registration(p)}</div>`,
             )
             .join("") ||
           "No remote bindings or corroborated routers in this report."
         }</div>
       </div>
-      <small>Router addresses supported by a lease or cache · ${gatewayCount} &nbsp; Other cached addresses · ${peers.length - gatewayCount}. Logical view only.</small>`;
+      <small>Router addresses supported by a lease or cache · ${gatewayCount} &nbsp; Other cached addresses · ${peers.length - gatewayCount}. Logical view only.</small>
+      ${identity && identity.status !== "observed" ? `<small>Gateway identity · ${esc(identity.status)}</small>` : ""}
+      ${latest.site?.status === "reported" ? "" : "<small>Router client list unavailable. This computer can only report its own observations.</small>"}`;
   }
   function paint() {
     paintSite(latest.site);

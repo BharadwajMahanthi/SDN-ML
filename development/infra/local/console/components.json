@@ -1,5 +1,14 @@
 {
   "defaults": {"h":"tower","gpu":"rack","server":"edge"},
+  "networkChassis": {
+    "r2":{"profile":"r","label":"Branch R2","ports":2},
+    "r4":{"profile":"r","label":"Edge R4","ports":4},
+    "r8":{"profile":"r","label":"Core R8","ports":8},
+    "s8":{"profile":"s","label":"Desktop S8","ports":8},
+    "s16":{"profile":"s","label":"Access S16","ports":16},
+    "s24":{"profile":"s","label":"Access S24","ports":24},
+    "s48":{"profile":"s","label":"Distribution S48","ports":48}
+  },
   "limits": {"memory":16384,"replicas":4096},
   "sources": {
     "4090": "https://www.nvidia.com/en-us/geforce/graphics-cards/40-series/rtx-4090/",

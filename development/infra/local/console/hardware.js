@@ -53,6 +53,16 @@ const labHardware = (() => {
       throw Error("This chassis does not support the selected device.");
     return spec;
   }
+  function networkChassis(h) {
+    const models = catalog().networkChassis;
+    if (
+      typeof h.chassis !== "string" ||
+      !Object.hasOwn(models, h.chassis) ||
+      models[h.chassis].profile !== h.profile
+    )
+      throw Error("Choose a compatible network chassis.");
+    return models[h.chassis];
+  }
   // Reuse custom designs from this project only. Names alone cannot identify a board.
   function customBoards(nodes) {
     const unique = new Map();
@@ -133,6 +143,10 @@ const labHardware = (() => {
         throw Error("Use a short floor or rack label without outer spaces.");
     }
     const hardware = { profile: kind, floor, rack };
+    if ((kind === "r" || kind === "s") && raw.chassis !== undefined) {
+      hardware.chassis = raw.chassis;
+      networkChassis(hardware);
+    }
     const { defaults, limits } = catalog();
     if (Object.hasOwn(defaults, kind)) {
       hardware.chassis =
@@ -190,6 +204,7 @@ const labHardware = (() => {
     const h = n.hardware;
     return [
       types[profile(n)],
+      h?.chassis && !h.boards && networkChassis(h).label,
       h?.floor && "Floor " + h.floor,
       h?.rack && "Rack " + h.rack,
       h?.boards && system(h).label + " · " + fit(h) + " / " + h.psu + " W",
@@ -219,6 +234,7 @@ const labHardware = (() => {
     workload,
     describe,
     system,
+    networkChassis,
     fit,
     catalog,
     card,

@@ -53,23 +53,79 @@ const nodeConsole = ((hardware) => {
     return device;
   }
   const portName = (number) => (number === 0 ? "eth0" : "Gi0/" + number);
-  const numbers = (id) =>
+  const numbers = (id, n) =>
     id[0] === "h"
       ? [0]
-      : Array.from({ length: id[0] === "r" ? 8 : 63 }, (_, i) => i + 1);
+      : Array.from(
+          {
+            length: n?.hardware?.chassis
+              ? hardware.networkChassis(n.hardware).ports
+              : id[0] === "r"
+                ? 8
+                : 63,
+          },
+          (_, i) => i + 1,
+        );
+  // Check both configurations. A reload must never bring a removed jack back.
+  function validateChassis(n, links) {
+    if (n.id[0] === "h") return;
+    const available = numbers(n.id, n);
+    const used = [
+      ...links
+        .filter((e) => e.a === n.id || e.b === n.id)
+        .map((e) => e.ports[n.id]),
+      ...[
+        n.detached,
+        n.interfaces,
+        n.descriptions,
+        n.startup?.ports,
+        n.startup?.interfaces,
+        n.startup?.descriptions,
+      ].flatMap((rows) => Object.keys(rows || {}).map(Number)),
+    ];
+    const missing = used.find((p) => !available.includes(p));
+    if (missing !== undefined)
+      throw Error(
+        portName(missing) +
+          " is cabled or configured outside this chassis. Check startup config too.",
+      );
+  }
+  function resizeChassis(n, links, key) {
+    if (n.id[0] === "h") throw Error("Choose a router or switch.");
+    const { chassis, ...attrs } = n.hardware || { profile: n.id[0] };
+    const update = hardware.settings(
+      n.id,
+      key ? { ...attrs, chassis: key } : attrs,
+    );
+    const next = { ...n, ...update, detached: { ...n.detached } };
+    if (n.id[0] === "r") {
+      const old = numbers(n.id, n),
+        now = numbers(n.id, next);
+      for (const p of old) {
+        // Fresh router jacks are administratively down, even before a cable exists.
+        const row = next.detached[p];
+        if (!now.includes(p) && row?.down && Object.keys(row).length === 1)
+          delete next.detached[p];
+      }
+      for (const p of now)
+        if (!old.includes(p)) next.detached[p] = { down: true };
+    }
+    validateChassis(next, links);
+    return { ...update, detached: next.detached };
+  }
   function checkPort(id, raw) {
     const port = Number(raw);
     if (!numbers(id).includes(port) || String(port) !== raw)
       throw Error("Invalid interface on " + id + ".");
     return port;
   }
-  function portChoices(links, id) {
+  function portChoices(links, id, n) {
     const used = new Map(
       links
         .filter((e) => e.a === id || e.b === id)
         .map((e) => [e.ports[id], other(e, id)]),
     );
-    return numbers(id).map((number) => ({
+    return numbers(id, n).map((number) => ({
       number,
       label: portName(number),
       peer: used.get(number),
@@ -301,6 +357,7 @@ const nodeConsole = ((hardware) => {
     for (const { id, port, cidr } of routerPorts(graph))
       (result.interfaces ??= {})[id + "." + port] = cidr;
     for (const n of graph.nodes) {
+      validateChassis(n, graph.links);
       const config = deviceSettings(n);
       if (n.id[0] === "r") {
         for (const [prefix, via] of Object.entries(config.routes))
@@ -415,6 +472,7 @@ const nodeConsole = ((hardware) => {
     for (const id of [e.a, e.b]) {
       const n = graph.nodes.find((n) => n.id === id),
         row = n.detached?.[e.ports[id]];
+      validateChassis(n, [e]);
       checkMode(e, id, row);
       applyPort(e, id, row);
     }
@@ -426,6 +484,7 @@ const nodeConsole = ((hardware) => {
     });
   }
   function restore(n, graph, links, edit) {
+    validateChassis(n, links);
     const id = n.id;
     const { ports, ...config } = savedSettings(id, n.startup);
     validateIdentity({ id, ...config }, graph.nodes);
@@ -570,7 +629,7 @@ const nodeConsole = ((hardware) => {
       return (
         hardware.describe(n) +
         "\n" +
-        numbers(id).length +
+        numbers(id, n).length +
         " ports · " +
         ports.length +
         " cabled"
@@ -679,7 +738,7 @@ const nodeConsole = ((hardware) => {
         cmd === "show ip interface brief" ||
         cmd === "show interfaces description"
       ) {
-        const lines = portChoices(graph.links, id).map(
+        const lines = portChoices(graph.links, id, n).map(
           ({ label, number, peer }) => {
             const e = ports.find((e) => e.ports[id] === number);
             const status = !e
@@ -883,7 +942,7 @@ const nodeConsole = ((hardware) => {
         .join("")
         .toLowerCase()
         .replace(/^gigabitethernet/, "gi");
-      const match = portChoices(graph.links, id).find(
+      const match = portChoices(graph.links, id, n).find(
         (p) => p.label.toLowerCase() === token || (!host && p.peer === token),
       );
       if (!match) throw Error("Unknown port. Use show interfaces.");
@@ -982,6 +1041,8 @@ const nodeConsole = ((hardware) => {
     detach,
     portName,
     portChoices,
+    validateChassis,
+    resizeChassis,
     assignPorts,
     validateIdentity,
     nextDevice,
