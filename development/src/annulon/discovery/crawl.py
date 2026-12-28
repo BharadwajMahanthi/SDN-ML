@@ -14,6 +14,7 @@ import json
 import os
 import stat
 import sys
+import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -234,6 +235,18 @@ def _load(path: Path) -> tuple[Scope, list[str], Credential, str]:
             str(doc["source"]))
 
 
+def _publish(path: Path, text: str) -> None:
+    """Replace in one step, readable by its owner only: it is a network map."""
+    handle, partial = tempfile.mkstemp(dir=path.parent, prefix=path.name)   # 0600
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(partial, path)
+    except BaseException:
+        os.unlink(partial)
+        raise
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--config", type=Path, required=True)
@@ -252,12 +265,15 @@ def main(argv: list[str] | None = None) -> int:
         args.out.write_text(text, encoding="utf-8")
     else:
         sys.stdout.write(text)
+    if not model.devices:
+        # Keep the last report: it expires by its own clock, and an empty one
+        # would say the network is gone when only the scan failed.
+        print("discovery: no device gave an authenticated answer; "
+              "the site report was not replaced", file=sys.stderr)
+        return 1
     if args.site_report:
-        # Replace in one step: the console may be reading the previous one.
-        partial = args.site_report.with_name(args.site_report.name + ".partial")
-        partial.write_text(json.dumps(site_report(model, source)), encoding="utf-8")
-        partial.replace(args.site_report)
-    return 0 if model.devices else 1
+        _publish(args.site_report, json.dumps(site_report(model, source)))
+    return 0
 
 
 if __name__ == "__main__":

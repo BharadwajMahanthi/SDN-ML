@@ -87,9 +87,10 @@ def test_secrets_that_are_weak_or_could_change_the_config_are_refused(secret):
         assert secret is None or secret not in str(caught.value)
 
 
-def fake_tool(tmp_path, body):
-    tool = tmp_path / "tool"
-    tool.write_text(f"#!{sys.executable}\nimport os, sys\n{body}\n")
+def fake_tool(tmp_path, body, version="NET-SNMP version: 5.9.4", name="tool"):
+    tool = tmp_path / name
+    tool.write_text(f"#!{sys.executable}\nimport os, sys\nif sys.argv[1:] == ['-V']:\n"
+                    f"    print({version!r}, file=sys.stderr); sys.exit(0)\n{body}\n")
     tool.chmod(0o755)
     return str(tool)
 
@@ -122,7 +123,7 @@ def test_a_failed_or_partial_walk_is_never_a_short_table(tmp_path):
     ("10.0.0.5", "-v2c"), ("10.0.0.5", "sysName"), ("10.0.0.5", BASE + " x"),
 ])
 def test_arguments_cannot_become_options(tmp_path, address, oid):
-    with SnmpClient(Credential("reader", AUTH, PRIV), tool="/bin/false") as client:
+    with SnmpClient(Credential("reader", AUTH, PRIV), tool=fake_tool(tmp_path, "")) as client:
         with pytest.raises(ValueError):
             client.walk(address, oid)
 
@@ -145,7 +146,23 @@ def test_the_only_program_started_is_snmpbulkwalk(monkeypatch):
     source = Path(snmp.__file__).read_text()
     assert source.count("subprocess.run(") == 1 and "Popen" not in source
     asked = []
-    monkeypatch.setattr(snmp.shutil, "which", lambda name: asked.append(name))
+    monkeypatch.setattr(snmp.shutil, "which", lambda name, path=None: asked.append(name))
     with pytest.raises(SnmpError):
         SnmpClient(Credential("reader", AUTH, PRIV))
-    assert asked == ["snmpbulkwalk"]
+    assert set(asked) == {"snmpbulkwalk"}
+
+
+@pytest.mark.parametrize("version", [
+    "NET-SNMP version: 5.6.2.1", "NET-SNMP version: 5.7.3", "NET-SNMP version: 4.9",
+    "", "something else 9.9", "NET-SNMP version: x"])
+def test_a_tool_that_would_downgrade_authentication_is_refused(tmp_path, version):
+    # Measured: macOS's 5.6.2.1, told SHA-256, authenticated with MD5.
+    with pytest.raises(SnmpError, match="5.8"):
+        SnmpClient(Credential("reader", AUTH, PRIV), tool=fake_tool(tmp_path, "", version))
+
+
+def test_a_newer_tool_off_the_path_is_preferred_to_an_old_one_on_it(tmp_path, monkeypatch):
+    old = fake_tool(tmp_path, "", "NET-SNMP version: 5.6.2.1", "old")
+    new = fake_tool(tmp_path, "", "NET-SNMP version: 5.8", "new")
+    monkeypatch.setattr(snmp.shutil, "which", lambda _, path=None: new if path else old)
+    assert SnmpClient(Credential("reader", AUTH, PRIV))._tool == new

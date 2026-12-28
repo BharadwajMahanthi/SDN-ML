@@ -30,6 +30,11 @@ __all__ = ["Credential", "SnmpClient", "SnmpError", "Unanswered", "parse_walk",
 MAX_ROWS = 8192
 MAX_BYTES = 4 * 1024 * 1024
 WALK_SECONDS = 15.0
+#: Before 5.8 net-snmp does not know SHA-2. It prints an error about the
+#: configuration and carries on with MD5. macOS ships 5.6.2 (KF-159).
+OLDEST_TOOL = (5, 8)
+#: Homebrew keeps its net-snmp off PATH because macOS has its own.
+KEG_ONLY = "/opt/homebrew/opt/net-snmp/bin:/usr/local/opt/net-snmp/bin"
 
 _OID = re.compile(r"\A\.?\d{1,10}(?:\.\d{1,10}){1,127}\Z")
 _SECRET = re.compile(r"\A[A-Za-z0-9._~+/=-]{16,128}\Z")
@@ -145,14 +150,37 @@ def parse_walk(output: str, base: str) -> Table:
     return table
 
 
+def _run(argv: list[str], **options) -> int:
+    """The one place this package starts a program. Fixed argv, no shell."""
+    return subprocess.run(argv, stdin=subprocess.DEVNULL, check=False,  # noqa: S603
+                          **options).returncode
+
+
+def _version(tool: str) -> tuple[int, ...]:
+    """(5, 9, 5) for net-snmp 5.9.5; (0,) for anything that does not say."""
+    with tempfile.TemporaryFile() as answer:
+        try:
+            _run([tool, "-V"], stdout=answer, stderr=subprocess.STDOUT, timeout=5,
+                 env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "MIBS": ""})
+        except (OSError, subprocess.TimeoutExpired):
+            return (0,)
+        answer.seek(0)
+        text = answer.read(4096).decode("ascii", "replace")
+    match = re.search(r"NET-SNMP version:\s*(\d{1,4}(?:\.\d{1,4})+)", text)
+    return tuple(map(int, match[1].split("."))) if match else (0,)
+
+
 class SnmpClient:
     """Read-only by construction: it can start ``snmpbulkwalk`` and nothing else."""
 
     def __init__(self, credential: Credential, *, tool: str | None = None) -> None:
-        found = tool or shutil.which("snmpbulkwalk")
-        if not found:
-            raise SnmpError("net-snmp's snmpbulkwalk is not installed")
-        self._tool = found
+        candidates = [tool] if tool else [
+            shutil.which("snmpbulkwalk"), shutil.which("snmpbulkwalk", path=KEG_ONLY)]
+        usable = [c for c in candidates if c and _version(c) >= OLDEST_TOOL]
+        if not usable:
+            raise SnmpError("needs net-snmp's snmpbulkwalk 5.8 or later: older ones "
+                            "silently replace SHA-256 with MD5")
+        self._tool = usable[0]
         self._dir = tempfile.TemporaryDirectory(prefix="annulon-snmp-")   # 0700
         path = Path(self._dir.name) / "snmp.conf"
         with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as f:
@@ -175,9 +203,8 @@ class SnmpClient:
         # To a file, not a pipe: the size is checked before any of it is loaded.
         with tempfile.TemporaryFile(dir=self._dir.name) as answer:
             try:
-                status = subprocess.run(  # noqa: S603 - fixed argv, no shell
-                    argv, env=env, stdin=subprocess.DEVNULL, stdout=answer,
-                    stderr=subprocess.DEVNULL, timeout=WALK_SECONDS, check=False).returncode
+                status = _run(argv, env=env, stdout=answer,
+                              stderr=subprocess.DEVNULL, timeout=WALK_SECONDS)
             except subprocess.TimeoutExpired as exc:
                 raise Unanswered("no complete answer in time") from exc
             answer.seek(0)

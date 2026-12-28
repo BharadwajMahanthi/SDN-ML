@@ -19,8 +19,15 @@ python -m annulon.discovery.crawl --config discovery.json \
  "priv_secret": "a different 16+ random characters"}
 ```
 
-It needs net-snmp's `snmpbulkwalk`. `site.json` is the version 1 report that
-Netlab's console reads (ADR-073).
+It needs net-snmp's `snmpbulkwalk` 5.8 or later and refuses anything older
+(KF-159). macOS ships 5.6.2, so on a Mac use `brew install net-snmp`. It is found
+there without changing PATH.
+
+`site.json` is the version 1 report that Netlab's console reads (ADR-073). For the
+operator's console, publish to `~/.annulon/site.json`. The file is replaced in one
+step, is readable by its owner only, and is left alone when a scan finds nothing,
+so the last map expires by its own clock. One command is one scan. Nothing repeats
+it yet, and a report is valid for 300 seconds.
 
 ## What it believes
 
@@ -69,7 +76,7 @@ snmpd. Three runs, 14 of 14 checks each (`discovery-01-refvm-run1..3.json`).
   host using the gateway's address were each reported, and none of them
   changed the confirmed cables of devices that were still answering.
 
-103 unit tests. Mutation testing over the four modules leaves four survivors:
+111 unit tests. Mutation testing over the four modules leaves four survivors:
 in `snmp.py` two on a check that a later one repeats and one on the exact size
 limit, and in `crawl.py` the `__main__` guard. The first pass left 70, mostly in
 table decoding and configuration loading, which now have their own tests.
@@ -115,9 +122,7 @@ list which modules may start a program. The owner approved that on 28 December
 
 ## Task record · 28 December 2026
 
-To be copied into RESEARCH_LOG.md and CURRENT_STATE.md, which another task held
-when this was committed. ADR-072's "nothing below is built" no longer holds for
-its layers 1 and 2.
+ADR-072's "nothing below is built" no longer holds for its layers 1 and 2.
 
 **Before building.** Netlab at fea4a20 was given a five-floor office through its
 Python API. 30 hosts across VLANs worked, and an uplink cut failed as it should.

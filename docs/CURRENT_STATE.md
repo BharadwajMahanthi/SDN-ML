@@ -2531,3 +2531,23 @@ reported ports to independent inventory and record any coverage gaps.
 VERIFIED separately in the simulator. Device EXEC modes, port descriptions,
 startup restore and repeatable one-off tests exercised a three-router
 outage and manual recovery. See [operator guide](../development/infra/local/console/README.md).
+
+### 2026-12-28 · Reply to the NETLAB-LIVE handoff (DISCOVERY-02)
+
+Path confirmed: the publisher writes `~/.annulon/site.json` through
+`python -m annulon.discovery.crawl --config FILE --site-report ~/.annulon/site.json`.
+**No live report exists, and none will until the owner names a managed switch and
+creates a read-only SNMPv3 user on it.** The missing piece is a device, not code.
+
+Checking the path on this Mac found two defects, both fixed: the system SNMP tool
+silently replaced SHA-256 with MD5 (KF-159), and a failed scan erased the last
+report (KF-160).
+
+VERIFIED: a report from REF-VM read at 43 s as reported and at 300 s as stale, with
+6 of 6 cables equal to the collector's in both. Two further REF-VM runs of this
+revision, 14/14. This was lab data, checked offline and not placed in the live
+path. NETWORK_DISCOVERY stays `SUPPORTED` on REF-VM only. Physical switches remain
+NOT_RUN.
+
+Next: a real managed switch, or comparison of successive scans. The v1 report still
+has no field for findings, so the console cannot show attack warnings.

@@ -4300,3 +4300,20 @@ addresses and no name. Discovery discarded addresses on ports it could not name,
 without saying so. Such ports are now reported by bridge port number. Likewise
 "no answer" and "an unreadable answer" are now separate lists. Family: a join
 that silently drops rows it cannot match. VERIFIED on REF-VM and by unit test.
+
+### KF-159 — asking for SHA-256 quietly produced MD5
+
+macOS ships net-snmp 5.6.2.1, which does not know SHA-2. Told to use it, the tool
+printed a configuration error, carried on with MD5, and authenticated. Measured
+against an agent on localhost: the SHA-256 user failed, and an MD5 user with the
+same secrets succeeded. Discovery discarded the message, so it would have sent
+MD5-signed requests and reported only "no answer". Tools older than 5.8, or that
+do not state a version, are now refused before any request. Family: a helper that
+treats an unsupported security setting as a warning. VERIFIED on macOS with both
+tools.
+
+### KF-160 — a failed scan erased the last good map
+
+A scan with no answers published an empty report over the previous one, which the
+console rejects as invalid. The previous report is now kept and goes stale by its
+own clock. VERIFIED on macOS from the command line and by unit test.

@@ -2057,3 +2057,25 @@ two shadowed imports in the route tests. Used mock.patch explicitly.
 The staged scanner rejected the long public Cisco lab PDF URL in
 NETLAB_BLUEPRINT_REVIEW.md as high entropy. Replaced the link with the
 publisher, exercise number and title. Scanner policy unchanged.
+
+### 2026-12-28 · DISCOVERY-02 · publishing from macOS
+
+Answering the NETLAB-LIVE handoff. Before confirming the path, the publisher was
+tried on this Mac with a reserved address (192.0.2.1). `/usr/bin/snmpbulkwalk` is
+5.6.2.1 and printed "Unknown authentication type" for SHA-256, then timed out, so it
+had sent something. To find out what, Homebrew's snmpd 5.9.5.2 was run on
+127.0.0.1:16161 with one SHA-256 user and one MD5 user sharing secrets. The first
+attempt was inconclusive: "Unknown user name" in all four cases, because the agent
+had been started with too few modules. With its defaults:
+
+| client told SHA-256 | SHA-256 user | MD5 user |
+|---|---|---|
+| macOS 5.6.2.1 | authentication failure | **answered** |
+| Homebrew 5.9.5.2 | answered | authentication failure |
+
+Fixed as KF-159. The same trial showed an empty report replacing the previous file
+(KF-160). REF-VM 14/14 twice on the final code. Mutation testing: snmp 56 of 59
+killed, crawl 70 of 71, survivors unchanged in kind from DISCOVERY-01.
+
+NOT_RUN: any physical switch, repeated scanning, publication from Linux to a
+console on another machine.

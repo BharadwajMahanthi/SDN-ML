@@ -202,8 +202,8 @@ def test_each_value_kind_and_its_malformed_form():
 
 
 def test_a_missing_tool_is_an_error(monkeypatch):
-    monkeypatch.setattr("annulon.discovery.snmp.shutil.which", lambda _: None)
-    with pytest.raises(SnmpError, match="not installed"):
+    monkeypatch.setattr("annulon.discovery.snmp.shutil.which", lambda _, path=None: None)
+    with pytest.raises(SnmpError, match="needs net-snmp"):
         SnmpClient(c.Credential("reader", "a" * 20, "b" * 20))
 
 
@@ -239,3 +239,26 @@ def test_port_names_are_exported_in_the_report_alphabet():
                learned=((text(9), "<b>"), (text(8), "-x"), (text(7), "")))
     labels = {r[1] for r in site_report(build_model([sw], now), "t")["neighbors"]}
     assert labels == {"p_b_", "p-x", "p"}
+
+
+class Client(Network):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        pass
+
+
+def test_a_failed_scan_keeps_the_last_report_and_a_good_one_replaces_it(
+        tmp_path, monkeypatch, capsys):
+    report = tmp_path / "site.json"
+    report.write_text("previous")
+    argv = ["--config", str(write(tmp_path, GOOD)), "--site-report", str(report)]
+    monkeypatch.setattr(c, "SnmpClient", lambda _: Client())
+    assert c.main(argv) == 1
+    assert report.read_text() == "previous" and "not replaced" in capsys.readouterr().err
+    monkeypatch.setattr(c, "SnmpClient", lambda _: Client(**two().agents))
+    assert c.main(argv) == 0
+    assert len(json.loads(report.read_text())["devices"]) >= 2
+    assert report.stat().st_mode & 0o777 == 0o600
+    assert {p.name for p in tmp_path.iterdir()} == {"config.json", "site.json"}
