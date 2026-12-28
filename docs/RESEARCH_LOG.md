@@ -1424,3 +1424,134 @@ are attacker input.
 (KF-146), nothing emitted `CANCEL_PROBE`. The action, the controller's
 branch for it, and the integration harness's copy of that branch are
 gone.
+
+### NETLAB-PYTHON · Authoring networks instead of selecting demos · 2026-12-28
+
+At d13fb83 the console CLI lab command was bound to the three entries in
+lab_runner.TOPOLOGIES. The canvas allowed manual construction, but opened
+on Two routers. studio.js required edges = nodes − 1 and Topology::build
+enforced the same restriction. The comparison used the
+[Mininet API](https://mininet.org/api/classmininet_1_1net_1_1Mininet.html)
+for named devices, selectable ports and experiments,
+[GNS3's hands-on project](https://docs.gns3.com/docs/getting-started/your-first-gns3-topology)
+for project construction, cabling and consoles, and
+[Packet Tracer simulation help](https://tutorials.ptnetacad.net/help/default/mode_simulation.htm)
+for traffic inspection and stepping. This is a documentation comparison.
+No benchmark or execution of those three products is claimed.
+
+### NETLAB-PYTHON · first packet comparison and passive baseline (2026-12-28)
+
+The routed_triangle regression in netlab/tests/workflows.rs failed on the
+old blanket cycle check (cargo test --all-features --locked routed_triangle,
+exit 101). With the bridge-only cycle check the same test succeeds. First
+BoringTun compile failed (E0599, random constructor feature). Use
+random_from_rng with the OS RNG instead. Built with cargo build --release
+--locked --features live. On the three-router design from NETLAB-ROUTERS,
+adding --tunnel r1-r2 --run pingall --run 'h1 tcp h2' --run 'h2 udp h1'
+--run stats gave 2/2 replies, 65,536 TCP bytes and UDP delivery in 106
+virtual ms total. In console, test_studio.TopologyBoundary.routed_design()
+with links[1].tunnel true, running experiment with network.tap set to
+r1-r2 and h1-r1 separately yielded 2 ARP + 5 UDP/51820 versus 2 ARP + 2
+ICMP, both delivered in 15 virtual ms. These are separate simulated runs
+with fresh peers. The studio Python starter built 9 devices and ping_all
+returned 6 × 5 = 30/30 directed replies. No VM or physical forwarding.
+
+Prior to the header change, GET / via HTTPConnection against a fresh
+local_server.server on an OS-assigned loopback port returned 200 and
+getheader("Cross-Origin-Opener-Policy") returned None. A live attempt
+with python3 -B . observe en0 returned no sample. Keep that permission
+boundary. scutil --nc list showed three disconnected entries locally.
+
+### NETLAB-PYTHON · live projections, browser and scale discoveries
+
+Added the per-server HTTP review. The in-app browser on loopback port
+54891 built the 9-device Python starter and the first all-pairs UI showed
+90 host frames and 10,318 virtual ms but hid the reply count. Added it to
+_metrics and the run status. The editor's guide used the sidebar element
+hidden by studio CSS, leaving an empty column. Changed the element and the
+narrow layout. The web page showed 13 responses, 13/13 missing a CSP report
+directive and one HTML response with opener isolation. Reporting is still
+absent pending a private reporting design. System VPN state matched the
+3 disconnected scutil profiles without exposing identifiers to the browser.
+No profile changes attempted. Both observe en0 and observe en0 --transport
+returned no sample. The header-prefix Rust test checked 129 prefix lengths
+(0 through 128 inclusive). No live capture claim.
+
+Scaling the program found two problems. From console run
+python3 -B build_campus.py --hosts-per-site 16 and test_program.py's
+test_large_lan_and_routed_campus. Before fixes the single switched LAN at
+16, 24 and 32 hosts returned 218/240, 537/552 and 978/992. The campus with
+12 hosts per side returned 470/552 with and without a tunnel, 16 per side
+744/992 with the tunnel. Denominators are n × (n−1). Offline cargo metadata
+initially lacked a dependency for another platform. Filtering on
+aarch64-apple-darwin showed the smoltcp neighbor capacity features.
+Setting the per-host cache to match the 64-device budget fixed the flat LAN
+and left 534/552 and 833/992 routed. The 833/992 result reproduced without
+encryption. The dependency's source page was unavailable and the repository
+gateway did not allow outside reads. Used the actual tap instead.
+
+campus(16).ping_all(tap=("floor-2","edge-2")) gave 1,268 decoded frames
+before the second fix. The first missed h6→h17 request reached the far
+LAN, followed by ARP from h17 and a gateway ARP reply, no ICMP reply.
+Router MAC entries were immortal. Giving them a 30 virtual second lifetime
+(an explicit model choice) caused fresh ARP on expiry. The same routed
+8, 12 and 16 per side then returned 240/240 in 51,298, 552/552 in 132,298,
+992/992 in 356,332 virtual ms. Flat LAN returned 240/240, 552/552 and
+992/992. The 32-host regression failed before the aging fix, exit 1, and
+python3 -B -m unittest test_program -q now passes, exit 0. No extra probes
+or retries were added and the ICMP deadline remains 2,000 virtual ms.
+
+### NETLAB-PYTHON · executable checks and mutation work
+
+With the release binary, python3 -B build_campus.py --hosts-per-site 16
+gave 32 × 31 = 992/992 replies and 23, 2,000, 23 virtual ms respectively
+for h1→h17 baseline, interrupted and restored. Native test
+protected_router_link_survives_reconnect_and_rejects_invalid_bindings
+also exercises down and up in one process. Python API calls run separate
+processes. Piping json.dumps(campus(3).project()) to studio.js readDesign
+and terminal.js network reconstructed 10 devices, 9 links, two static
+routes, VLANs 10/20, all six host gateways and the transit tunnel flag.
+test_program.Program.test_wire_visibility compares UDP port 4040 and its
+application marker on the unprotected control with the encrypted transit
+and a clear endpoint tap. There is no claim about host VPN coverage.
+
+On Python 3.12, tools/mutate.py --module under development/infra/local/console
+with --tests in the same directory, sequentially, with no concurrent tests:
+vpn.py against test_review.py::Profiles initially 29 killed / 11 survived
+(exit 1). Covered malformed inventories, bad actions, explicit status and
+list, wrong profile and no-op branches. The second run had 39 killed / 1
+survivor (exit 1). Removing the unknown-state refusal still got an error
+from missing Windows environment on macOS. Now require the refusal reason
+before any OS dispatch. topology_source.py against test_program.py::Declarations
+and test_program.py::Program::test_editor_project_round_trip initially
+missed literal, list, f-string and expansion limits, loop grammar and error
+handling (exit 1). Added exact boundaries and invalid type cases. The next
+run killed 65/65 (exit 0). This measures generated mutations on those paths
+only, not whole-product assurance. Ruff initially found two import-order
+and two dictionary style issues. Fixed in source.
+
+The final VPN replay killed 40/40 generated mutations (exit 0). No live
+manager changes. A subsequent custom browser program used two numbered
+router ports per gateway, VLANs 1 and 2 and two hosts per site. The first
+layout put an access link through an address label. Layering from the
+central cable puts both gateways on one row, tested by
+test_two_center_layout_groups_each_lan. Rebuilt and reran in the browser.
+Observed 4 × 3 = 12/12 replies in 1,136 virtual ms and 21 link frames at
+r1-r2. The packet panel decoded the two leading ARP records then port
+51820 in each direction. No document-width overflow at the tested
+390, 771, 1,024 and 1,440 CSS pixel widths. The last Web security view
+before restart showed 11 observations with one control gap (3.4.7).
+Scope and version sources are the
+[OWASP ASVS V3 chapter](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x12-V3-Web-Frontend-Security.md)
+and [2025 Top 10](https://top10.owasp.org/2025/). No private CSP reporting
+endpoint is provisioned.
+
+Final precommit commands, all exit 0 on this arm64 Mac. From netlab,
+cargo fmt --check, cargo clippy --all-features --all-targets --locked
+-- -D warnings, cargo test --all-features --locked -q (8+2+4+17 = 31),
+cargo build --release --locked --features live. From console,
+python -B -m unittest discover -q (42 each on Python 3.12 and 3.15),
+node --test *.test.cjs (23), Ruff check and format --check on the changed
+Python files. Coverage includes loopback authorization, malformed inputs,
+projection bounds, failure and recovery and an unprotected control.
+The direct tests do not substitute for the repository gate.

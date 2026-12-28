@@ -285,3 +285,31 @@ test("invalid commands cannot replace an existing route or add impossible ports"
     assert.throws(() => lab.send("r1", cmd), cmd);
   assert.deepEqual(lab.graph, before);
 });
+
+test("a router can configure a paired WireGuard link but cannot tunnel a host port", () => {
+  term.reset();
+  const graph = require("./studio.js").preset("backbone");
+  const edge = graph.links.find(term.routerLink);
+  const send = (id, text) =>
+    term.execute(
+      graph.nodes.find((n) => n.id === id),
+      text,
+      { graph, edit: (f) => f() },
+    );
+  assert.throws(() => send(edge.a, "wireguard link"));
+  send(edge.a, "conf t");
+  assert.throws(() => send(edge.a, "wireguard link"));
+  send(edge.a, "interface " + edge.b);
+  send(edge.a, "wireguard link");
+  assert.match(send(edge.b, "show wireguard"), /configured/);
+  assert.equal(edge.tunnel, true);
+  send(edge.a, "no wireguard link");
+  assert.doesNotMatch(send(edge.b, "show wireguard"), /configured/);
+  assert.throws(() => term.setTunnel(edge, "true"));
+  assert.throws(() =>
+    term.setTunnel(
+      graph.links.find((e) => !term.routerLink(e)),
+      true,
+    ),
+  );
+});

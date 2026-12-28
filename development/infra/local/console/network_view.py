@@ -81,6 +81,7 @@ def _linux_sockets(text: str):
 def _windows(table: str):
     # Queries are constants and receive no user-supplied host, address or command.
     queries = {
+        "vpn": "Get-VpnConnection | Select-Object Name,ConnectionStatus",
         "interfaces": "Get-NetIPAddress | Select-Object InterfaceAlias,IPAddress",
         "tcp": "Get-NetTCPConnection | Where-Object { $_.State -eq 'Established' } | Select-Object LocalAddress,LocalPort,RemoteAddress,RemotePort",
         "neighbors": "Get-NetNeighbor | Where-Object { $_.State -notin 'Unreachable','Incomplete' } | Select-Object InterfaceAlias,IPAddress,LinkLayerAddress",
@@ -293,7 +294,7 @@ def project(interfaces, streams, neighbors, issues):
     }
 
 
-def observe_adapter(adapter: str) -> dict:
+def observe_adapter(adapter: str, *, transport=False) -> dict:
     """One short operator-selected Ethernet sample. No addresses or raw bytes."""
     from lab_runner import executable
 
@@ -308,8 +309,10 @@ def observe_adapter(adapter: str) -> dict:
     ):
         return {"error": "Invalid local adapter name."}
     try:
-        result = json.loads(_read(str(observer), adapter))
-        if not _valid_sample(result):
+        result = json.loads(
+            _read(str(observer), adapter, *(["--transport"] if transport else []))
+        )
+        if not _valid_sample(result, transport=transport):
             return {"error": "Invalid observer result."}
         return result
     except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
@@ -318,7 +321,7 @@ def observe_adapter(adapter: str) -> dict:
         }
 
 
-def _valid_sample(result) -> bool:
+def _valid_sample(result, *, transport=False) -> bool:
     def integer(n, maximum):
         return type(n) is int and 0 <= n <= maximum
 
@@ -344,9 +347,26 @@ def _valid_sample(result) -> bool:
         or not all(integer(v, 2**32 - 1) for v in stats.values())
     ):
         return False
+    fields = {"us", "wire", "ether_type", "vlan"}
+    if transport:
+        fields.update(("ip_protocol", "ports"))
+
+    def valid_transport(frame):
+        protocol, ports = frame["ip_protocol"], frame["ports"]
+        return (protocol is None or integer(protocol, 255)) and (
+            ports is None
+            or (
+                protocol in (6, 17)
+                and type(ports) is list
+                and len(ports) == 2
+                and all(integer(p, 65535) for p in ports)
+            )
+        )
+
     return all(
         type(f) is dict
-        and f.keys() == {"us", "wire", "ether_type", "vlan"}
+        and f.keys() == fields
+        and (not transport or valid_transport(f))
         and integer(f["wire"], 2**32 - 1)
         and integer(f["us"], 4_000_000)
         and (f["ether_type"] is None or integer(f["ether_type"], 65535))

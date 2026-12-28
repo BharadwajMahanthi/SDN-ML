@@ -7,6 +7,7 @@ mod inspect;
 mod routing;
 mod topology;
 mod traffic;
+mod tunnel;
 mod vlan;
 
 use anyhow::{Result, bail, ensure};
@@ -43,6 +44,9 @@ struct Options {
     /// Static IPv4 route, e.g. r1=10.0.2.0/24,10.0.12.2.
     #[arg(long)]
     route: Vec<String>,
+    /// Use ephemeral WireGuard peers on a direct router link, e.g. r1-r2.
+    #[arg(long)]
+    tunnel: Vec<String>,
     /// Access VLAN, e.g. h1=10 or s1-r1=10.
     #[arg(long)]
     access: Vec<String>,
@@ -107,6 +111,9 @@ fn main() -> Result<()> {
     lab.routing
         .configure_routers(&lab.bindings, &args.interface, &args.route)?;
     lab.trace = args.trace;
+    for link in args.tunnel {
+        lab.enable_tunnel(parse_edge(&link)?)?;
+    }
     if let Some(path) = args.capture {
         let pair = args.tap.as_deref().map(parse_edge).transpose()?;
         if let Some(p) = pair {

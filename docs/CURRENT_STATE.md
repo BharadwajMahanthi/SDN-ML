@@ -2406,3 +2406,29 @@ New capability `SDN_HOST_HIJACK_DETECTION`, `SUPPORTED` on REF-VM only.
 
 **Not run.** Physical hardware, multiple switches, LLDP fabrication,
 IPv6, enforcement on the switch.
+
+### Programmable Netlab and response evidence · 2026-12-28
+
+ADR-069 and ADR-070 supersede the tree-only limitation above. The blank
+studio accepts bounded Python topology declarations, and the local
+annulon_netlab.Network API can drive arbitrary Python programs on the
+native Rust lab. See development/infra/local/console/README.md and
+build_campus.py. Switch-only cycles are refused. Routed paths still need
+static IPv4 configuration. A paired router-link setting enables WireGuard
+in the virtual fabric, with ephemeral peers and packet taps.
+
+VERIFIED on the arm64 Mac within the virtual lab only. After fixing two
+neighbor-cache issues, 992/992 ordered replies on 32 hosts, a failing
+link-down control and recovery. A separate in-app browser run returned
+12/12 through two LANs, with 21 frames at the protected tap. Real
+loopback HTTP replies feed the Web security workspace. It tracks a subset
+of A02:2025. The missing CSP reporting directive is visible. Other OWASP
+categories have references only. Live network reads system VPN counts.
+Only the local CLI can request a profile change.
+
+NOT_RUN on native Linux or Windows for these changes. Host VPN switching,
+egress, DNS and kill-switch behavior are unverified. The observer returned
+no physical sample on this Mac. The optional transport view discards
+raw bytes. No claim of full network coverage or production containment.
+Next reproduce the saved campus and inspect one permitted adapter on
+each native target, keeping lab, host and broker evidence separate.

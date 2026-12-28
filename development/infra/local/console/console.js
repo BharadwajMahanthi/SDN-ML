@@ -20,6 +20,8 @@ const words = (s) =>
       .replace(/\binkernel\b/gi, "in-kernel"),
   );
 const paths = {
+  close: "M5 5l14 14M5 19L19 5",
+  review: "M4 3h16v18H4z M8 8l2 2 5-4 M8 15h8",
   search: "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0m-2 5 6 6",
 
   upload: "M3 15v4q0 2 2 2h14q2 0 2-2v-4 M12 16V3 M6 9l6-6 6 6",
@@ -57,6 +59,7 @@ const pages = {
   lab: "Netlab",
   network: "Live network",
   packets: "Packets",
+  review: "Web security",
   overview: "Evidence overview",
   runs: "Evidence runs",
   capabilities: "Capabilities",
@@ -74,7 +77,7 @@ let data,
 const date = (s) => new Date(s).toISOString().slice(0, 19).replace("T", " ");
 const groups = {
   Network: ["lab", "network", "packets"],
-  Security: ["overview", "runs", "capabilities", "agent"],
+  Security: ["review", "overview", "runs", "capabilities", "agent"],
 };
 const groupOf = (id) =>
   Object.keys(groups).find((group) => groups[group].includes(id));
@@ -401,6 +404,7 @@ function render() {
     else a.removeAttribute("aria-current");
   });
   networkView.stop();
+  reviewView.stop();
   studioView.stop();
   document.body.dataset.page = p;
   if (p === "overview") overview();
@@ -409,6 +413,7 @@ function render() {
   if (p === "agent") agent();
   if (p === "lab") studioView.show();
   if (p === "network") networkView.show();
+  if (p === "review") reviewView.show();
   if (p === "packets") captureView();
 }
 async function request(url, method = "GET", payload) {

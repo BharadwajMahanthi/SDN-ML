@@ -9,6 +9,9 @@ from evidence import snapshot
 from lab_runner import TOPOLOGIES, demo, executable, experiment
 from network_view import network_snapshot, observe_adapter
 from packets import MAX_CAPTURE, dissect
+from topology_source import build_network
+from vpn import vpn_status
+from web_review import ResponseReview
 
 HERE = Path(__file__).resolve().parent
 ASSETS = {
@@ -19,6 +22,7 @@ ASSETS = {
     "/terminal.js": ("terminal.js", "text/javascript"),
     "/studio.js": ("studio.js", "text/javascript"),
     "/network.js": ("network.js", "text/javascript"),
+    "/review.js": ("review.js", "text/javascript"),
     "/studio.css": ("studio.css", "text/css"),
     "/console.js": ("console.js", "text/javascript"),
 }
@@ -31,7 +35,10 @@ def server(
     enable_lab: bool,
     enable_network: bool = False,
     observe_interface: str | None = None,
+    transport: bool = False,
 ) -> HTTPServer:
+    review = ResponseReview() if enable_lab else None
+
     class Handler(BaseHTTPRequestHandler):
         timeout = 3
         server_version = "Annulon"
@@ -46,18 +53,22 @@ def server(
             if code >= 400:
                 print(f"Console rejected request with status {code}", flush=True)
             self.send_response(code)
-            self.send_header("Content-Type", mime + "; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
-            self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header(
-                "Content-Security-Policy",
-                "default-src 'self'; object-src 'none'; "
+            headers = {
+                "Content-Type": mime + "; charset=utf-8",
+                "Content-Length": str(len(body)),
+                "Cache-Control": "no-store",
+                "Referrer-Policy": "no-referrer",
+                "X-Content-Type-Options": "nosniff",
+                "Cross-Origin-Opener-Policy": "same-origin",
+                "Content-Security-Policy": "default-src 'self'; object-src 'none'; "
                 "frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
-            )
+            }
+            for name, value in headers.items():
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(body)
+            if review and self.path != "/api/review":
+                review.observe(self.command, code, mime, len(body), headers)
 
         def allowed(self, *, api=False) -> bool:
             expected = f"127.0.0.1:{self.server.server_port}"
@@ -75,8 +86,16 @@ def server(
             return True
 
         def do_GET(self):
-            if not self.allowed(api=self.path in ("/api/overview", "/api/network")):
+            if not self.allowed(
+                api=self.path in ("/api/overview", "/api/network", "/api/review")
+            ):
                 return self.reply(403)
+            if self.path == "/api/review":
+                if review is None:
+                    return self.reply(403)
+                return self.reply(
+                    200, json.dumps(review.snapshot()).encode(), "application/json"
+                )
             if self.path in ASSETS:
                 file, mime = ASSETS[self.path]
                 return self.reply(200, (HERE / file).read_bytes(), mime)
@@ -84,6 +103,7 @@ def server(
                 if not enable_network:
                     return self.reply(403)
                 result = network_snapshot()
+                result["vpn"] = vpn_status()
                 if result["issues"]:
                     print(
                         f"Network snapshot has {len(result['issues'])} collection warnings",
@@ -95,6 +115,7 @@ def server(
             data = snapshot(root, report)
             data["network_enabled"] = enable_network
             data["observation_point"] = observe_interface if enable_network else None
+            data["transport"] = bool(transport and data["observation_point"])
             data["lab"] = {
                 "enabled": enable_lab,
                 "installed": bool(executable()),
@@ -112,14 +133,14 @@ def server(
                     "Content-Length", []
                 ) != ["0"]:
                     return self.reply(400)
-                result = observe_adapter(observe_interface)
+                result = observe_adapter(observe_interface, transport=transport)
                 print(
                     f"Local Ethernet observation ok={'error' not in result}", flush=True
                 )
                 return self.reply(200, json.dumps(result).encode(), "application/json")
             if not enable_lab:
                 return self.reply(403)
-            if self.path in ("/api/experiment", "/api/inspect"):
+            if self.path in ("/api/experiment", "/api/inspect", "/api/build"):
                 inspect = self.path == "/api/inspect"
                 lengths = self.headers.get_all("Content-Length", [])
                 limit = MAX_CAPTURE if inspect else 16384
@@ -152,6 +173,18 @@ def server(
                             200, json.dumps(decoded).encode(), "application/json"
                         )
                     spec = json.loads(raw.decode("utf-8"))
+                    if self.path == "/api/build":
+                        if type(spec) is not dict or spec.keys() != {"source"}:
+                            return self.reply(400)
+                        try:
+                            project = build_network(spec["source"]).project()
+                            result = {"ok": True, "project": project}
+                        except ValueError as exc:
+                            result = {"ok": False, "error": str(exc)[:180]}
+                        print(f"Topology build ok={result['ok']}", flush=True)
+                        return self.reply(
+                            200, json.dumps(result).encode(), "application/json"
+                        )
                     result = experiment(spec)
                 except (ValueError, RecursionError, TimeoutError):
                     return self.reply(400)
@@ -183,10 +216,11 @@ def serve(
     enable_lab: bool,
     enable_network: bool = False,
     observe_interface: str | None = None,
+    transport: bool = False,
 ) -> int:
     try:
         with server(
-            root, report, port, enable_lab, enable_network, observe_interface
+            root, report, port, enable_lab, enable_network, observe_interface, transport
         ) as http:
             print(
                 f"Annulon  http://127.0.0.1:{http.server_port}/   Ctrl+C to stop",

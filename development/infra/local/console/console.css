@@ -1138,3 +1138,32 @@ dialog[open] {
     scroll-behavior: auto !important;
   }
 }
+
+.review {
+  display: grid;
+  gap: 18px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.review-control {
+  display: grid;
+  grid-template-columns: 54px 1fr auto;
+  align-items: baseline;
+  gap: 12px;
+  border-top: 1px solid #253044;
+  padding: 14px 0;
+  overflow-wrap: anywhere;
+}
+.review-control p { margin: 5px 0 0; }
+.review-control code, .vpn summary { color: #94bcff; }
+.review-control span { font-size: 13px; }
+.review-control .met { color: #56dac2; }
+.review .warn { color: #f9bc71; }
+.vpn { margin: 12px 0; }
+.vpn summary { cursor: pointer; }
+.vpn pre { overflow-x: auto; }
+#sample-results { max-height: 22rem; overflow: auto; }
+#live-sample .spread { flex-wrap: wrap; gap: 10px; }
+@media (max-width: 640px) {
+  .review-control { grid-template-columns: 46px 1fr; gap: 6px; }
+  .review-control span { grid-column: 2; }
+}

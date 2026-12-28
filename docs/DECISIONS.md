@@ -1975,3 +1975,79 @@ need negative tests. There is no dynamic routing or vendor firmware.
 first available number in design order. Retain switch peer aliases. New
 projects store both endpoints. See NETLAB-ROUTERS in the research log
 for execution evidence and its limits. Status accepted for the lab only.
+
+## ADR-069 · Programmable Netlab projects and routed graphs · 2026-12-28
+
+**Problem and current approach.** The canvas can build a manual design,
+but starts on a preset. The console CLI only offers three demo choices.
+ADR-068 rejects every graph with a cycle, including a redundant routed
+path whose Ethernet segments are isolated.
+
+**Decision.** Start blank and keep examples optional. A local Python
+Network builds projects and runs experiments through the same plan,
+native Rust engine, capture and reporting as the canvas. The browser
+may submit bounded declarations and numeric ranges to build a design.
+Parse their syntax into data and call only explicit graph operations.
+No interpreter, shell, filesystem operation, arbitrary attribute lookup
+or program execution is exposed to HTTP. General Python runs only as
+an ordinary user-launched local program. A build replaces the project
+as one undoable edit. Save JSON for device snapshots and positions.
+
+Accept connected routed graphs within the existing 64-node and 63-link
+budgets. Switch-only subgraphs must remain forests, even if a link is
+currently down. Router ports terminate Ethernet and IP forwarding
+decrements TTL. An alternate path needs a configured route.
+
+**Benefits, costs and risks.** This permits generated topologies, repeated
+experiments, topology changes and routed cycles. Bound syntax size,
+expansion and method selection and reject unsupported operations. Keep
+the GUI declaration subset explicit. There is no execution of programs
+inside hosts, dynamic routing, switch loop prevention protocol or VM.
+
+**Migration and evidence.** Existing canvas JSON and command-line demos
+remain usable. See NETLAB-PYTHON in the research log for positive and
+negative controls. Status accepted for the local lab.
+
+## ADR-070 · Private lab links and live defensive checks · 2026-12-28
+
+**Problem.** A plain routed lab cannot show a VPN boundary. A connected
+adapter alone cannot establish protection. The console's HTTP response
+policy needs observations and named verification controls.
+
+**Decision.** Use the established BoringTun WireGuard library with fresh
+in-memory peer identities for each configured router pair. Keep handshake
+and transport datagrams on the virtual wire and give the existing PCAP
+tap the outer Ethernet/IP/UDP frames. Never send an inner IP frame in
+clear on that link. Link failure stays a failure. Underlay ARP remains
+visible. Do not expose key material or add a host tunnel device.
+Live VPN services use the system VPN manager and existing profiles only.
+Profile changes are explicit local user CLI operations. There is no
+HTTP control plane for host changes and no automatic privilege elevation.
+Collect passive checks on the console's own responses, not third-party
+requests. Keep only aggregate control observations and bounded metadata.
+Never store URLs, cookies, bodies or raw header values.
+
+**Benefits, costs, risks.** The lab can compare both sides of a tunnel,
+with a crypto dependency and per-run setup cost. Host VPN coverage,
+egress protection and DNS behavior require independent evidence. A
+positive header check has a narrow scope. Broader OWASP controls remain
+unassessed until backed by evidence.
+
+**Migration and evidence.** Plain links remain the default. The optional
+adapter sampler remains permission-bound and separate from the simulator.
+See NETLAB-PYTHON for test scope and negative controls. Accepted for
+the local tools only.
+
+### ADR-070 addendum · Optional transport summaries
+
+The 18-byte physical observer cannot distinguish a TCP flow from UDP.
+Keep this default. With a separate operator flag only, read at most 128
+bytes per frame in the observer for bounded etherparse header decoding.
+Discard bytes there. The only additional fields across the boundary are
+IP protocol number and decoded TCP or UDP port numbers. A short prefix
+may transiently include application data. A fragment or unsupported
+header may have no port information. No browser parameters can widen
+collection. Repeated samples need a user start and expire when the view
+closes or loses visibility. Sampling has gaps. Full bytes remain scoped to
+the isolated lab and explicitly opened files. Accepted pending the same
+physical adapter checks as the base observer.

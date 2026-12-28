@@ -3,12 +3,15 @@ const networkView = (() => {
   const ids = new Map();
   let version = 0,
     timer = null,
+    stopSampling = null,
     paused = false,
     showAddresses = false,
     watch = [],
     latest = null;
   const period = 3000;
   function stop() {
+    stopSampling?.();
+    stopSampling = null;
     version++;
     clearTimeout(timer);
     latest = null;
@@ -23,6 +26,7 @@ const networkView = (() => {
       neighbors,
       connections,
       observed_at,
+      vpn,
       issues,
       platform,
     } = latest;
@@ -56,6 +60,9 @@ const networkView = (() => {
     );
     $("#nettime").textContent =
       `${paused ? "Paused" : "Observed"} · ${new Date(observed_at).toLocaleTimeString()} · ${platform}`;
+    $("#vpn-state").textContent = vpn?.available
+      ? `System VPN · ${vpn.connected} of ${vpn.profiles} profiles connected${vpn.unknown ? " · " + vpn.unknown + " unknown" : ""}`
+      : "System VPN · manager unavailable";
     $("#netissue").innerHTML = issues
       .map((s) => `<p class="warn">${esc(s)}</p>`)
       .join("");
@@ -110,46 +117,93 @@ const networkView = (() => {
     view.insertAdjacentHTML(
       "beforeend",
       `<section id="live-sample" class="resultbox">
-    <div class="spread"><h3>${ico("packets")} Ethernet observation · ${esc(data.observation_point)}</h3><button id="observe">Sample for 2 seconds</button></div>
-    <p>Local adapter · Up to 512 frames · Length, EtherType and VLAN only. Raw bytes are discarded.</p>
+    <div class="spread"><h3>${ico("packets")} Ethernet observation · ${esc(data.observation_point)}</h3>
+    <div class="row"><button id="observe">Sample once</button><button id="repeat-samples">Start sampling</button></div></div>
+    <p>Up to 2 s or 512 frames per sample, with gaps. Length, EtherType and VLAN${data.transport ? ", IP protocol and ports from a 128-byte prefix" : ""}. Raw bytes are discarded.</p>
     <div id="sample-results" role="status"></div></section>`,
     );
     const button = $("#observe"),
+      repeat = $("#repeat-samples"),
       panel = $("#sample-results");
-    button.onclick = async () => {
+    let running = false,
+      busy = false,
+      next;
+    function halt() {
+      running = false;
+      clearTimeout(next);
+      repeat.textContent = "Start sampling";
+      repeat.disabled = button.disabled = busy;
+    }
+    const hidden = () => {
+      if (document.hidden) halt();
+    };
+    document.addEventListener("visibilitychange", hidden);
+    stopSampling = () => {
+      halt();
+      document.removeEventListener("visibilitychange", hidden);
+    };
+    button.onclick = () => sample();
+    repeat.onclick = () => {
+      if (running) return halt();
+      running = true;
+      repeat.textContent = "Stop sampling";
+      sample();
+    };
+    async function sample() {
+      if (busy || version !== active || document.hidden) return halt();
+      busy = true;
       button.disabled = true;
-      panel.textContent = "Reading local Ethernet headers…";
+      repeat.disabled = !running;
+      if (!running || !panel.childElementCount)
+        panel.textContent = "Reading local Ethernet headers…";
       try {
         const result = await request("/api/observe", "POST");
         if (version !== active || !panel.isConnected) return;
         if (result.error) {
           panel.textContent = result.error;
+          halt();
           return;
         }
         const { stats, frames, elapsed_ms, limited } = result;
         const summary = stats
           ? `Provider drops ${stats.dropped} · Interface drop counter ${stats.interface_dropped}`
           : "Drop counters unavailable";
-        panel.innerHTML = `<p>${frames.length} frames · ${elapsed_ms} ms · ${summary}${limited ? " · Frame limit reached" : ""}</p>`;
+        panel.innerHTML = `<p>${new Date().toLocaleTimeString()} · ${frames.length} frames · ${elapsed_ms} ms · ${summary}${limited ? " · Frame limit reached" : ""}</p>`;
         if (frames.length)
           panel.insertAdjacentHTML(
             "beforeend",
             table(
-              ["Read offset · µs", "Wire bytes", "EtherType", "VLAN"],
+              [
+                "Read offset · µs",
+                "Wire bytes",
+                "EtherType",
+                "VLAN",
+                ...(data.transport ? ["Protocol", "Ports"] : []),
+              ],
               frames
-                .map(
-                  (f) =>
-                    `<tr><td>${f.us}</td><td>${f.wire}</td><td>${f.ether_type == null ? "Unknown" : "0x" + f.ether_type.toString(16).padStart(4, "0")}</td><td>${f.vlan ?? "—"}</td></tr>`,
-                )
+                .map((f) => {
+                  const proto =
+                    { 1: "ICMP", 6: "TCP", 17: "UDP", 58: "ICMPv6" }[
+                      f.ip_protocol
+                    ] ??
+                    f.ip_protocol ??
+                    "—";
+                  const highlight = matching(proto, ...(f.ports || []));
+                  return `<tr class="${highlight ? "watch" : ""}"><td>${f.us}</td><td>${f.wire}</td><td>${f.ether_type == null ? "Unknown" : "0x" + f.ether_type.toString(16).padStart(4, "0")}</td><td>${f.vlan ?? "—"}</td>${data.transport ? `<td>${esc(proto)}</td><td>${esc(f.ports?.join(" → ") ?? "—")}</td>` : ""}</tr>`;
+                })
                 .join(""),
             ),
           );
       } catch {
+        halt();
         panel.textContent = "Observation unavailable. Check the console.";
       } finally {
-        button.disabled = false;
+        busy = false;
+        if (running && version === active && !document.hidden)
+          next = setTimeout(sample, 500);
+        else halt();
       }
-    };
+    }
   }
   function show() {
     const active = version;
@@ -172,7 +226,12 @@ const networkView = (() => {
       `<div class="workbench"><div class="toolrow">
  <span id="nettime">Reading local tables…</span><button id="pause">Pause</button><button id="reveal">${showAddresses ? "Mask" : "Show"} addresses</button>
  <div class="righttools"><label for="watch">Watchlist</label><input id="watch" type="text" maxlength="512" placeholder="IPs, ports, TCP or UDP" value="${esc(watch.join(", "))}"><button id="applywatch">Apply</button></div></div>
- <div id="netissue" role="status"></div><div id="counts"></div>
+   <details class="vpn"><summary id="vpn-state">Reading system VPN…</summary>
+   <p>Manager state cannot confirm which traffic uses a tunnel. Use existing profiles from your own terminal. Profile names stay out of this view.</p>
+   <pre>python3 development/infra/local/console vpn list
+python3 development/infra/local/console vpn connect PROFILE
+python3 development/infra/local/console vpn disconnect PROFILE</pre></details>
+   <div id="netissue" role="status"></div><div id="counts"></div>
  <div class="netlegend"><span>Logical associations</span><span>Connected peer</span><span>Cached only</span><span>Watchlist</span></div>
  <div id="netgraph" class="board"></div>
  <div class="netnotes"><p id="cacheinfo"></p><p>Refreshes 3 seconds after each read. Cached entries do not establish presence. A single host cannot see all switches, other clients’ traffic, short flows or unconnected datagrams.</p></div></div>
@@ -202,6 +261,7 @@ const networkView = (() => {
         return;
       }
       paused = true;
+      stopSampling?.();
       clearTimeout(timer);
       $("#pause").textContent = "Resume";
       $("#nettime").textContent = "Paused · last snapshot";

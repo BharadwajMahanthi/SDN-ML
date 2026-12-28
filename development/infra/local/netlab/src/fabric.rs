@@ -9,6 +9,7 @@ use crate::{
     host::Host,
     routing::{Output, Routing},
     topology::{Bindings, Edge, Node, Topology, edge},
+    tunnel::Peer,
     vlan::{Switching, Vid},
 };
 
@@ -50,6 +51,7 @@ pub struct Lab {
     pub bindings: Bindings,
     pub switching: Switching,
     pub routing: Routing,
+    tunnels: BTreeMap<(Node, Node), Peer>,
     pub trace: bool,
     events: usize,
     learned: BTreeMap<(Node, Vid, EthernetAddress), Node>,
@@ -89,6 +91,7 @@ impl Lab {
             bindings: Bindings::default(),
             switching: Switching::default(),
             routing: Routing::default(),
+            tunnels: BTreeMap::new(),
             trace: false,
             events: 0,
             learned: BTreeMap::new(),
@@ -107,9 +110,29 @@ impl Lab {
         self.links.get_mut(&pair).context("unknown link")
     }
 
+    pub fn enable_tunnel(&mut self, (a, b): Edge) -> Result<()> {
+        ensure!(
+            matches!((a, b), (Node::Router(_), Node::Router(_)))
+                && self.links.contains_key(&(a, b))
+                && !self.tunnels.contains_key(&(a, b)),
+            "WireGuard requires a distinct direct router link"
+        );
+        let local = self.routing.port_address(a, self.bindings.number(a, b))?;
+        let remote = self.routing.port_address(b, self.bindings.number(b, a))?;
+        let (left, right) = Peer::pair(local, remote);
+        self.tunnels.insert((a, b), left);
+        self.tunnels.insert((b, a), right);
+        Ok(())
+    }
+
     pub fn set_up(&mut self, pair: Edge, up: bool) -> Result<()> {
         self.link(pair)?.up = up;
         if !up {
+            // Discard queued datagrams as well as in-flight Ethernet frames.
+            if self.tunnels.remove(&pair).is_some() {
+                self.tunnels.remove(&(pair.1, pair.0));
+                self.enable_tunnel(pair)?;
+            }
             self.learned.clear();
             // A down/up cycle must never resurrect frames still on this link.
             let link = self.links.get_mut(&pair).unwrap();
@@ -183,13 +206,20 @@ impl Lab {
             .context("unbound router interface")?;
         self.event(router, peer, 0, out.reason);
         if let Some(frame) = out.frame {
+            if self.links[&edge(router, peer)].up
+                && let Some(tunnel) = self.tunnels.get_mut(&(router, peer))
+                && let Some(outer) = tunnel.encapsulate(&frame)?
+            {
+                self.event(router, peer, 0, "wireguard-send");
+                return self.send(router, peer, outer);
+            }
             self.send(router, peer, frame)?;
         }
         Ok(())
     }
 
     fn deliver(&mut self, transit: Transit) -> Result<()> {
-        let Transit { from, to, data } = transit;
+        let Transit { from, to, mut data } = transit;
         if let Some(host) = self.hosts.get_mut(&to) {
             host.port.incoming.push_back(data.to_vec());
             self.event(to, from, self.switching.access(to), "received");
@@ -197,6 +227,20 @@ impl Lab {
         }
 
         if matches!(to, Node::Router(_)) {
+            if let Some(tunnel) = self.tunnels.get_mut(&(to, from)) {
+                let received = tunnel.receive(data)?;
+                for reply in received.outbound {
+                    self.event(to, from, 0, "wireguard-send");
+                    self.send(to, from, reply)?;
+                }
+                let Some(frame) = received.inner else {
+                    return Ok(());
+                };
+                if received.authenticated {
+                    self.event(to, from, 0, "wireguard-received");
+                }
+                data = frame;
+            }
             // A routed port is a separate Ethernet segment. Never learn or flood across it.
             let port = self.bindings.number(to, from);
             self.event(to, from, 0, "ingress");
@@ -292,6 +336,7 @@ impl Lab {
             self.send(node, self.attachment(node).1, frame.into())?;
         }
         self.now += 1;
+        self.routing.set_time(self.now);
         Ok(())
     }
 }

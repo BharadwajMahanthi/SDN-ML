@@ -4,6 +4,12 @@ const nodeConsole = (() => {
   const sessions = new Map();
   const address = (n) => n.cidr || "10.0.0." + n.id.slice(1) + "/24";
   const enabled = (e) => e.up && !e.disabled?.length;
+  const routerLink = (e) => e?.a.startsWith("r") && e.b.startsWith("r");
+  function setTunnel(link, on) {
+    if (!routerLink(link) || typeof on !== "boolean")
+      throw Error("WireGuard requires a cable between two lab routers.");
+    link.tunnel = on;
+  }
   const other = (e, id) => (e.a === id ? e.b : e.a);
   const localLinks = (graph, id) =>
     graph.links.filter((e) => e.a === id || e.b === id);
@@ -499,13 +505,13 @@ const nodeConsole = (() => {
         host
           ? "ping <host or IP> | udp <host> [port] | tcp <host> [port]"
           : router
-            ? "show ip route | ping <host or interface IP>"
+            ? "show ip route | show wireguard | ping <host or interface IP>"
             : "show mac address-table | show vlan brief | show interfaces trunk | show ip route",
         "configure terminal | hostname <name>",
         host
           ? "interface eth0 | ip address <IPv4/prefix> | ip default-gateway <IPv4>"
           : router
-            ? "interface Gi0/1 | ip address IPv4/prefix | no ip address\nip route network/prefix next-hop | no ip route network/prefix"
+            ? "interface Gi0/1 | ip address IPv4/prefix | no ip address\nip route network/prefix next-hop | no ip route network/prefix\nwireguard link | no wireguard link (both ends of the selected cable)"
             : "interface Gi0/1 | switchport access vlan <id> | switchport trunk allowed vlan 10,20\ninterface vlan <id> | ip address <IPv4/prefix> | ip routing | no ip routing",
         "shutdown | no shutdown | delay <ms> | rate <Mbps>",
         "exit | end | clear",
@@ -517,6 +523,22 @@ const nodeConsole = (() => {
           .map((e) => label(e) + " · " + membership(e, id))
           .join("\n") || "No matching ports."
       );
+    }
+    if (router && cmd === "show wireguard") {
+      const peers = ports.filter(routerLink).map((e) => {
+        const peer = other(e, id);
+        const received = metrics?.events?.filter(
+          (ev) =>
+            ev.node === id &&
+            ev.peer === peer &&
+            ev.reason === "wireguard-received",
+        ).length;
+        const evidence = received
+          ? ` · ${received} authenticated IPv4 events in trace`
+          : "";
+        return `${label(e)} → ${peer} ${portName(e.ports[peer])} · ${e.tunnel ? "configured" : "plain"} · link ${enabled(e) ? "up" : "down"}${evidence}`;
+      });
+      return peers.join("\n") || "No directly attached lab routers.";
     }
     if (cmd === "show ip route") {
       if (host)
@@ -737,6 +759,13 @@ const nodeConsole = (() => {
       state.port = match.number;
       return match.label + (match.peer ? " → " + match.peer : " · unconnected");
     }
+    if (router && (cmd === "wireguard link" || cmd === "no wireguard link")) {
+      if (!routerLink(link))
+        throw Error("Select a router-to-router interface first.");
+      const on = cmd === "wireguard link";
+      edit(() => setTunnel(link, on));
+      return `WireGuard ${on ? "configured" : "removed"} at both ends. Save topology to keep this link setting.`;
+    }
     if (
       router &&
       state.port !== null &&
@@ -812,6 +841,8 @@ const nodeConsole = (() => {
   return {
     address,
     routerPorts,
+    routerLink,
+    setTunnel,
     validId,
     savedSettings,
     attach,

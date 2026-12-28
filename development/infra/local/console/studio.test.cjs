@@ -153,3 +153,22 @@ test("malformed numbered ports, startup settings and ambiguous assignments fail 
     assert.throws(() => readDesign(JSON.stringify(design)));
   }
 });
+
+test("router tunnel survives a project round trip and fails closed on bad imports", () => {
+  const { preset, readDesign } = require("./studio.js");
+  const graph = preset("backbone");
+  const link = graph.links.find(
+    (e) => e.a.startsWith("r") && e.b.startsWith("r"),
+  );
+  link.tunnel = true;
+  const saved = readDesign(JSON.stringify(graph));
+  assert.equal(saved.links.filter((e) => e.tunnel).length, 1);
+  for (const bad of [0, "true", "false", null, {}]) {
+    link.tunnel = bad;
+    assert.throws(() => readDesign(JSON.stringify(graph)));
+  }
+  link.tunnel = false;
+  graph.links.find((e) => e.a.startsWith("h") || e.b.startsWith("h")).tunnel =
+    true;
+  assert.throws(() => readDesign(JSON.stringify(graph)));
+});

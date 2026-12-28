@@ -16,6 +16,8 @@ tempfile = "3"
 # Userspace only. No raw OS sockets or TUN/TAP features.
 smoltcp = { version = "0.14", default-features = false, features = [
     "std", "medium-ethernet", "proto-ipv4", "auto-icmp-echo-reply",
+    # Allow entries for all peers within the 64-device fabric.
+    "iface-neighbor-cache-count-64",
     "socket-icmp", "socket-tcp", "socket-udp",
 ] }
 etherparse = { version = "0.19", default-features = false, features = ["std"] }
@@ -23,6 +25,8 @@ serde_json = "1"
 
 # Only the standalone observer links to the system capture provider.
 pcap = {version = "2.5", optional = true}
+boringtun = { version = "0.7.1", default-features = false }
+rand_core = { version = "0.6", features = ["getrandom"] }
 
 [features]
 live = ["dep:pcap"]

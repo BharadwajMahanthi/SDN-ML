@@ -102,7 +102,8 @@ cargo run --release --locked -- --topo linear,2 --address h1=10.0.10.2/24 --addr
   changes the Ethernet addresses, decrements TTL and recalculates the IP
   checksum. Only one initial packet is queued per unresolved destination.
   Router interfaces support ICMP echo. Switch SVIs only forward.
-  There is no dynamic routing, ICMP error generation, spanning tree or redundant fabric.
+  Router ARP entries age after 30 virtual seconds. There is no dynamic
+  routing, ICMP error generation, spanning tree or automatic failover.
 * `--trace` emits the first 384 forwarding events and marks truncation.
   These events describe decisions with virtual time, node, peer and VLAN.
   A VLAN value of zero means unavailable. The UI replays the recorded
@@ -167,7 +168,8 @@ Select a link tap to capture router-only traffic.
 | `--topo single,4` | Default. Attach four hosts to one switch. |
 | `--topo linear,4` | Chain four switches, each with one host. |
 | `--topo tree,2,2` | Two levels with fanout two and four hosts. |
-| `--topo links,h1-s1,h2-s1,s1-s2,h3-s2` | Define a connected acyclic topology with one switch port per host. |
+| `--topo links,h1-s1,h2-s1,s1-s2,h3-s2` | Define a connected topology. Router cycles are allowed. Switch-only cycles are rejected. |
+| `--tunnel r1-r2` | Pair WireGuard peers on this directly attached router link. Repeat for different links. |
 | `--delay 2` | Set one-way propagation delay on every link in virtual ms. |
 | `nodes`, `net`, `links`, `stats` | Inspect addresses, topology and per-link counters. |
 | `pingall` | Send a separate echo request for every ordered pair of distinct hosts. |
@@ -192,6 +194,26 @@ Scripted traffic timeouts cause a nonzero exit after capture finalization.
 The expected interruption inside `demo` is handled by its own checks.
 Malformed scripts and stack or I/O errors stop the session. In a terminal
 a typo is recoverable and an intentional timeout is shown at the prompt.
+
+## Programmable topology and WireGuard
+
+See [the Python API and GUI](../console/README.md#programmable-networks)
+and [an editable two-site program](../console/build_campus.py). The same
+native validator checks the connected design, with at most 63 links.
+Adding a routed alternate path requires explicit static routes. The lab
+has no routing daemon.
+
+To inspect a VPN boundary, add `--tunnel r1-r2` to the two-router example.
+Capture on `--tap r1-r2` and compare with `--tap s1-r1` in a separate run
+with a new output file. The lab uses [BoringTun](https://docs.rs/boringtun/0.7.1/boringtun/noise/struct.Tunn.html)
+to carry IPv4 inside WireGuard datagrams on a virtual Ethernet link.
+Numbered ports on both ends need IPv4 addresses. Peer identities are
+ephemeral, generated at startup and replaced after link down. The link
+still carries visible ARP. Serialization includes outer packet lengths.
+The virtual underlay allows the encapsulation overhead above the host's
+1,500-byte IP MTU. There is no physical MTU discovery, long-lived tunnel
+timer service, persistent identity or host route change. Fresh random
+identities make these protected captures bytewise different across runs.
 
 ## Inspect the packets
 

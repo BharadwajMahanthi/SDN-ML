@@ -83,19 +83,29 @@ struct RouterPing {
     probe: Probe,
     received: bool,
 }
+// The router must re-resolve idle neighbors. Otherwise it can keep sending to
+// a host after the host has forgotten the gateway, losing the first automatic
+// ICMP reply while resolving the return path. Use a 30 s virtual lifetime.
+const NEIGHBOR_MS: i64 = 30_000;
+
 #[derive(Default)]
 pub struct Routing {
     interfaces: BTreeMap<(Node, Vid), Interface>,
     assigned: BTreeSet<IpAddress>,
     routes: BTreeMap<Node, Vec<Route>>,
     gateways: BTreeMap<Node, Ip>,
-    learned: BTreeMap<Neighbor, Mac>,
+    learned: BTreeMap<Neighbor, (Mac, i64)>,
+    now: i64,
     // One first packet per unresolved next hop. A new command cannot release an old packet.
     pending: BTreeMap<Neighbor, QueuedFrame>,
     ping: Option<RouterPing>,
 }
 
 impl Routing {
+    pub fn set_time(&mut self, now: i64) {
+        self.now = now;
+    }
+
     pub fn configure(
         &mut self,
         ports: &Topology,
@@ -275,6 +285,14 @@ impl Routing {
         })
     }
 
+    pub fn port_address(&self, owner: Node, port: Vid) -> Result<Ip> {
+        Ok(self
+            .interfaces
+            .get(&(owner, port))
+            .context("WireGuard needs addresses on both connected router ports")?
+            .ip())
+    }
+
     pub fn start_echo(&mut self, node: Node, probe: Probe) -> Option<Output> {
         let (port, iface, via) = self.lookup(node, probe.peer)?;
         let local = iface.ip();
@@ -396,7 +414,7 @@ impl Routing {
             }
             let key = (sw, vid, source);
             if operation == ArpOperation::Request {
-                self.learned.insert(key, mac);
+                self.learned.insert(key, (mac, self.now + NEIGHBOR_MS));
                 return Ok((
                     mine,
                     Some(Output::new(
@@ -411,7 +429,7 @@ impl Routing {
                 && operation == ArpOperation::Reply
                 && let Some(QueuedFrame { mut data, reason }) = self.pending.remove(&key)
             {
-                self.learned.insert(key, mac);
+                self.learned.insert(key, (mac, self.now + NEIGHBOR_MS));
                 EthernetFrame::new_unchecked(&mut data[..]).set_dst_addr(mac);
                 return Ok((true, Some(Output::new(vid, reason, Some(data.into())))));
             }
@@ -469,7 +487,9 @@ impl Routing {
         let iface = self.interfaces[&(node, out)];
         let mut ethernet = EthernetFrame::new_unchecked(&mut data[..]);
         ethernet.set_src_addr(iface.mac);
-        if let Some(&mac) = self.learned.get(&key) {
+        if let Some(&(mac, expires)) = self.learned.get(&key)
+            && self.now < expires
+        {
             ethernet.set_dst_addr(mac);
             Output::new(out, reason, Some(data.into()))
         } else {

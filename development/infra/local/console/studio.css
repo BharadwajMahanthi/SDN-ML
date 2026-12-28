@@ -1302,3 +1302,209 @@
 .nodeactions {
   flex-wrap: wrap;
 }
+
+/* An empty design has authoring controls instead of an unusable traffic form. */
+.blank h2,
+.script-editor h2 {
+  font-size: clamp(18px, 2vw, 24px);
+  letter-spacing: -0.04em;
+}
+.blank p {
+  color: #a5b4ca;
+  font-size: 14px;
+  margin: 4px 0 15px;
+  max-width: 370px;
+}
+.blank button {
+  pointer-events: auto;
+  margin: 2px;
+}
+.empty-tools {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 15px;
+  color: #81bfff;
+}
+.empty-tools svg:nth-child(odd) {
+  width: 32px;
+  height: 32px;
+}
+.empty-tools svg:nth-child(even) {
+  color: #63728a;
+}
+.dock.getting-started {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  overflow: auto;
+  gap: 8px;
+  padding: 20px;
+}
+.getting-started h3,
+.script-editor h3 {
+  font-size: 11px;
+  font-weight: 620;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: #98abc6;
+  margin: 6px 0;
+}
+.getting-started button,
+.getting-started a {
+  display: flex;
+  text-align: left;
+  align-items: center;
+  gap: 12px;
+  justify-content: flex-start;
+  padding: 13px;
+  border-radius: 8px;
+  color: #e0eaff;
+  font-size: 14px;
+  text-decoration: none;
+}
+.getting-started svg {
+  color: #82bcff;
+  flex-shrink: 0;
+}
+.getting-started svg:last-child {
+  margin-left: auto;
+  color: #8495b0;
+}
+.getting-started a:hover {
+  background: #1b2c46;
+}
+.getting-started small {
+  display: block;
+  color: #9aaac3;
+  margin-top: 4px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+.files [data-do="code"] {
+  color: #95c2ff;
+  padding-inline: 10px;
+  gap: 7px;
+}
+.script-editor {
+  color: #e7edfd;
+  background: #111a2a;
+  border: 1px solid #364969;
+  border-radius: 14px;
+  padding: 22px;
+  width: min(930px, 94vw);
+  max-height: 94dvh;
+  margin: auto;
+  box-shadow: 0 26px 80px #0007;
+}
+.script-editor::backdrop {
+  background: #030b18bb;
+}
+.script-editor p,
+.script-editor output {
+  display: block;
+  color: #aebfd6;
+  margin: 12px 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.script-editor output {
+  min-height: 20px;
+  color: #afd5ff;
+  overflow-wrap: anywhere;
+}
+.script-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 235px;
+  gap: 20px;
+}
+.script-grid code {
+  font: 12px/1.55 var(--mono);
+  white-space: pre-wrap;
+  color: #9dd8f5;
+}
+.script-grid textarea {
+  box-sizing: border-box;
+  min-height: min(48dvh, 430px);
+  resize: vertical;
+  background: #080f1c;
+  color: #b7e7d9;
+  font: 14px/1.7 var(--mono);
+  border: 1px solid #385375;
+  border-radius: 8px;
+  padding: 16px;
+  min-width: 0;
+  white-space: pre;
+  overflow: auto;
+  tab-size: 4;
+}
+.script-grid textarea:focus {
+  outline: 2px solid #6a93ed;
+  outline-offset: 1px;
+}
+.script-editor footer {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.script-editor #saveCode {
+  margin-left: auto;
+}
+@media (max-width: 920px) {
+  .files [data-do="code"] span {
+    display: none;
+  }
+  .files [data-do="code"] {
+    padding: 6px;
+  }
+  .dock.getting-started {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 12px;
+    align-content: start;
+  }
+  .getting-started h3 {
+    grid-column: 1/-1;
+  }
+  .getting-started button,
+  .getting-started a {
+    padding: 8px;
+    font-size: 13px;
+    gap: 7px;
+  }
+  .getting-started svg:last-child {
+    display: none;
+  }
+}
+@media (max-width: 840px) {
+  .script-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .script-help {
+    display: none;
+  }
+  .script-grid textarea {
+    font-size: 12px;
+    padding: 10px;
+  }
+  .script-editor {
+    padding: 14px;
+  }
+  .script-editor button {
+    font-size: 12px;
+    padding: 7px;
+  }
+  .script-editor #saveCode {
+    margin: 0;
+  }
+  .blank {
+    padding: 8px;
+  }
+  .empty-tools {
+    display: none;
+  }
+  .blank p {
+    margin-bottom: 6px;
+    font-size: 12px;
+  }
+}

@@ -12,6 +12,9 @@ from packets import MAX_CAPTURE, dissect
 
 TOPOLOGIES = ("linear,4", "single,4", "tree,2,2")
 NODE = re.compile(r"[hsr](?:[1-9]|[12][0-9]|3[0-2])")
+PORT_RANGES = {"h": (0, 0), "s": (1, 63), "r": (1, 8)}
+MAX_NODES = 64
+MAX_LINKS = 63
 SUMMARY = re.compile(r"(\d+) virtual ms, (\d+) frames emitted by hosts")
 COUNTERS = re.compile(
     r"([hsr]\d+)-([hsr]\d+) (up|down) \d+ ms, (?:unlimited|\d+ Mbps), "
@@ -126,6 +129,75 @@ def _network_args(config, hosts, nodes, pairs, capture):
     return args
 
 
+def _prepare(spec: dict) -> tuple[str, list[str], list[str], list[str]]:
+    """One path for cabling, link changes, addresses and native settings."""
+    nodes, links = spec["nodes"], spec["links"]
+    _check(type(nodes) is list and 2 <= len(nodes) <= MAX_NODES)
+    _check(all(type(n) is str and NODE.fullmatch(n) for n in nodes))
+    _check(len(set(nodes)) == len(nodes) and type(spec["capture"]) is bool)
+    _check(type(links) is list and 1 <= len(links) <= MAX_LINKS)
+    attached, pairs, commands = set(), [], []
+    bindings = []
+    used = set()
+    for link in links:
+        _check(
+            type(link) is dict
+            and link.keys() - {"ports", "tunnel"} == {"a", "b", "up", "delay", "rate"}
+        )
+        a, b, up, ms, rate = (link[k] for k in ("a", "b", "up", "delay", "rate"))
+        _check(a in nodes and b in nodes and type(up) is bool)
+        _check(type(ms) is int and 1 <= ms <= 10)
+        _check(type(rate) is int and 0 <= rate <= 1000)
+        _check(type(link.get("tunnel", False)) is bool)
+        if link.get("tunnel"):
+            _check(
+                a.startswith("r") and b.startswith("r"),
+                "WireGuard requires two routers.",
+            )
+            bindings.extend(["--tunnel", f"{a}-{b}"])
+        if "ports" in link:
+            ports = link["ports"]
+            _check(type(ports) is dict and ports.keys() == {a, b} and a != b)
+            for local, peer in ((a, b), (b, a)):
+                number = ports[local]
+                start, end = PORT_RANGES[local[0]]
+                _check(type(number) is int and start <= number <= end)
+                _check((local, number) not in used, "Port is already connected.")
+                used.add((local, number))
+                bindings.extend(["--port", f"{local}-{peer}={number}"])
+        attached.update((a, b))
+        pairs.append(f"{a}-{b}")
+        if not up:
+            commands.append(f"link {a} {b} down")
+        if ms != 1:
+            commands.append(f"delay {a} {b} {ms}")
+        if rate:
+            commands.append(f"rate {a} {b} {rate}")
+    _check(attached == set(nodes), "Connect every node before running.")
+    hosts = sorted((n for n in nodes if n.startswith("h")), key=lambda n: int(n[1:]))
+    port = spec["port"]
+    _check(type(port) is int and 1 <= port <= 65535)
+    settings = ["--service-port", str(port), *bindings]
+    addresses = spec["addresses"]
+    _check(type(addresses) is dict and addresses.keys() == set(hosts))
+    for name, raw in addresses.items():
+        _check(type(raw) is str and len(raw) <= 18)
+        network = ipaddress.IPv4Interface(raw)
+        _check(str(network) == raw)
+        settings.extend(["--address", name + "=" + str(network)])
+    if "network" in spec:
+        settings.extend(
+            _network_args(spec["network"], hosts, nodes, pairs, spec["capture"])
+        )
+    return "links," + ",".join(pairs), commands, settings, hosts
+
+
+def validate_network(spec: dict) -> dict:
+    """Ask the native parser to construct the graph without sending traffic."""
+    topology, commands, settings, _ = _prepare(spec)
+    return _run(topology, [*commands, "stats"], False, settings)
+
+
 def plan(spec: dict) -> tuple[str, list[str], list[str]]:
     """Check the wire format here. Rust owns topology semantics and execution."""
     _check(
@@ -142,44 +214,8 @@ def plan(spec: dict) -> tuple[str, list[str], list[str]]:
             "port",
         }
     )
-    nodes, links = spec["nodes"], spec["links"]
-    _check(type(nodes) is list and 2 <= len(nodes) <= 64)
-    _check(all(type(n) is str and NODE.fullmatch(n) for n in nodes))
-    _check(len(set(nodes)) == len(nodes) and type(spec["capture"]) is bool)
-    _check(type(links) is list and 1 <= len(links) <= 63)
-    attached, pairs, commands = set(), [], []
-    bindings = []
-    used = set()
-    for link in links:
-        _check(
-            type(link) is dict
-            and link.keys() - {"ports"} == {"a", "b", "up", "delay", "rate"}
-        )
-        a, b, up, ms, rate = (link[k] for k in ("a", "b", "up", "delay", "rate"))
-        _check(a in nodes and b in nodes and type(up) is bool)
-        _check(type(ms) is int and 1 <= ms <= 10)
-        _check(type(rate) is int and 0 <= rate <= 1000)
-        if "ports" in link:
-            ports = link["ports"]
-            _check(type(ports) is dict and ports.keys() == {a, b} and a != b)
-            for local, peer in ((a, b), (b, a)):
-                number = ports[local]
-                start, end = {"h": (0, 0), "s": (1, 63), "r": (1, 8)}[local[0]]
-                _check(type(number) is int and start <= number <= end)
-                _check((local, number) not in used, "Port is already connected.")
-                used.add((local, number))
-                bindings.extend(["--port", f"{local}-{peer}={number}"])
-        attached.update((a, b))
-        pairs.append(f"{a}-{b}")
-        if not up:
-            commands.append(f"link {a} {b} down")
-        if ms != 1:
-            commands.append(f"delay {a} {b} {ms}")
-        if rate:
-            commands.append(f"rate {a} {b} {rate}")
-    _check(attached == set(nodes), "Connect every node before running.")
+    topology, commands, settings, hosts = _prepare(spec)
     mode, src, dst = spec["mode"], spec["source"], spec["destination"]
-    hosts = sorted((n for n in nodes if n.startswith("h")), key=lambda n: int(n[1:]))
     _check(mode in ("ping", "udp", "tcp", "demo", "pingall"))
     if mode != "ping":
         _check(
@@ -189,20 +225,6 @@ def plan(spec: dict) -> tuple[str, list[str], list[str]]:
         _check(
             (src, dst) == (hosts[0], hosts[-1]),
             "The recovery demo uses the first and last hosts.",
-        )
-    port = spec["port"]
-    _check(type(port) is int and 1 <= port <= 65535)
-    settings = ["--service-port", str(port), *bindings]
-    addresses = spec["addresses"]
-    _check(type(addresses) is dict and addresses.keys() == set(hosts))
-    for name, raw in addresses.items():
-        _check(type(raw) is str and len(raw) <= 18)
-        network = ipaddress.IPv4Interface(raw)
-        _check(str(network) == raw)
-        settings.extend(["--address", name + "=" + str(network)])
-    if "network" in spec:
-        settings.extend(
-            _network_args(spec["network"], hosts, nodes, pairs, spec["capture"])
         )
     if mode == "ping":
         # Only canonical, validated lab interface IPs may become command arguments.
@@ -222,7 +244,7 @@ def plan(spec: dict) -> tuple[str, list[str], list[str]]:
             "stats",
         ]
     )
-    return "links," + ",".join(pairs), commands, settings
+    return topology, commands, settings
 
 
 def _metrics(output: str) -> dict:
@@ -254,8 +276,10 @@ def _metrics(output: str) -> dict:
                     "vlan": int(match[4] or 1),
                 }
             )
+        elif match := re.fullmatch(r"pingall (\d+)/(\d+) replies", line):
+            stats["pairs"] = {"replies": int(match[1]), "sent": int(match[2])}
         elif match := SUMMARY.fullmatch(line):
-            stats = {"elapsed_ms": int(match[1]), "frames": int(match[2])}
+            stats.update(elapsed_ms=int(match[1]), frames=int(match[2]))
         elif match := COUNTERS.fullmatch(line):
             links.append(
                 {
@@ -330,6 +354,8 @@ def _run(
                     "invalid link ",
                     "duplicate link ",
                     "links must form ",
+                    "switch-only loop",
+                    "WireGuard needs addresses",
                     "at least two hosts",
                     "demo requires the target link",
                 )

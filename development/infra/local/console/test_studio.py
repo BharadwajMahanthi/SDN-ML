@@ -83,7 +83,7 @@ class TopologyBoundary(unittest.TestCase):
                 }
                 self.assertEqual(send("/api/network", "GET", **auth), 403)
                 self.assertEqual(send("/api/observe", "POST", b"", **auth), 403)
-                for endpoint in ("/api/inspect", "/api/experiment"):
+                for endpoint in ("/api/inspect", "/api/experiment", "/api/build"):
                     self.assertEqual(send(endpoint, "POST", b"x"), 403)
                     self.assertEqual(send(endpoint, "POST", b"x", **auth), 400)
                     self.assertEqual(

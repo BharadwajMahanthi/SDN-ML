@@ -10,6 +10,7 @@ from lab_runner import TOPOLOGIES, demo, executable
 from local_server import serve
 from network_view import network_snapshot, observe_adapter
 from packets import inspect_file
+from vpn import vpn_command
 
 
 def main() -> int:
@@ -40,6 +41,11 @@ def main() -> int:
         "network",
         help="one passive OS network snapshot (local addresses and TCP peers)",
     )
+    vpn = commands.add_parser(
+        "vpn", help="inspect or request changes to your system VPN profiles"
+    )
+    vpn.add_argument("action", choices=("status", "list", "connect", "disconnect"))
+    vpn.add_argument("profile", nargs="?", help="exact identifier from vpn list")
     web = commands.add_parser("serve", help="serve the console on IPv4 loopback")
     web.add_argument(
         "--port", type=int, default=0, help="default asks the OS for a free port"
@@ -53,16 +59,27 @@ def main() -> int:
     web.add_argument(
         "--enable-network", action="store_true", help="allow local OS network snapshots"
     )
-    commands.add_parser(
+    observe = commands.add_parser(
         "observe", help="sample local Ethernet metadata for up to two seconds"
-    ).add_argument("interface")
+    )
+    observe.add_argument("interface")
+    for command in (web, observe):
+        command.add_argument(
+            "--transport",
+            action="store_true",
+            help="include IP protocol and port numbers using a 128-byte sample prefix",
+        )
     web.add_argument(
         "--observe-interface",
         help="permit explicit header sampling only on this adapter with --enable-network",
     )
     args = parser.parse_args()
+    if args.command == "vpn":
+        result = vpn_command(args.action, args.profile)
+        print(json.dumps(result, indent=None if args.json else 2))
+        return int("error" in result or result.get("available") is False)
     if args.command == "observe":
-        result = observe_adapter(args.interface)
+        result = observe_adapter(args.interface, transport=args.transport)
         print(json.dumps(result, indent=None if args.json else 2))
         return 1 if "error" in result else 0
     if args.command == "inspect":
@@ -106,6 +123,8 @@ def main() -> int:
             parser.error("Expected a port from 0 to 65535")
         if args.observe_interface and not args.enable_network:
             parser.error("--observe-interface requires --enable-network")
+        if args.transport and not args.observe_interface:
+            parser.error("--transport requires --observe-interface")
         return serve(
             root,
             args.report,
@@ -113,6 +132,7 @@ def main() -> int:
             args.enable_lab,
             args.enable_network,
             args.observe_interface,
+            args.transport,
         )
 
     data = snapshot(root, getattr(args, "report", None))

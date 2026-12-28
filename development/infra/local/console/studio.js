@@ -15,6 +15,7 @@ const studioView = ((nodeConsole) => {
   const size = { w: 800, h: 450 };
   const projectLimit = 512 * 1024;
   const glyphs = {
+    code: "m7 6-6 6 6 6m10-12 6 6-6 6M14 3l-4 18",
     ping: "M2 5h20v14H2zM2 5l10 8L22 5",
     redo: "M21 10H9a6 6 0 0 0 0 12h3 M15 4l6 6-6 6",
     labels: "M3 3h9l9 9-9 9-9-9z M7 7h1v1H7z",
@@ -201,12 +202,14 @@ const studioView = ((nodeConsole) => {
       }),
       links: nodeConsole.assignPorts(
         links.map((item) => {
-          const { a, b, delay, rate, up, disabled = [] } = item;
+          const { a, b, delay, rate, up, disabled = [], tunnel = false } = item;
           const key = [a, b].sort().join("-");
           if (
             !ids.has(a) ||
             !ids.has(b) ||
             a === b ||
+            typeof tunnel !== "boolean" ||
+            (tunnel && !nodeConsole.routerLink(item)) ||
             (a[0] === "h" && b[0] === "h") ||
             edges.has(key) ||
             typeof up !== "boolean" ||
@@ -232,6 +235,7 @@ const studioView = ((nodeConsole) => {
             rate,
             up,
             disabled,
+            tunnel,
             ports: item.ports,
             ...nodeConsole.linkSettings(item),
           };
@@ -244,7 +248,7 @@ const studioView = ((nodeConsole) => {
     }
     return graph;
   }
-  let choice = "routers",
+  let choice = "empty",
     graph = preset(choice),
     pane = "traffic",
     expanded = false,
@@ -572,8 +576,7 @@ const studioView = ((nodeConsole) => {
     const description = descriptionFor(n);
     const title = esc(name || id) + " · " + description;
     const font = moreCompact ? 25 : compact ? 20 : 16;
-    const label =
-      name && labels && !compact ? name.slice(0, 11) + " · " + id : id;
+    const label = name && labels && name.length <= 11 ? name : id;
     const caption = (text, dy, px, cls = "") => {
       const w = Math.ceil(text.length * px * 0.64) + 10;
       const tx = Math.min(size.w - w / 2, Math.max(w / 2, x));
@@ -583,6 +586,7 @@ const studioView = ((nodeConsole) => {
     const offset = 34 + font / 2;
     const nameplate =
       caption(label, host ? offset : -offset, font) ||
+      (label !== id && caption(id, host ? offset : -offset, font)) ||
       caption(id, host ? -offset : offset, font);
     const addr =
       host && labels && !moreCompact
@@ -596,6 +600,7 @@ const studioView = ((nodeConsole) => {
   }
   function wireLabel(e, up, count) {
     if (!up) return "Down";
+    if (e.tunnel) return count ? "WG · " + count.admitted + " tx" : "WireGuard";
     if (count)
       return `${count.admitted} tx${count.dropped ? " / " + count.dropped + " drop" : ""}`;
     if (e.vlan > 1) return "VLAN " + e.vlan;
@@ -725,6 +730,7 @@ const studioView = ((nodeConsole) => {
                .join("") || "No links"
            }</div>`
         : `<div class="pair"><label>Delay (ms)<input type="number" min="1" max="10" id="delay" value="${e.delay}"></label><label>Rate (Mbps)<input type="number" min="0" max="1000" id="rate" value="${e.rate}"></label></div>
+ ${e.a.startsWith("r") && e.b.startsWith("r") ? `<label class="checkline"><input type="checkbox" id="tunnel" ${e.tunnel ? "checked" : ""}>WireGuard tunnel</label><small>Encrypt IPv4 between these lab routers. ARP remains visible. Host routes stay unchanged.</small>` : ""}
  ${membership}<small>0 Mbps removes the rate limit.</small><button data-do="tap">${ico("packets")} Capture on this link</button><button data-do="toggle">${e.up ? "Disconnect" : "Restore"} link</button>${e.disabled?.length ? "<p>Administratively down at " + e.disabled.join(", ") + ". Use no shutdown there.</p>" : ""}${c ? `<p>${c.admitted} admitted · ${c.dropped} dropped</p>` : ""}`)
     );
   }
@@ -757,7 +763,10 @@ const studioView = ((nodeConsole) => {
       `<label>${title}<select id="${id}" ${disabled ? "disabled" : ""}>${Object.entries(
         items,
       )
-        .map(([v, t]) => option(v, t, k))
+        .map(([v, t]) => {
+          const alias = (id === "src" || id === "dst") && node(v)?.name;
+          return option(v, alias ? `${alias} · ${t}` : t, k);
+        })
         .join("")}</select></label>`;
     const options = Object.fromEntries(sources.map((h) => [h, h]));
     const ready = data.lab.enabled && data.lab.installed;
@@ -781,9 +790,7 @@ const studioView = ((nodeConsole) => {
         ? "Enable Netlab and build the native release before sending traffic."
         : graph.nodes.some((n) => !graph.links.some((e) => touches(e, n.id)))
           ? "Connect every node before running."
-          : graph.links.length !== graph.nodes.length - 1
-            ? "Use a connected tree with no loops."
-            : "";
+          : "";
     if (error) {
       resetRun();
       if (terminalId) nodeConsole.log(terminalId, "% " + error);
@@ -805,6 +812,7 @@ const studioView = ((nodeConsole) => {
           rate: e.rate,
           delay: e.delay,
           up: nodeConsole.enabled(e),
+          tunnel: e.tunnel,
         })),
         mode,
         source: src,
@@ -933,6 +941,8 @@ const studioView = ((nodeConsole) => {
           return message("This design exceeds the 512 KiB project limit.");
         return download("annulon-topology.json", file);
       }
+      case "code":
+        return editSource();
       case "open":
         return $("#loadfile").click();
       case "pcap":
@@ -969,7 +979,7 @@ const studioView = ((nodeConsole) => {
         event.preventDefault();
         return actions("clear-tool");
       }
-      if (event.target.matches("input,select")) return;
+      if (event.target.matches("input,select,textarea")) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z") {
         event.preventDefault();
         actions(event.shiftKey ? "redo" : "undo");
@@ -1247,11 +1257,143 @@ const studioView = ((nodeConsole) => {
       : frames
         ? frames.admitted + " link frames"
         : m?.frames + " host frames";
-    return `<div class="runstatus" role="status"><b class="${result.ok ? "good" : "warn"}">${result.ok ? "Completed" : done ? "Traffic failed" : "Run failed"}</b>
+    const outcome = m?.pairs
+      ? `${m.pairs.replies}/${m.pairs.sent} replies`
+      : result.ok
+        ? "Completed"
+        : done
+          ? "Traffic failed"
+          : "Run failed";
+    return `<div class="runstatus" role="status"><b class="${result.ok ? "good" : "warn"}">${outcome}</b>
     ${done ? `<span>${m.elapsed_ms} virtual ms · ${summary}</span>` : ""}
     ${result.capture ? `<button data-do="pcap" title="Download PCAP" aria-label="Download PCAP">${labIcon("save")}</button>` : ""}</div>`;
   }
+  const starter = `core = net.add_switch("core")
+for floor in range(1, 3):
+    sw = net.add_switch(f"floor-{floor}")
+    net.add_link(core, sw, port2=8)
+    for desk in range(1, 4):
+        pc = net.add_host(f"pc-{floor}-{desk}")
+        net.add_link(pc, sw, port2=desk)`;
+  let draft = starter;
+  function loadProject(project) {
+    const imported = readDesign(JSON.stringify(project));
+    relocate(imported.nodes);
+    tap = "";
+    nodeConsole.reset();
+    zoom = 1;
+    mode = "ping";
+    src = dst = "";
+    change(() => {
+      graph = imported;
+    });
+  }
+
+  function editSource() {
+    const dialog = document.createElement("dialog");
+    dialog.className = "script-editor";
+    dialog.setAttribute("aria-label", "Python topology");
+    dialog.innerHTML = `<header class="spread"><h2>Python topology</h2>
+      <button aria-label="Close editor" type="button" id="closeEditor">${ico("close")}</button></header>
+      <p>Build with <code>net</code> declarations, variables, f-strings and range loops. Use the local Python API for general programs.</p>
+      <div class="script-grid">
+        <textarea aria-label="Topology source" spellcheck="false" autocapitalize="off" autocomplete="off" maxlength="8192"></textarea>
+        <div class="script-help"><h3>Devices</h3><code>net.add_host("desk",\n    ip="10.0.0.2/24")\nnet.add_switch("edge")\nnet.add_router("west")</code>
+        <h3>Links</h3><code>net.add_link("desk", "edge",\n    port2=3, vlan=20)</code>
+        <p>Use <code>tunnel=True</code> on a direct router link for WireGuard.</p>
+        <h3>Routing</h3><code>net.interface("west", 3,\n    "10.0.0.1/24")\nnet.route("west",\n    "0.0.0.0/0", "10.0.0.3")</code></div>
+      </div>
+      <output role="status">${graph.nodes.length ? "Building replaces the canvas. Undo restores the previous project." : "Change the example or write a new topology."}</output>
+      <footer><button id="starter">Example</button><button id="clearCode">Clear</button>
+      <button id="saveCode">Download .py</button>
+      <button class="primary" id="buildCode">Build network</button></footer>`;
+    view.append(dialog);
+    const editor = dialog.querySelector("textarea"),
+      status = dialog.querySelector("output");
+    editor.value = draft;
+    editor.oninput = () => {
+      draft = editor.value;
+      status.textContent = "";
+    };
+    editor.onkeydown = (event) => {
+      if (
+        event.key === "Tab" &&
+        !event.shiftKey &&
+        editor.selectionStart !== editor.value.length
+      ) {
+        event.preventDefault();
+        editor.setRangeText(
+          "    ",
+          editor.selectionStart,
+          editor.selectionEnd,
+          "end",
+        );
+        editor.oninput();
+      }
+    };
+    dialog.onclose = () => dialog.remove();
+    $("#closeEditor").onclick = () => dialog.close();
+    for (const [button, value] of [
+      ["starter", starter],
+      ["clearCode", ""],
+    ]) {
+      $("#" + button).onclick = () => {
+        editor.value = value;
+        editor.oninput();
+        editor.focus();
+      };
+    }
+    const submitCode = async (save) => {
+      if (editor.disabled) return;
+      const source = editor.value;
+      const controls = dialog.querySelectorAll("footer button,textarea");
+      for (const el of controls) el.disabled = true;
+      status.textContent = "Checking topology in Netlab…";
+      try {
+        const response = await request("/api/build", "POST", { source });
+        if (!dialog.isConnected || !dialog.open || page() !== "lab") return;
+        if (!response.ok) {
+          status.textContent = response.error;
+          return;
+        }
+        if (save) {
+          const script =
+            "from annulon_netlab import Network\n\nnet = Network()\n" +
+            source +
+            "\n\nnet.save('network.json')\n";
+          download(
+            "topology.py",
+            new Blob([script], { type: "text/x-python" }),
+          );
+          status.textContent =
+            "Run with the console directory on PYTHONPATH to create network.json.";
+        } else {
+          loadProject(response.project);
+        }
+      } catch {
+        status.textContent =
+          "Could not build. Check the console, input and --enable-lab setting.";
+      } finally {
+        for (const el of controls) el.disabled = false;
+      }
+    };
+    $("#buildCode").onclick = () => submitCode(false);
+    $("#saveCode").onclick = () => submitCode(true);
+    dialog.showModal();
+    editor.focus();
+  }
   function panels() {
+    if (!graph.nodes.length)
+      return `<section class="dock getting-started" aria-label="Create a network">
+      <h3>Workspace</h3>
+      <button data-do="code" ${data.lab.enabled ? "" : "disabled"}>${labIcon("code")}<span>Write Python<small>Generate devices and links in loops</small></span>${ico("arrow")}</button>
+      <button data-do="open">${labIcon("open")}<span>Open topology<small>Load a local JSON project</small></span>${ico("arrow")}</button>
+      <h3>Tools</h3>
+      <a href="#network">${ico("network")} Live network ${ico("arrow")}</a>
+      <a href="#packets">${ico("packets")} Packet inspector ${ico("arrow")}</a>
+      <a href="#review">${ico("review")} Web security ${ico("arrow")}</a>
+      ${data.lab.enabled ? "" : "<p>Start with --enable-lab to build and run networks.</p>"}
+      </section>`;
     const tabs = {
       traffic: "Traffic",
       inspect: second
@@ -1293,7 +1435,7 @@ const studioView = ((nodeConsole) => {
         .map(([k, v]) => option(k, v, choice))
         .join("")}</select>
       <div class="creation">${tool("h", "Add host", "Host")}${tool("s", "Add switch", "Switch")}${tool("r", "Add router", "Router")}${tool("link", "Connect nodes", "Link", false, joining)}${tool("ping", "Ping between devices", "Ping", !canPing(), pinging)}</div>
-      <div class="files">${tool("undo", "Undo edit", "", !history.past.length)}${tool("redo", "Redo edit", "", !history.future.length)}${tool("open", "Open topology")}${tool("save", "Save topology")}</div>
+      <div class="files">${tool("code", "Python topology", "Python", !data.lab.enabled)}${tool("undo", "Undo edit", "", !history.past.length)}${tool("redo", "Redo edit", "", !history.future.length)}${tool("open", "Open topology")}${tool("save", "Save topology")}</div>
       <input type="file" hidden id="loadfile" accept=".json">
       </div>`;
   }
@@ -1312,7 +1454,7 @@ const studioView = ((nodeConsole) => {
         : "";
     return `<section class="canvas" aria-label="Topology studio">
        <div class="board"><div class="mapscroll"><svg id="design" width="${zoom * 100}%" height="${zoom * 100}%" viewBox="0 0 800 450" aria-label="Editable lab topology">${draw()}</svg></div>
-       ${graph.nodes.length ? "" : '<div class="blank"><h3>Build a topology</h3><p>Add hosts or routers, then use Link to choose both ports.</p></div>'}</div>
+       ${graph.nodes.length ? "" : `<div class="blank"><div class="empty-tools">${labIcon("h")}${labIcon("link")}${labIcon("s")}${labIcon("link")}${labIcon("r")}</div><h2>Build your network</h2><p>Drag devices onto the canvas or generate a topology with Python.</p><div><button class="primary" data-do="r">Add a router</button> <button data-do="code" ${data.lab.enabled ? "" : "disabled"}>Write Python</button></div></div>`}</div>
        <div id="hint" role="status" class="${feedback ? "warn" : ""}">${esc(feedback || note)}${joining || pinging ? '<button data-do="clear-tool">Cancel</button>' : ""}</div>
        <div class="boardinfo"><span class="totals">${hs} host${hs === 1 ? "" : "s"} · ${count} switch${count === 1 ? "" : "es"}${routers ? " · " + routers + " router" + (routers === 1 ? "" : "s") : ""} · ${graph.links.length} link${graph.links.length === 1 ? "" : "s"}</span>
        <div class="zoom"><button data-do="labels" title="Show link and address labels" aria-label="Show link and address labels" aria-pressed="${labels}">${labIcon("labels")}</button>
@@ -1336,7 +1478,7 @@ const studioView = ((nodeConsole) => {
       map.scrollTop = map.scrollHeight * position[1] - map.clientHeight / 2;
     }
     bindTools();
-    bindTraffic();
+    if ($("#mode")) bindTraffic();
     bindInspector();
     mountDiagram(map);
     if (pane === "events") replay(result.metrics);
@@ -1388,14 +1530,9 @@ const studioView = ((nodeConsole) => {
       if (!file) return;
       try {
         if (file.size > projectLimit) throw Error();
-        const imported = readDesign(await file.text());
-        relocate(imported.nodes);
+        const imported = JSON.parse(await file.text());
         if (page() !== "lab" || busy || !e.target.isConnected) return;
-        tap = "";
-        nodeConsole.reset();
-        change(() => {
-          graph = imported;
-        });
+        loadProject(imported);
       } catch {
         message(
           "Invalid topology file. Use a saved Netlab JSON up to 512 KiB.",
@@ -1447,6 +1584,14 @@ const studioView = ((nodeConsole) => {
       };
   }
   function bindInspector() {
+    if ($("#tunnel"))
+      $("#tunnel").onchange = (event) => {
+        const link = selected(),
+          on = event.target.checked;
+        change(() => {
+          nodeConsole.setTunnel(link, on);
+        }, key(link));
+      };
     if ($("#line")) {
       $("#history").scrollTop = $("#history").scrollHeight;
       $("#line").onkeydown = (e) => {

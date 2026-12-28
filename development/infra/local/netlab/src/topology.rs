@@ -1,4 +1,4 @@
-//! One bounded lab tree. Each host has exactly one attachment.
+//! One connected graph. Each host has one attachment. Switches form a forest.
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -137,11 +137,31 @@ impl Topology {
                 todo.extend(&ports[&n]);
             }
         }
-        let degree: usize = ports.values().map(BTreeSet::len).sum();
         ensure!(
-            seen.len() == ports.len() && degree == 2 * (ports.len() - 1),
-            "links must form a connected tree without loops"
+            seen.len() == ports.len(),
+            "links must form one connected network"
         );
+        // Only switches flood frames. A router terminates each Ethernet
+        // segment, so routed cycles are safe under the existing IPv4 TTL.
+        // Check even disabled cables because a later command can enable them.
+        let mut switches = BTreeSet::new();
+        for &root in ports.keys() {
+            if !matches!(root, Switch(_)) || switches.contains(&root) {
+                continue;
+            }
+            let mut pending = vec![(root, None)];
+            while let Some((current, parent)) = pending.pop() {
+                ensure!(
+                    switches.insert(current),
+                    "switch-only loop: use a router to separate Ethernet segments"
+                );
+                for &peer in &ports[&current] {
+                    if matches!(peer, Switch(_)) && Some(peer) != parent {
+                        pending.push((peer, Some(current)));
+                    }
+                }
+            }
+        }
         Ok(Self(ports))
     }
 }

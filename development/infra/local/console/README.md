@@ -65,8 +65,8 @@ cargo build --release --locked --manifest-path development/infra/local/netlab/Ca
 python3 development/infra/local/console serve --enable-lab --enable-network
 ```
 
-The default **Two routers** design is ready to run. For a new design,
-choose **Blank**. Click Host, Switch or Router for automatic placement, or drag
+The studio opens **Blank**. Choose **Write Python**, load a saved project,
+or start with a selectable design like **Two routers**. Click Host, Switch or Router for automatic placement, or drag
 one from the toolbar onto the diagram. Then choose
 **Link** and the two devices. Pick a numbered interface at each end and
 click **Connect ports**. Occupied ports show their peer and cannot be reused.
@@ -86,7 +86,8 @@ sockets, counters and packet history belong to the individual run.
 A design supports 64 devices total and at most 32 of each type. Connect
 at least two endpoints (hosts or routers). Each host has one eth0 attachment
 to a router or switch. Two routers can test a cable without any hosts.
-Keep a single tree. Routers use Gi0/1–8 and switches Gi0/1–63.
+Connect all devices. Routed cycles are supported. A switch-only cycle is
+rejected even if a cable is down. Routers use Gi0/1–8 and switches Gi0/1–63.
 IPv4 starts at 10.0.0.N/24 for hN. If that
 address is assigned already, a new host takes the first free lab address.
 Names must be unique. Device IDs are reserved for their own devices. Different subnets require routing. The graph labels after
@@ -301,16 +302,118 @@ python3 development/infra/local/console serve --enable-network --enable-lab --ob
 ```
 
 Replace ADAPTER with the name of an authorized interface from the list.
-On Windows append .exe to the observer name. Live network offers one sample
-per click on the server-selected adapter. The browser cannot select another
-interface. Each run stops after two seconds or 512 frames. Only Ethernet
-framing is supported. The requested snapshot length is 18 bytes, enough
+On Windows append .exe to the observer name. Live network offers a single
+sample or repeated samples on the server-selected adapter. Repeated samples
+have gaps and show the latest window. Stop, pause, switching views or hiding
+the tab prevents further reads after the current window. The browser cannot
+select another interface. Each run stops after two seconds or 512 frames.
+Only Ethernet framing is supported. The default prefix is 18 bytes, enough
 for the Ethernet header plus one tag. Output contains a read-time offset,
 wire length, EtherType and VLAN where available. No address or payload
 bytes are returned. Provider counters depend on OS support. Zero counters
 do not establish complete coverage. A provider error is shown separately
 from a successful empty sample. Use only on a trusted single-user machine.
-The live samples are independent of the offline inspector and lab.
+Add --transport to observe or serve for the IP protocol number and TCP
+or UDP port numbers, where decodable. This explicitly increases the prefix
+to 128 bytes, which may include some application data within the observer.
+Neither raw bytes nor addresses are exported. Traffic involving an unknown
+protocol is kept with its number where available. Short or fragmented
+headers may be unresolved. This is independent of the file inspector and lab.
+
+## Programmable networks
+
+**Write Python** starts with an editable loop. Change the topology or clear
+it. The browser accepts declarations, integer and string variables, simple
+f-strings, VLAN lists and bounded range loops. It translates these into
+data, validates the design in Rust and replaces the canvas in one undoable
+edit. It never executes submitted Python. Limits are 8 KiB, 1,600 tokens,
+512 expansion steps and three nested loops. Use **Download .py** for the
+source. Review a downloaded program before running it locally. Canvas edits
+and startup configs live in the saved JSON, separate from the source.
+
+For the full Python language use the local API. After the Rust release
+build, run from the project root with a new output filename
+
+```sh
+python3 development/infra/local/console/build_campus.py --hosts-per-site 3 --save campus.json
+```
+
+Open campus.json in Netlab. The program builds a pair of VLANs, numbered
+ports and static routes, tests every ordered pair of hosts, then runs
+baseline, outage and recovery checks. Increase the number of hosts up to
+16 per site or edit the program. The graph supports 64 devices, 32 of any
+one kind and 63 links. Add development/infra/local/console to PYTHONPATH
+for scripts in other folders, or place your own script beside the example.
+
+```python
+from annulon_netlab import Network
+
+net = Network()
+sw = net.add_switch("access")
+for i in range(1, 5):
+    host = net.add_host(f"desk-{i}")
+    net.add_link(host, sw, port2=i, vlan=20)
+print(net.ping_all()["metrics"]["pairs"])
+print(net.run("tcp", "desk-1", "desk-3", port=8443, tap=("access", "desk-3"))["output"])
+net.save("desks.json")
+```
+
+In the browser enter only the declarations between Network() and print().
+Use net.add_router(name), net.interface(device, port, ip_prefix) and
+net.route(router, network_prefix, via). On switches the interface number is
+the VLAN. net.add_link accepts port1, port2, vlan or trunk, delay in ms,
+rate in Mbps, up and tunnel. net.set_link(left, right, up) changes the next
+run. Each API experiment creates a fresh engine. Use the native Rust CLI
+for consecutive commands sharing caches and counters. A tap selects one
+wire. The result includes ok, output, and when available metrics, capture
+and decode. Check errors and the trace truncation flag before drawing
+conclusions. Keep captures local.
+
+### Lab tunnel and system VPN
+
+Select a router cable and check **WireGuard tunnel**, or configure both ends
+from one router's terminal. For the Two routers project select r1, enter
+
+```text
+configure terminal
+interface r2
+wireguard link
+show wireguard
+```
+
+Use **Save topology** for this paired cable setting. Device write memory
+keeps local port and IP settings. Run h1 to h2 with the capture point set
+to r1-r2, then repeat on the host link. The protected link shows underlay
+ARP and WireGuard UDP/51820. The host link shows the inner protocol.
+Use no wireguard link to remove protection on both ends. In Python set
+tunnel=True on the direct router link. The tunnel needs addresses on both
+ends and working routes. It does not change this workstation's routing.
+
+**Live network** also shows counts from existing system VPN profiles.
+From the project root use python3 development/infra/local/console vpn
+followed by status or list. Only list displays the identifiers. To request
+a real host network change use connect PROFILE or disconnect PROFILE with
+the exact identifier from list. Use a normal local account. Confirm the
+result with list. VPN management uses macOS scutil, NetworkManager on
+Linux, or per-user Windows VPN profiles and rasdial, subject to local
+permissions. Missing managers or uncertain state are reported. No host
+profile, provider, credentials, exit service, DNS protection or kill
+switch is provisioned. Manager state alone cannot verify routing.
+
+### Web security
+
+With --enable-lab, **Web security** follows the local console's application
+responses. It compares the response policy with narrow checks mapped to
+[ASVS 5.0.0](https://github.com/OWASP/ASVS/blob/v5.0.0/5.0/en/0x12-V3-Web-Frontend-Security.md)
+and lists [OWASP Top 10 2025](https://top10.owasp.org/2025/) code and test
+references. Only a subset of A02 is measured. The other categories remain
+NOT_RUN. A mismatch has separate impact and confidence fields. Confidence
+applies to the header observation alone. Review polling, lower-level HTTP
+parser errors and other applications are outside this measurement.
+The review retains counters, the last gap per control and 32 recent
+metadata records per server process. Browser refresh preserves these.
+Server restart clears them. **Save evidence** exports a local JSON report.
+There is no automatic enforcement, remote reporting or compliance verdict.
 
 ## Access and evidence
 

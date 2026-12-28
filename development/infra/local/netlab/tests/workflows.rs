@@ -17,6 +17,82 @@ fn output(result: Output) -> String {
 }
 
 #[test]
+fn routed_triangle_follows_static_next_hop_and_never_bridges_a_loop() {
+    let dir = tempfile::tempdir().unwrap();
+    let check = |next: &str| {
+        run(
+            dir.path(),
+            &[
+                "--topo",
+                "links,h1-r1,h2-r3,r1-r2,r2-r3,r1-r3",
+                "--port",
+                "r1-r2=2",
+                "--port",
+                "r1-r3=3",
+                "--port",
+                "r3-r1=3",
+                "--address",
+                "h1=10.0.1.2/24",
+                "--address",
+                "h2=10.0.3.2/24",
+                "--gateway",
+                "h1=10.0.1.1",
+                "--gateway",
+                "h2=10.0.3.1",
+                "--interface",
+                "r1.1=10.0.1.1/24",
+                "--interface",
+                "r3.1=10.0.3.1/24",
+                "--interface",
+                "r1.2=10.0.12.1/30",
+                "--interface",
+                "r2.1=10.0.12.2/30",
+                "--interface",
+                "r2.2=10.0.23.1/30",
+                "--interface",
+                "r3.2=10.0.23.2/30",
+                "--interface",
+                "r1.3=10.0.13.1/30",
+                "--interface",
+                "r3.3=10.0.13.2/30",
+                "--route",
+                next,
+                "--route",
+                "r2=10.0.3.0/24,10.0.23.2",
+                "--route",
+                "r3=10.0.1.0/24,10.0.23.1",
+                "--route",
+                "r2=10.0.1.0/24,10.0.12.1",
+                "--run",
+                "link r1 r3 down",
+                "--run",
+                "pingall",
+                "--run",
+                "stats",
+            ],
+        )
+    };
+    let failed = check("r1=10.0.3.0/24,10.0.13.2");
+    assert_eq!(failed.status.code(), Some(1));
+    assert!(
+        String::from_utf8(failed.stdout)
+            .unwrap()
+            .contains("ICMP  timeout")
+    );
+    let rerouted = output(check("r1=10.0.3.0/24,10.0.12.2"));
+    assert!(rerouted.contains("pingall 2/2 replies"));
+    assert!(rerouted.contains("r1-r3 down 1 ms, unlimited, 0 frames admitted"));
+    for invalid in [
+        "links,h1-r1,h2-r1,r1-s1,s1-s2,s2-s3,s3-s1",
+        "links,h1-r1,h2-r2",
+    ] {
+        let rejected = run(dir.path(), &["--topo", invalid, "--run", "nodes"]);
+        assert_eq!(rejected.status.code(), Some(1));
+        assert!(rejected.stdout.is_empty());
+    }
+}
+
+#[test]
 fn echo_and_recovery_require_real_replies() {
     let dir = tempfile::tempdir().unwrap();
     let results = output(run(
@@ -652,4 +728,40 @@ fn three_routers_use_longest_prefix_before_default_and_never_bridge() {
     let text = String::from_utf8(unconfigured.stdout).unwrap();
     assert!(text.contains("unconfigured-port"));
     assert!(text.contains("pingall 0/2 replies"));
+}
+
+#[test]
+fn protected_router_link_survives_reconnect_and_rejects_invalid_bindings() {
+    let dir = tempfile::tempdir().unwrap();
+    let check = |extra: &[&str]| run(dir.path(), &[TWO_ROUTERS, RETURN_ROUTE, extra].concat());
+    for bad in [
+        &["--tunnel", "s1-r1"][..],
+        &["--tunnel", "r1-r2", "--tunnel", "r2-r1"],
+        &["--tunnel", "r1-r3"],
+    ] {
+        let result = check(&[bad, &["--run", "stats"]].concat());
+        assert!(!result.status.success());
+    }
+    let result = check(&[
+        "--tunnel",
+        "r2-r1",
+        "--run",
+        "h1 ping h2",
+        "--run",
+        "link r1 r2 down",
+        "--run",
+        "h1 ping h2",
+        "--run",
+        "link r2 r1 up",
+        "--run",
+        "h2 ping h1",
+        "--run",
+        "h1 tcp h2",
+        "--run",
+        "h2 udp h1",
+    ]);
+    assert_eq!(result.status.code(), Some(1));
+    let text = String::from_utf8(result.stdout).unwrap();
+    assert_eq!(text.matches("timeout").count(), 1, "{text}");
+    assert_eq!(text.matches("delivered").count(), 4, "{text}");
 }
