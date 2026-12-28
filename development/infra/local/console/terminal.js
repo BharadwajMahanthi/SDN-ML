@@ -503,7 +503,7 @@ const nodeConsole = (() => {
         "show running-config | show startup-config | show interfaces | show ip interface brief | show counters",
         "write memory | copy running-config startup-config | reload",
         host
-          ? "ping <host or IP> | udp <host> [port] | tcp <host> [port]"
+          ? "ping <host or IP> | udp <host> [port] | tcp <host> [port] | http <host> [port] | dns <server> [hN.test] | web <server> [hN.test]"
           : router
             ? "show ip route | show wireguard | ping <host or interface IP>"
             : "show mac address-table | show vlan brief | show interfaces trunk | show ip route",
@@ -647,16 +647,27 @@ const nodeConsole = (() => {
       return "Changes apply on the next run.";
     }
     if (
-      (host && /^(ping|tcp|udp) /.test(cmd)) ||
+      (host && /^(ping|tcp|udp|http|dns|web) /.test(cmd)) ||
       (router && cmd.startsWith("ping "))
     ) {
       const [, dest, custom] = args,
         kind = args[0].toLowerCase();
+      const lookup = kind === "dns" || kind === "web";
       if (
-        args.length > 3 ||
-        (kind === "ping" && custom) ||
-        (custom &&
-          (!/^\d{1,5}$/.test(custom) || +custom < 1 || +custom > 65535))
+        lookup &&
+        (args.length > 3 ||
+          (custom && !/^[a-z0-9]{1,63}\.test$/.test(custom)) ||
+          (kind === "web" && custom === id + ".test"))
+      )
+        throw Error(
+          "Use a DNS server and an optional lab name such as h3.test. HTTP requires another host.",
+        );
+      if (
+        !lookup &&
+        (args.length > 3 ||
+          (kind === "ping" && custom) ||
+          (custom &&
+            (!/^\d{1,5}$/.test(custom) || +custom < 1 || +custom > 65535)))
       )
         throw Error("Choose a host and optional TCP/UDP port 1–65535.");
       const target = graph.nodes.find(
@@ -678,6 +689,14 @@ const nodeConsole = (() => {
       }
       if (!target || target.id === id)
         throw Error("Choose another host in this topology.");
+      if (lookup)
+        return traffic(
+          kind,
+          id,
+          target.id,
+          undefined,
+          custom || target.id + ".test",
+        );
       return traffic(kind, id, target.id, custom ? +custom : undefined);
     }
     if (!state.mode)

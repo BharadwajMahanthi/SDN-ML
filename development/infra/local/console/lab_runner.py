@@ -17,7 +17,7 @@ MAX_NODES = 64
 MAX_LINKS = 63
 SUMMARY = re.compile(r"(\d+) virtual ms, (\d+) frames emitted by hosts")
 COUNTERS = re.compile(
-    r"([hsr]\d+)-([hsr]\d+) (up|down) \d+ ms, (?:unlimited|\d+ Mbps), "
+    r"([hsr]\d+)-([hsr]\d+) (up|down) (\d+) ms, (?:unlimited|(\d+) Mbps), "
     r"(\d+) frames admitted, (\d+) dropped"
 )
 
@@ -54,7 +54,7 @@ def _network_args(config, hosts, nodes, pairs, capture):
     )
     if "interfaces" in config or "routes" in config:
         _check(any(n.startswith("r") for n in nodes))
-    args = ["--trace"]
+    args = []
 
     def entries(key, limit):
         obj = config.get(key, {})
@@ -129,7 +129,19 @@ def _network_args(config, hosts, nodes, pairs, capture):
     return args
 
 
-def _prepare(spec: dict) -> tuple[str, list[str], list[str], list[str]]:
+def check_link_setting(kind: str, value: int) -> None:
+    _check(
+        type(value) is int
+        and (
+            (kind == "delay" and 1 <= value <= 10)
+            or (kind == "rate" and 0 <= value <= 1000)
+        )
+    )
+
+
+def _prepare(
+    spec: dict, *, trace: bool = True
+) -> tuple[str, list[str], list[str], list[str]]:
     """One path for cabling, link changes, addresses and native settings."""
     nodes, links = spec["nodes"], spec["links"]
     _check(type(nodes) is list and 2 <= len(nodes) <= MAX_NODES)
@@ -146,8 +158,8 @@ def _prepare(spec: dict) -> tuple[str, list[str], list[str], list[str]]:
         )
         a, b, up, ms, rate = (link[k] for k in ("a", "b", "up", "delay", "rate"))
         _check(a in nodes and b in nodes and type(up) is bool)
-        _check(type(ms) is int and 1 <= ms <= 10)
-        _check(type(rate) is int and 0 <= rate <= 1000)
+        check_link_setting("delay", ms)
+        check_link_setting("rate", rate)
         _check(type(link.get("tunnel", False)) is bool)
         if link.get("tunnel"):
             _check(
@@ -186,6 +198,8 @@ def _prepare(spec: dict) -> tuple[str, list[str], list[str], list[str]]:
         _check(str(network) == raw)
         settings.extend(["--address", name + "=" + str(network)])
     if "network" in spec:
+        if trace:
+            settings.append("--trace")
         settings.extend(
             _network_args(spec["network"], hosts, nodes, pairs, spec["capture"])
         )
@@ -202,7 +216,7 @@ def plan(spec: dict) -> tuple[str, list[str], list[str]]:
     """Check the wire format here. Rust owns topology semantics and execution."""
     _check(
         type(spec) is dict
-        and spec.keys() - {"network"}
+        and spec.keys() - {"network", "query"}
         == {
             "nodes",
             "links",
@@ -215,18 +229,37 @@ def plan(spec: dict) -> tuple[str, list[str], list[str]]:
         }
     )
     topology, commands, settings, hosts = _prepare(spec)
+    commands.extend([traffic_command(spec, hosts), "forwarding", "stats"])
+    return topology, commands, settings
+
+
+def traffic_command(spec: dict, hosts: list[str]) -> str:
     mode, src, dst = spec["mode"], spec["source"], spec["destination"]
-    _check(mode in ("ping", "udp", "tcp", "demo", "pingall"))
+    _check(type(mode) is str and type(src) is str and type(dst) is str)
+    _check(mode in ("ping", "udp", "tcp", "http", "dns", "web", "demo", "pingall"))
     if mode != "ping":
         _check(
             src in hosts and dst in hosts and src != dst, "Choose two different hosts."
         )
+    if "query" in spec:
+        query = spec["query"]
+        _check(
+            mode in ("dns", "web")
+            and type(query) is str
+            and re.fullmatch(r"[a-z0-9]{1,63}\.test", query)
+        )
+        _check(mode != "web" or query != f"{src}.test", "Choose another host for HTTP.")
+        return f"{src} {mode} {dst} {query}"
     if mode == "demo":
         _check(
             (src, dst) == (hosts[0], hosts[-1]),
             "The recovery demo uses the first and last hosts.",
         )
     if mode == "ping":
+        dst = next(
+            (n for n, ip in spec["addresses"].items() if ip.partition("/")[0] == dst),
+            dst,
+        )
         # Only canonical, validated lab interface IPs may become command arguments.
         interfaces = spec.get("network", {}).get("interfaces", {})
         routers = {key.partition(".")[0] for key in interfaces}
@@ -237,14 +270,7 @@ def plan(spec: dict) -> tuple[str, list[str], list[str]]:
         _check(type(src) is str and (src in hosts or src in routers))
         _check(type(dst) is str and (dst in hosts or dst in targets))
         _check(src != targets.get(dst, dst), "Choose two different devices.")
-    commands.extend(
-        [
-            mode if mode in ("demo", "pingall") else f"{src} {mode} {dst}",
-            "forwarding",
-            "stats",
-        ]
-    )
-    return topology, commands, settings
+    return mode if mode in ("demo", "pingall") else f"{src} {mode} {dst}"
 
 
 def _metrics(output: str) -> dict:
@@ -286,8 +312,10 @@ def _metrics(output: str) -> dict:
                     "a": match[1],
                     "b": match[2],
                     "up": match[3] == "up",
-                    "admitted": int(match[4]),
-                    "dropped": int(match[5]),
+                    "delay": int(match[4]),
+                    "rate": int(match[5] or 0),
+                    "admitted": int(match[6]),
+                    "dropped": int(match[7]),
                 }
             )
     return {
@@ -297,6 +325,10 @@ def _metrics(output: str) -> dict:
         "events": events,
         "truncated": "trace truncated" in output.splitlines(),
     }
+
+
+def _check_output(output: str) -> bool:
+    return len(output) <= 131072 and all(c.isprintable() or c in "\r\n" for c in output)
 
 
 def _run(
@@ -370,9 +402,7 @@ def _run(
                     else "The lab could not start this topology."
                 )
                 return {"ok": False, "output": message}
-            if len(output) > 131072 or any(
-                not (c.isprintable() or c in "\r\n") for c in output
-            ):
+            if not _check_output(output):
                 return {"ok": False, "output": "Netlab returned unusable output."}
             metrics = _metrics(output)
             output = "\n".join(

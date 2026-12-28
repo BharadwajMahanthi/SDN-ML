@@ -22,6 +22,8 @@ smoltcp = { version = "0.14", default-features = false, features = [
 ] }
 etherparse = { version = "0.19", default-features = false, features = ["std"] }
 serde_json = "1"
+# Wire codec only. Queries and answers stay on the smoltcp fabric.
+simple-dns = "0.13"
 
 # Only the standalone observer links to the system capture provider.
 pcap = {version = "2.5", optional = true}

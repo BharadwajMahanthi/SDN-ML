@@ -131,7 +131,7 @@ The native engine validates addressing and next hops when a run starts.
 Hosts and routers can ping an attached router interface by IPv4 address,
 or a host by name or IP. Use an address for a router so the test has
 an unambiguous destination. Only assigned lab addresses are accepted.
-TCP, UDP, the recovery demo and **Ping every pair** require two hosts.
+TCP, UDP, HTTP, DNS, Web, the recovery demo and **Ping every pair** require two hosts.
 
 **Save config** or `write memory` copies just this device's running settings
 to startup in the project. `reload` restores that device. Cable availability,
@@ -140,6 +140,54 @@ download both running and startup configurations for all devices, then
 **Open topology** to restore the project. Files are limited to 512 KiB.
 The experiment API keeps its 16 KiB request bound. Session logs, packet
 data and test results stay out of project files.
+
+### Step through a running network
+
+Use **Traffic → Step through** to keep one Rust process alive. **Run once**
+still creates a fresh experiment with a read-only replay. The two buttons
+use the same topology, addresses, services, tap and forwarding code.
+
+1. Load **Three routers**, select **Web · DNS then HTTP** and enable capture
+   on **Link r2-r3**. Start **Step through**. The first host has emitted
+   an ARP decision. The transit tap should still be quiet.
+2. **Step** advances one decision. Multiple decisions can share a virtual
+   millisecond. **Play** repeats steps at the chosen display speed. Pause
+   before changing a cable. **Finish** runs to completion without recording
+   further decisions in the event list. Packet capture continues.
+3. Click r2 and enter `show ip route`, `show arp` or `show counters`.
+   **Tables** shows the current MAC and router or SVI neighbor entries.
+   **Packet** shows the selected event, including frame bytes when present.
+   The event list keeps the latest 384 decisions. Selecting history or
+   filtering by protocol leaves the running devices unchanged.
+4. Select the r2-r3 cable, disconnect it, then finish. A failed name
+   lookup prevents the HTTP request. Reconnect and **Send again**.
+   The timer, caches and counters carry over. Expand **Edit** to change
+   propagation delay or rate for new frames. Rate zero removes the limit.
+5. While paused or after completion, **PCAP** exports a snapshot at the
+   chosen tap. The counter shows retained frames. The first 4,096 frames
+   or 2 MiB, whichever comes first, are kept. The button reports subsequent
+   omissions. No capture file is created for an empty tap. Use the Packets
+   workspace to open an exported file.
+
+Select **Design** to discard transient changes and edit device settings.
+The session takes a snapshot of the design, including the service port.
+Runtime terminals support queries and traffic. Save configuration in Design.
+The server accepts up to four sessions with ten minutes of idle time each.
+It refuses stale revisions. A page reload loses the connection. Sessions
+use isolated userspace Ethernet and virtual clocks. They never start a
+host shell, resolve a public name or change an OS interface.
+
+### Application traffic
+
+In a star with three or more hosts, enter `web h2 h3.test` on h1.
+The DNS server h2 answers from the current host address table on UDP 53.
+The client then uses the returned address to fetch / from h3. An assigned
+host's name is its lab ID followed by .test, even if it has a display
+alias. Missing records produce NXDOMAIN. Try `dns h2 absent.test`.
+For HTTP without DNS use `http h3 8080`. Each command creates a bounded
+service for that exchange. The client verifies the HTTP/1.1 status line,
+headers and body over TCP. This covers one GET, IPv4 A records and a
+single local zone. There is no general web server, TLS or recursive resolver.
 
 ### Three routers
 
@@ -363,11 +411,37 @@ Use net.add_router(name), net.interface(device, port, ip_prefix) and
 net.route(router, network_prefix, via). On switches the interface number is
 the VLAN. net.add_link accepts port1, port2, vlan or trunk, delay in ms,
 rate in Mbps, up and tunnel. net.set_link(left, right, up) changes the next
-run. Each API experiment creates a fresh engine. Use the native Rust CLI
-for consecutive commands sharing caches and counters. A tap selects one
+run. Each Network.run experiment creates a fresh engine. Use Network.session
+or the native Rust CLI for commands sharing caches and counters. A tap selects one
 wire. The result includes ok, output, and when available metrics, capture
 and decode. Check errors and the trace truncation flag before drawing
 conclusions. Keep captures local.
+
+In a local Python program, continue the four-desk example above with
+
+```python
+with net.session(tap=("access", "desk-1")) as lab:
+    first = lab.ping("desk-1", "desk-2", step=True)
+    print(first["event"]["packet"]["protocol"])
+    print(lab.step()["metrics"]["learned"])
+    lab.set_link("access", "desk-2", False)
+    print(lab.resume()["delivered"])
+    lab.set_link("access", "desk-2", True)
+    lab.set_delay("access", "desk-2", 4)
+    lab.set_rate("access", "desk-2", 100)
+    result = lab.run("web", "desk-1", "desk-2", query="h3.test")
+    print(result["output"], result["recording"])
+    raw_pcap = lab.pcap()
+    print(lab.ping_all()["metrics"]["pairs"])
+```
+
+Use `status()` to inspect without advancing, `step()` until the phase is
+complete, or `resume()` to run the remaining decisions. Between exchanges
+use `advance(ms)` for 1–60,000 virtual milliseconds. Pass `capture=True`
+for host transmissions or `tap=(left, right)` for admitted link frames.
+`pcap()` returns bytes, empty for a quiet capture point. Inspect
+`recording.skipped` in the result before interpreting coverage.
+The browser's Python builder accepts topology declarations only.
 
 ### Lab tunnel and system VPN
 

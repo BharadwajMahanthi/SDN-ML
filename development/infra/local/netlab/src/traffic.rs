@@ -7,7 +7,7 @@ use smoltcp::{
     wire::{Icmpv4Packet, Icmpv4Repr, IpAddress, Ipv4Address as Ip},
 };
 
-use crate::{fabric::Lab, topology::Node};
+use crate::{dns, fabric::Lab, topology::Node};
 
 const DATA: &[u8] = b"annulon-netlab";
 pub const DEFAULT_SERVICE_PORT: u16 = 8080;
@@ -30,6 +30,41 @@ pub enum Flow {
     Ping,
     Datagram,
     Stream(usize),
+    Http { by_name: bool },
+}
+
+// Each direction verifies bytes as they arrive, including partial reads.
+#[derive(Default)]
+struct Transfer {
+    data: Vec<u8>,
+    sent: usize,
+    received: usize,
+}
+impl Transfer {
+    fn new(data: Vec<u8>) -> Self {
+        Self {
+            data,
+            ..Self::default()
+        }
+    }
+    fn send(&mut self, socket: &mut tcp::Socket<'_>) -> Result<bool> {
+        if self.sent < self.data.len() && socket.can_send() {
+            self.sent += socket.send_slice(&self.data[self.sent..])?;
+        }
+        Ok(self.sent == self.data.len())
+    }
+    fn receive(&mut self, socket: &mut tcp::Socket<'_>) -> Result<bool> {
+        while socket.can_recv() {
+            let bytes = socket.recv(|chunk| (chunk.len(), chunk))?;
+            let end = self.received + bytes.len();
+            ensure!(
+                !bytes.is_empty() && self.data.get(self.received..end) == Some(bytes),
+                "TCP payload mismatch"
+            );
+            self.received = end;
+        }
+        Ok(self.received == self.data.len())
+    }
 }
 
 // The same request and reply checks apply to host sockets and router ports.
@@ -101,7 +136,7 @@ impl Lab {
         }
         self.routing.begin();
         if !router && !self.routing.can_send(a, &self.hosts[&a], peer) {
-            self.event(a, b, self.switching.access(a), "no-route");
+            self.event(a, b, self.switching.access(a), "no-route", None)?;
             println!("No route on {a} for {b}");
         }
         let start = self.now;
@@ -115,21 +150,45 @@ impl Lab {
                     self.ping(a, probe)
                 }
             }
-            Flow::Datagram => self.datagram(a, b),
-            Flow::Stream(bytes) => self.stream(a, b, bytes),
-        };
-        // Each command owns its sockets. Interfaces and neighbour caches persist.
-        for n in [a, b] {
-            if let Some(host) = self.hosts.get_mut(&n) {
-                host.sockets = SocketSet::new(vec![]);
+            Flow::Datagram => self
+                .datagram(a, b, self.service_port, DATA, None)
+                .map(|r| r.is_some()),
+            Flow::Stream(bytes) => {
+                let payload = (0..bytes).map(|i| (i % 251) as u8).collect();
+                self.stream(a, b, Transfer::new(payload), Transfer::default())
             }
-        }
+            Flow::Http { by_name } => {
+                let authority = if by_name {
+                    format!("{b}.test")
+                } else {
+                    peer.to_string()
+                };
+                let get = format!(
+                    "GET / HTTP/1.1\r\nHost: {authority}:{}\r\nConnection: close\r\n\r\n",
+                    self.service_port
+                );
+                let body = format!("Annulon Netlab: {b} ({peer})\n");
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                self.stream(
+                    a,
+                    b,
+                    Transfer::new(get.into_bytes()),
+                    Transfer::new(reply.into_bytes()),
+                )
+            }
+        };
+        self.close_sockets(a, b);
         if let Ok(received) = result {
             let status = if received { "delivered" } else { "timeout" };
             let name = match flow {
                 Flow::Ping => "ICMP".into(),
                 Flow::Datagram => "UDP".into(),
                 Flow::Stream(bytes) => format!("TCP {bytes} bytes"),
+                Flow::Http { .. } if received => "HTTP GET / 200 OK".into(),
+                Flow::Http { .. } => "HTTP GET /".into(),
             };
             let target = if matches!(b, Node::Router(_)) {
                 format!("{b} ({peer})")
@@ -146,7 +205,7 @@ impl Lab {
 
     fn router_ping(&mut self, a: Node, b: Node, probe: Probe) -> Result<bool> {
         let Some(out) = self.routing.start_echo(a, probe) else {
-            self.event(a, b, 0, "no-route");
+            self.event(a, b, 0, "no-route", None)?;
             println!("No route on {a} for {}", probe.peer);
             return Ok(false);
         };
@@ -185,16 +244,77 @@ impl Lab {
         Ok(false)
     }
 
-    fn datagram(&mut self, a: Node, b: Node) -> Result<bool> {
-        let buffer = || udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY], vec![0; 128]);
+    fn close_sockets(&mut self, a: Node, b: Node) {
+        // Each command owns its sockets. Interfaces and neighbour caches persist.
+        for n in [a, b] {
+            if let Some(host) = self.hosts.get_mut(&n) {
+                host.sockets = SocketSet::new(vec![]);
+            }
+        }
+    }
+
+    pub fn lookup(&mut self, a: Node, server: Node, name: &str, web: bool) -> Result<bool> {
+        ensure!(a != server, "choose a separate DNS server");
+        self.host(a)?;
+        self.host(server)?;
+        let zone: dns::Zone = self
+            .hosts
+            .iter()
+            .map(|(node, h)| {
+                let IpAddress::Ipv4(ip) = h.ip;
+                (format!("{node}.test"), ip)
+            })
+            .collect();
+        let query = dns::query(name, self.now as u16)?;
+        self.routing.begin();
+        let start = self.now;
+        let result = self.datagram(a, server, dns::PORT, &query, Some(&zone));
+        self.close_sockets(a, server);
+        let answer = match result.context(FlowError)? {
+            None => None,
+            Some(bytes) => Some(dns::answer(&query, &bytes, &zone).context(FlowError)?),
+        };
+        let status = match answer {
+            Some(Some(ip)) => ip.to_string(),
+            Some(None) => "NXDOMAIN".into(),
+            None => "timeout".into(),
+        };
+        println!(
+            "{a} -> {server}  DNS A {name}  {status}  {} virtual ms",
+            self.now - start
+        );
+        let Some(Some(ip)) = answer else {
+            return Ok(false);
+        };
+        if !web {
+            return Ok(true);
+        }
+        let target = self
+            .hosts
+            .iter()
+            .find_map(|(&n, h)| (h.ip == IpAddress::Ipv4(ip)).then_some(n))
+            .context("unassigned DNS answer")?;
+        ensure!(target != a, "choose another host for HTTP");
+        self.exchange(a, target, Flow::Http { by_name: true })
+    }
+
+    fn datagram(
+        &mut self,
+        a: Node,
+        b: Node,
+        port: u16,
+        data: &[u8],
+        zone: Option<&dns::Zone>,
+    ) -> Result<Option<Vec<u8>>> {
+        let buffer = || udp::PacketBuffer::new(vec![udp::PacketMetadata::EMPTY], vec![0; 512]);
         let mut sender = udp::Socket::new(buffer(), buffer());
         let mut receiver = udp::Socket::new(buffer(), buffer());
-        let port = self.service_port;
         receiver.bind(port)?;
         sender.bind(CLIENT)?;
         let source = self.host(a)?.ip;
-        sender.send_slice(DATA, (self.host(b)?.ip, port))?;
-        self.host(a)?.sockets.add(sender);
+        let server = self.host(b)?.ip;
+        sender.send_slice(data, (server, port))?;
+        let client = self.host(a)?.sockets.add(sender);
         let handle = self.host(b)?.sockets.add(receiver);
         for _ in 0..TIMEOUT_MS {
             self.step()?;
@@ -202,16 +322,37 @@ impl Lab {
             if socket.can_recv() {
                 let (bytes, meta) = socket.recv()?;
                 ensure!(
-                    meta.endpoint == (source, CLIENT).into() && bytes == DATA,
+                    meta.endpoint == (source, CLIENT).into() && bytes == data,
                     "UDP mismatch"
                 );
-                return Ok(true);
+                let Some(zone) = zone else {
+                    return Ok(Some(Vec::new()));
+                };
+                let reply = dns::respond(bytes, zone)?;
+                socket.send_slice(&reply, meta.endpoint)?;
+            }
+            if zone.is_some() {
+                let socket = self.host(a)?.sockets.get_mut::<udp::Socket>(client);
+                if socket.can_recv() {
+                    let (bytes, meta) = socket.recv()?;
+                    ensure!(
+                        meta.endpoint == (server, port).into(),
+                        "unexpected DNS source"
+                    );
+                    return Ok(Some(bytes.to_vec()));
+                }
             }
         }
-        Ok(false)
+        Ok(None)
     }
 
-    fn stream(&mut self, a: Node, b: Node, size: usize) -> Result<bool> {
+    fn stream(
+        &mut self,
+        a: Node,
+        b: Node,
+        mut request: Transfer,
+        mut response: Transfer,
+    ) -> Result<bool> {
         let buffer = || tcp::SocketBuffer::new(vec![0; 32768]);
         let mut client = tcp::Socket::new(buffer(), buffer());
         let mut server = tcp::Socket::new(buffer(), buffer());
@@ -221,33 +362,26 @@ impl Lab {
         client.connect(self.host(a)?.interface.context(), (peer, port), CLIENT)?;
         let sender = self.host(a)?.sockets.add(client);
         let receiver = self.host(b)?.sockets.add(server);
-        let data: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
-        let (mut sent, mut received) = (0, 0);
-        let mut buf = [0; 8192];
+        let mut sent = false;
         let mut closing = false;
         for _ in 0..(15 * TIMEOUT_MS) {
             self.step()?;
             let client = self.host(a)?.sockets.get_mut::<tcp::Socket>(sender);
-            if sent < size && client.can_send() {
-                sent += client.send_slice(&data[sent..])?;
-                if sent == size {
-                    client.close();
-                }
+            if !sent && request.send(client)? {
+                client.close();
+                sent = true;
             }
+            let verified = response.receive(client)?;
             let server = self.host(b)?.sockets.get_mut::<tcp::Socket>(receiver);
-            while server.can_recv() {
-                let n = server.recv_slice(&mut buf)?;
-                ensure!(
-                    n > 0 && data.get(received..received + n) == Some(&buf[..n]),
-                    "TCP payload mismatch"
-                );
-                received += n;
-            }
-            if !closing && received == size && server.state() == tcp::State::CloseWait {
+            if !closing
+                && request.receive(server)?
+                && server.state() == tcp::State::CloseWait
+                && response.send(server)?
+            {
                 server.close();
                 closing = true;
             }
-            if closing && server.state() == tcp::State::Closed {
+            if closing && verified && server.state() == tcp::State::Closed {
                 return Ok(true);
             }
         }

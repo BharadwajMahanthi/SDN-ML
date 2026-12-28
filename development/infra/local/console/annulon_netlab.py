@@ -56,7 +56,7 @@ def _positions(nodes: list[str], links: list[dict]) -> dict[str, tuple[int, int]
 
 
 class Network:
-    """A mutable design with named devices. Each experiment starts a fresh lab."""
+    """A mutable design. Use session() to keep runtime state between exchanges."""
 
     def __init__(self):
         self._names: dict[str, str] = {}
@@ -220,6 +220,21 @@ class Network:
             "capture": capture,
         }
 
+    def session(
+        self,
+        *,
+        port: int = 8080,
+        capture: bool = False,
+        tap: tuple[str, str] | None = None,
+    ):
+        """Freeze the current design and start a context-managed native session."""
+        from lab_session import Session
+
+        return Session(
+            self._spec(port, capture, tap),
+            aliases={alias: key for key, alias in self._names.items()},
+        )
+
     def run(
         self,
         mode: str,
@@ -227,6 +242,7 @@ class Network:
         destination: str,
         *,
         port: int = 8080,
+        query: str | None = None,
         capture: bool = False,
         tap: tuple[str, str] | None = None,
     ) -> dict:
@@ -234,21 +250,13 @@ class Network:
         target = destination
         if destination in self._names or destination in self._names.values():
             target = self._device(destination)
-        elif mode == "ping":
-            target = next(
-                (
-                    n
-                    for n, ip in self._addresses.items()
-                    if ip.partition("/")[0] == destination
-                ),
-                destination,
-            )
         return runner.experiment(
             dict(
                 self._spec(port, capture, tap),
                 mode=mode,
                 source=self._device(source),
                 destination=target,
+                **({"query": query} if query is not None else {}),
             )
         )
 

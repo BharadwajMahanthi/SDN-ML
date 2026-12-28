@@ -176,13 +176,16 @@ Select a link tap to capture router-only traffic.
 | `r1 ping h2`, `h1 ping 10.0.12.2` | Check reachability from a router or host to an assigned endpoint. |
 | `h1 tcp h2 1024` | Verify the received byte sequence and TCP shutdown. Default 64 KiB, maximum 1 MiB. |
 | `h1 udp h2` | Verify one datagram, source endpoint and payload. |
-| `link h1 s1 down` or `up` | Change reachability. Going down discards in-flight frames on the link and resets learned paths. |
+| `h1 http h2` | Send GET / over TCP and verify the complete HTTP/1.1 response. |
+| `h1 dns h2 h3.test` | Query h2 over UDP 53 for the IPv4 address of h3. Omit the name for h2.test. |
+| `h1 web h2 h3.test` | Resolve at h2, then perform HTTP at the returned lab address. |
+| `link h1 s1 down` or `up` | Going down discards queued frames on this link and removes MAC entries learned on its ports. |
 | `delay h1 s1 3` | Set one-way propagation delay from 1 to 10 virtual ms. |
-| `rate h1 s1 5` | Limit each direction to 1–1000 Mbps. Links start unlimited. |
+| `rate h1 s1 5` | Limit each direction to 1–1000 Mbps. Use `rate h1 s1 unlimited` to remove the limit. |
 
 Names range from h1 to h32, s1 to s32 and r1 to r32, up to 64 nodes total.
 A topology requires at least two hosts or routers in total. TCP, UDP,
-`pingall` and `demo` require at least two hosts.
+DNS, HTTP, Web, `pingall` and `demo` require at least two hosts.
 Names resolve within the topology only. A script can repeat `--run` or send
 commands through standard input. Each command completes before the next
 one starts. Time advances during traffic. Link serialization uses Ethernet
@@ -190,7 +193,40 @@ frame length, excludes physical-layer overhead and rounds arrival up to a
 millisecond. The maximum simulated wait is 2 seconds for ICMP and UDP and
 30 seconds for TCP. Virtual time says nothing about physical throughput.
 
-Scripted traffic timeouts cause a nonzero exit after capture finalization.
+### Interactive decisions
+
+Start `annulon-netlab --session --topo single,3`. Enter each line separately.
+
+```text
+start h1 ping h2
+step
+status
+link h2 s1 down
+resume
+link h2 s1 up
+h1 web h2 h3.test
+show arp
+advance 30000
+quit
+```
+
+Each response ends with an `@session` JSON line. The phase is ready,
+paused or complete. Only complete has a Boolean delivered result.
+A paused decision identifies its peers, reason, virtual time and any
+available frame. Status, link settings and show commands leave the
+clock stopped. One step can expose another event at that same time.
+Only one exchange runs at a time. EOF and quit release it. Read the
+delivery field for each outcome, including timeouts and negative DNS
+answers. A normal session exit indicates protocol completion.
+
+Use `--capture new.pcap` for a local file on normal exit. The Python
+and console adapters can instead request `--buffer`, optionally with
+`--tap s1-h1`. Their read-only `pcap` command on a pipe emits an
+`@pcap N` line followed by exactly N binary bytes, then the usual
+snapshot. Zero means no recorded frames. Check recording.skipped for
+omissions after 4,096 frames or 2 MiB. No buffer goes to a system interface.
+
+For ordinary scripted runs, traffic timeouts cause a nonzero exit after capture finalization.
 The expected interruption inside `demo` is handled by its own checks.
 Malformed scripts and stack or I/O errors stop the session. In a terminal
 a typo is recoverable and an intentional timeout is shown at the prompt.

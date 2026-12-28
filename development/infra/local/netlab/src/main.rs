@@ -1,10 +1,12 @@
 #![forbid(unsafe_code)]
 
 mod capture;
+mod dns;
 mod fabric;
 mod host;
 mod inspect;
 mod routing;
+mod session;
 mod topology;
 mod traffic;
 mod tunnel;
@@ -20,8 +22,9 @@ use topology::{Topology, edge, parse_edge};
 use traffic::{DEFAULT_TRANSFER, Flow, FlowError};
 
 const HELP: &str = "nodes | net | links | stats | forwarding | show interfaces | show vlan brief | show ip route | pingall | demo | exit
-h1 ping h2 | r1 ping h2 | h1 ping <lab IPv4> | h1 udp h2 | h1 tcp h2 [bytes]
-link h1 s1 up|down | delay h1 s1 <1..10 ms> | rate h1 s1 <1..1000 Mbps>";
+h1 ping h2 | r1 ping h2 | h1 ping <lab IPv4> | h1 udp h2 | h1 tcp h2 [bytes] | h1 http h2
+h1 dns h2 [h3.test] | h1 web h2 [h3.test] (resolve at h2 then GET)
+link h1 s1 up|down | delay h1 s1 <1..10 ms> | rate h1 s1 <1..1000 Mbps|unlimited>";
 
 #[derive(Parser)]
 #[command(version, about="Native, isolated Ethernet lab. Without --run, read commands from stdin.", after_help=HELP)]
@@ -29,6 +32,10 @@ struct Options {
     /// Read a bounded offline PCAP/PCAPNG from stdin and print JSON.
     #[arg(long, exclusive = true)]
     inspect: bool,
+    /// Keep device state and pause at a decision with "start h1 ping h2".
+    /// Use step, resume, status, link, show, or quit on stdin.
+    #[arg(long, conflicts_with = "trace")]
+    session: bool,
     /// single,N | linear,N | tree,DEPTH,FANOUT | links,h1-s1,s1-h2,...
     #[arg(long, default_value = "single,4")]
     topo: String,
@@ -69,13 +76,16 @@ struct Options {
     #[arg(long,default_value_t=1,value_parser=clap::value_parser!(i64).range(1..=10))]
     delay: i64,
     /// Write a new PCAP of host transmissions, or use --tap to observe one link.
-    #[arg(long)]
+    #[arg(long, group = "sink")]
     capture: Option<PathBuf>,
+    /// Keep a bounded capture in memory for the interactive protocol.
+    #[arg(long, requires = "session", group = "sink")]
+    buffer: bool,
     /// Report a quiet capture point separately from the traffic outcome. No empty file.
     #[arg(long, requires = "capture")]
     capture_if_traffic: bool,
     /// Observe only frames admitted onto this link in either direction, e.g. s1-s2.
-    #[arg(long, requires = "capture")]
+    #[arg(long, requires = "sink")]
     tap: Option<String>,
     /// Run a command. Repeat to script a session.
     #[arg(long)]
@@ -114,15 +124,22 @@ fn main() -> Result<()> {
     for link in args.tunnel {
         lab.enable_tunnel(parse_edge(&link)?)?;
     }
-    if let Some(path) = args.capture {
-        let pair = args.tap.as_deref().map(parse_edge).transpose()?;
-        if let Some(p) = pair {
-            lab.link(p)?;
-        }
+    let pair = args.tap.as_deref().map(parse_edge).transpose()?;
+    if let Some(p) = pair {
+        lab.link(p)?;
+    }
+    if args.buffer {
+        lab.capture = Some(Capture::buffered(pair));
+    } else if let Some(path) = args.capture {
         lab.capture = Some(Capture::new(&path, pair)?);
     }
     let mut success = true;
-    if args.run.is_empty() {
+    if args.session {
+        session::run(&mut lab, &args.run)?;
+        if args.buffer {
+            return Ok(());
+        }
+    } else if args.run.is_empty() {
         let interactive = io::stdin().is_terminal();
         if interactive {
             println!("Annulon Netlab | native userspace | virtual clock\n{HELP}");
@@ -133,11 +150,9 @@ fn main() -> Result<()> {
                 print!("netlab> ");
                 io::stdout().flush()?;
             }
-            let mut line = String::new();
-            if input.by_ref().take(1025).read_line(&mut line)? == 0 {
+            let Some(line) = read_command(&mut input)? else {
                 break;
-            }
-            ensure!(line.len() <= 1024, "command too long");
+            };
             if matches!(line.trim(), "exit" | "quit") {
                 break;
             }
@@ -164,6 +179,13 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+fn read_command(input: &mut impl BufRead) -> Result<Option<String>> {
+    let mut line = String::new();
+    let size = input.by_ref().take(1025).read_line(&mut line)?;
+    ensure!(size <= 1024, "command too long");
+    Ok((size != 0).then_some(line))
+}
+
 fn command(lab: &mut Lab, line: &str) -> Result<bool> {
     let fields: Vec<_> = line.split_whitespace().collect();
     match fields.as_slice() {
@@ -184,6 +206,7 @@ fn command(lab: &mut Lab, line: &str) -> Result<bool> {
         ["show", "interfaces"] => lab.bindings.show(),
         ["show", "vlan", "brief"] => lab.switching.show(&lab.ports),
         ["show", "ip", "route"] => lab.routing.show(),
+        ["show", "arp"] => println!("{}", serde_json::json!(lab.routing.neighbors())),
         ["forwarding"] => lab.forwarding_table(),
         ["stats"] => {
             println!(
@@ -203,6 +226,10 @@ fn command(lab: &mut Lab, line: &str) -> Result<bool> {
             lab.link(edge(a.parse()?, b.parse()?))?.delay = delay;
             println!("{a}-{b} {delay} virtual ms");
         }
+        ["rate", a, b, "unlimited"] => {
+            lab.link(edge(a.parse()?, b.parse()?))?.mbps = None;
+            println!("{a}-{b} unlimited");
+        }
         ["rate", a, b, speed] => {
             let mbps = speed.parse::<u16>()?;
             ensure!((1..=1000).contains(&mbps), "rate must be 1..1000 Mbps");
@@ -211,6 +238,14 @@ fn command(lab: &mut Lab, line: &str) -> Result<bool> {
         }
         [a, "ping", b] => return lab.ping_target(a.parse()?, b),
         [a, "udp", b] => return lab.exchange(a.parse()?, b.parse()?, Flow::Datagram),
+        [a, "http", b] => {
+            return lab.exchange(a.parse()?, b.parse()?, Flow::Http { by_name: false });
+        }
+        [a, kind @ ("dns" | "web"), b, rest @ ..] if rest.len() <= 1 => {
+            let default = format!("{b}.test");
+            let name = rest.first().copied().unwrap_or(&default);
+            return lab.lookup(a.parse()?, b.parse()?, name, *kind == "web");
+        }
         [a, "tcp", b] => {
             return lab.exchange(a.parse()?, b.parse()?, Flow::Stream(DEFAULT_TRANSFER));
         }

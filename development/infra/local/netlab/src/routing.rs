@@ -354,6 +354,19 @@ impl Routing {
     pub fn can_send(&self, n: Node, host: &Host, dest: IpAddress) -> bool {
         host.interface.ip_addrs()[0].contains_addr(&dest) || self.gateways.contains_key(&n)
     }
+    pub fn neighbors(&self) -> Vec<serde_json::Value> {
+        self.learned
+            .iter()
+            .filter(|(_, (_, expires))| *expires > self.now)
+            .map(|((node, port, ip), (mac, expires))| {
+                serde_json::json!({
+                    "node": node.to_string(), "port": port, "ip": ip.to_string(),
+                    "mac": mac.to_string(), "remaining_ms": expires - self.now
+                })
+            })
+            .collect()
+    }
+
     pub fn show(&self) {
         for ((sw, vid), iface) in &self.interfaces {
             let IpCidr::Ipv4(net) = iface.cidr;

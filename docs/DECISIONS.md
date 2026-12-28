@@ -2051,3 +2051,30 @@ collection. Repeated samples need a user start and expire when the view
 closes or loses visibility. Sampling has gaps. Full bytes remain scoped to
 the isolated lab and explicitly opened files. Accepted pending the same
 physical adapter checks as the base observer.
+
+## ADR-071 · One native Netlab execution per interactive session
+
+**Problem.** The GUI and Network.run start a new engine for each check. A
+completed trace cannot pause a real forwarding decision, and a second
+experiment cannot inspect the first one's caches.
+
+**Decision before implementation.** Retain the existing Rust Lab in a
+regular-user process. An opt-in stdin session pauses at the existing
+decision points and exports virtual time, tables, link counters and the
+actual frame when present. Read-only status and link changes run while
+the simulation clock is stopped. The same command interpreter handles
+ordinary CLI traffic. Python owns a bounded child lifetime. The loopback
+console admits typed operations with a session handle and revision through
+its existing origin, privilege and size checks. No user program or host
+network command is accepted by the server.
+
+**Benefits and costs.** One forwarding model and one packet decoder.
+A session retains memory, a process and an in-progress exchange, so limit
+concurrency and expire unused browser sessions. Only one traffic command
+runs at once. Configuration edits outside supported live controls require
+a new session. Closing discards transient state. Existing one-shot calls
+and project formats remain compatible. This is a userspace simulation.
+It does not supply Linux network namespaces or arbitrary guest programs.
+
+**Status.** Accepted for local Netlab. Evidence and negative controls
+belong in RESEARCH_LOG under NETLAB-SESSION. No new broker privileges.

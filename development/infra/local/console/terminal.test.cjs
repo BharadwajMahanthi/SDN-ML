@@ -40,6 +40,18 @@ test("addresses are applied to one host and commands resolve exclusively in the 
   ])
     assert.throws(() => send(h, "ip address " + bad));
   assert.deepEqual(send(h, "tcp 10.0.0.2 65535"), ["tcp", "h1", "h2", 65535]);
+  assert.deepEqual(send(h, "http h2 8000"), ["http", "h1", "h2", 8000]);
+  assert.throws(() => send(h, "http example.invalid 80"));
+  assert.throws(() => send(s, "http h2"));
+  assert.deepEqual(send(h, "web h2 h3.test"), [
+    "web",
+    "h1",
+    "h2",
+    undefined,
+    "h3.test",
+  ]);
+  assert.throws(() => send(h, "web h2 h1.test"));
+  assert.throws(() => send(h, "dns h2 not-here.invalid"));
   assert.throws(() => send(h, "udp h2 65536"));
   assert.throws(() => send(s, "tcp h2 25"));
   assert.throws(() => send(h, "ping h2; exit"));

@@ -1745,3 +1745,96 @@ unwritable by putting a directory at the file location. The child exited
 1 without a success report and released the port. Final four-directory
 runs 315 passed with OS-Ken, 285 passed + 30 skipped without, exit 0
 both. Final changed-file ruff check and git diff --check exited 0.
+
+### 2026-12-28 · NETLAB-SESSION
+
+Started on f9e56fc with only the owner's private PDF untracked. Confirmed
+that fabric.rs advances a virtual millisecond per step and that the web
+runner starts a fresh process. The earlier Replay advances a recorded
+list. Compared [Cisco simulation controls](https://tutorials.ptnetacad.net/help/default/mode_simulation.htm)
+and [Mininet architecture](https://mininet.org/overview/). The required
+test is an intervention while a real virtual exchange is suspended,
+followed by a second exchange retaining learned state. See ADR-071.
+
+On macOS arm64, the first cargo release build exited 101 (use after
+move in the tunnel path). Report the authenticated frame at decapsulation.
+Release then built and cargo test --locked -q passed 8 + 4 + 17 = 29.
+Clippy denied filter_map_bool_then (101), then passed with filter and map.
+From development/infra/local the console unittest discovery ran 42 tests,
+and node --test console/*.test.cjs ran 23, both exit 0.
+
+With --session --topo single,2 the commands start h1 ping h2, step,
+link h2 s1 down, step, step, resume, link h2 s1 up, h1 ping h2, quit
+gave ARP at 0 ms, switch ingress at 1, timeout at 2000 (two drops),
+then delivery at 2009 (2009 - 2000 = 9 virtual ms). Python campus(2)
+with a tunnel, pc-1-1 to pc-2-1, learned on VLAN 10, timed out with
+edge-1 to edge-2 down and succeeded in 19 ms on restoration. Observed
+four router neighbors and 4 × 3 = 12/12 directional replies.
+
+Browser, Star, h1 to h2. Disconnected Gi0/2 after Step, then Finish
+gave 2000 ms timeout. Reconnect, Send again and Fast Play gave 9 ms
+delivery. ARP filter showed 14/22 decisions but the inspector showed
+the hidden ICMP decision 22. This is a display consistency failure.
+Tables showed two MACs and selecting s1 opened the s1 prompt.
+
+Observed two failing JavaScript cases before adding the selection helper,
+then both passed. A link flap discarded unrelated learned ports. Scoped
+eviction to the affected endpoints. Added delay and rate commands and
+an HTTP/1.1 GET over smoltcp. The two-host CLI --service-port 8000 --run
+"h1 http h2" --run stats reported 27 virtual ms and eight emitted frames.
+campus(2).session(port=8000) across the tunnel reported 50 virtual ms
+and four neighbors. test_http_request_and_return_are_independent_frames
+cut the return cable at the server's response and got a failed exchange.
+First session unittest run failed one of ten cases with a BrokenPipeError
+on closing a buffered pipe after killing the child. Closed stdout first
+and handled the already-reaped reader. First HTTP boundary test used a
+nonexistent HTTPConnection context manager. Reused the request helper.
+Ruff identified import order and three dictionary constructors. Fixed.
+python3 -B -m unittest -q test_session test_console.BoundaryTests ran
+10 + 3 = 13 passing cases, exit 0. Rust workflows ran 20, exit 0.
+
+For DNS, cargo info simple-dns found MIT 0.13.1. docs.rs did not load
+through the research tool. Checked the downloaded public Packet,
+Question and ResourceRecord interfaces locally. Use only a DNS codec
+with virtual UDP endpoints. No OS resolver or Internet traffic.
+
+The first DNS codec test build exited 101. Question does not implement
+PartialEq. Compared the name, type, class and unicast preference. The
+wire fixture, truncated prefixes, mismatched ID, different name, absent
+mapping and NXDOMAIN tests then passed. The CLI with --topo single,3
+--run "h1 web h2 h3.test" --run stats reported h2 answering 10.0.0.3
+in 10 virtual ms and h3 serving HTTP in 1027. The Star browser run
+with a fourth host reproduced 10 + 1027 = 1037 virtual ms and 12 host
+frames. The packet viewer showed UDP to h2 port 53 and TCP to h3 port
+8080. A missing .test name produced NXDOMAIN without TCP. Cutting the
+DNS cable produced a timeout without an HTTP result.
+
+Browser, Three routers, Web, Step through. Selected r1 Gi0/7 to r2 Gi0/4
+and changed delay to 4 ms while paused. With Fast Play, the ARP filter
+kept the last ARP selection. DNS showed decision 48 and h2.test at
+10.0.2.2, 24 out of 120 decisions, and 38 + 58 = 96 virtual ms.
+Router r2 show arp displayed both 10.0.12.1 and 10.0.23.2. Width checks
+at 390, 771 and 1366 CSS pixels showed no page-wide overflow. The final
+capture-enabled run at default delay with Finish gave 26 + 43 = 69
+virtual ms and 10 frames at r2-r3. The button was disabled at zero.
+The download body was verified by the loopback test, not a browser save.
+
+The console README four-desk Python exercise yielded VLAN 20 learning,
+timeout, then DNS in 26 and HTTP in 1027 virtual ms, 14 captured frames
+in 1176 bytes, zero skipped and 4 × 3 = 12/12 ping replies. The CLI
+README schedule with --capture in a temporary directory exited 0 with
+1176 bytes. The capture tests also cover a quiet tap, no change to time
+or revision, prefix preservation, decoder round-trip and both limits.
+
+Final macOS arm64 local checks from development/infra/local, all exit 0.
+Rust cargo fmt --check, cargo clippy --locked --all-targets -- -D warnings,
+cargo build --release --locked and cargo test --locked -q (10 + 4 + 20 =
+34). Ruff format and check on the six changed Python files, Prettier on
+the seven edited JS/CSS/test assets, node --test --test-reporter=dot
+console/*.test.cjs (20 + 5 = 25), python3 -B -m unittest discover -s
+console -q (55). Python 3.12 pytest on the same console directory also
+reported 55 tests and 86 subtests. Fixed import order and a nested context
+manager found by Ruff. A gateway sed request was refused. Used
+repo_query lines for the README instead. No mutation, sustained load,
+packaging, privileged action, physical capture, Windows or Linux run
+in this task. These are virtual lab measurements only.

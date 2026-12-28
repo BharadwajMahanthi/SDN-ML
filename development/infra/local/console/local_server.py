@@ -7,6 +7,7 @@ from pathlib import Path
 
 from evidence import snapshot
 from lab_runner import TOPOLOGIES, demo, executable, experiment
+from lab_session import SessionError, Sessions
 from network_view import network_snapshot, observe_adapter
 from packets import MAX_CAPTURE, dissect
 from topology_source import build_network
@@ -21,6 +22,8 @@ ASSETS = {
     "/packets.css": ("packets.css", "text/css"),
     "/terminal.js": ("terminal.js", "text/javascript"),
     "/studio.js": ("studio.js", "text/javascript"),
+    "/simulation.js": ("simulation.js", "text/javascript"),
+    "/simulation.css": ("simulation.css", "text/css"),
     "/network.js": ("network.js", "text/javascript"),
     "/review.js": ("review.js", "text/javascript"),
     "/studio.css": ("studio.css", "text/css"),
@@ -38,6 +41,17 @@ def server(
     transport: bool = False,
 ) -> HTTPServer:
     review = ResponseReview() if enable_lab else None
+    sessions = Sessions()
+
+    class ConsoleServer(HTTPServer):
+        def service_actions(self):
+            sessions.expire()
+
+        def server_close(self):
+            try:
+                sessions.close()
+            finally:
+                super().server_close()
 
     class Handler(BaseHTTPRequestHandler):
         timeout = 3
@@ -140,7 +154,12 @@ def server(
                 return self.reply(200, json.dumps(result).encode(), "application/json")
             if not enable_lab:
                 return self.reply(403)
-            if self.path in ("/api/experiment", "/api/inspect", "/api/build"):
+            if self.path in (
+                "/api/experiment",
+                "/api/inspect",
+                "/api/build",
+                "/api/session",
+            ):
                 inspect = self.path == "/api/inspect"
                 lengths = self.headers.get_all("Content-Length", [])
                 limit = MAX_CAPTURE if inspect else 16384
@@ -173,6 +192,15 @@ def server(
                             200, json.dumps(decoded).encode(), "application/json"
                         )
                     spec = json.loads(raw.decode("utf-8"))
+                    if self.path == "/api/session":
+                        try:
+                            state = sessions.dispatch(spec)
+                        except SessionError as exc:
+                            print("Netlab session unavailable", flush=True)
+                            state = {"error": str(exc)}
+                        return self.reply(
+                            200, json.dumps(state).encode(), "application/json"
+                        )
                     if self.path == "/api/build":
                         if type(spec) is not dict or spec.keys() != {"source"}:
                             return self.reply(400)
@@ -206,7 +234,7 @@ def server(
             self.reply(200, json.dumps(result).encode(), "application/json")
 
     # One request at a time also limits the number of concurrent lab processes.
-    return HTTPServer(("127.0.0.1", port), Handler)
+    return ConsoleServer(("127.0.0.1", port), Handler)
 
 
 def serve(

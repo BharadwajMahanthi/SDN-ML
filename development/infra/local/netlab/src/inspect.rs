@@ -9,10 +9,10 @@ use pcap_file::{
 use serde_json::{Value, json};
 use std::{fmt::Write, io::Read, time::Duration};
 
-const LIMIT: usize = 2 * 1024 * 1024;
-const MAX_FRAMES: usize = 4096;
+pub(crate) const LIMIT: usize = 2 * 1024 * 1024;
+pub(crate) const MAX_FRAMES: usize = 4096;
 
-fn describe(link: DataLink, data: &[u8]) -> Value {
+fn describe(link: DataLink, data: &[u8], lab: bool) -> Value {
     let mut frame = json!({"src":"","dst":"","protocol":"Unknown","sport":"","dport":"","layers":format!("{link:?}")});
     let sliced = match link {
         DataLink::ETHERNET => SlicedPacket::from_ethernet(data),
@@ -58,8 +58,53 @@ fn describe(link: DataLink, data: &[u8]) -> Value {
         }
     }
     let ports = match &p.transport {
-        Some(TransportSlice::Tcp(t)) => Some(("TCP", t.source_port(), t.destination_port())),
-        Some(TransportSlice::Udp(t)) => Some(("UDP", t.source_port(), t.destination_port())),
+        Some(TransportSlice::Tcp(t)) => {
+            let flags = [
+                (t.syn(), "SYN"),
+                (t.ack(), "ACK"),
+                (t.fin(), "FIN"),
+                (t.rst(), "RST"),
+                (t.psh(), "PSH"),
+                (t.urg(), "URG"),
+                (t.ece(), "ECE"),
+                (t.cwr(), "CWR"),
+                (t.ns(), "NS"),
+            ];
+            frame["flags"] = json!(
+                flags
+                    .iter()
+                    .filter(|(on, _)| *on)
+                    .map(|(_, name)| *name)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            );
+            frame["sequence"] = json!(t.sequence_number());
+            if t.ack() {
+                frame["ack"] = json!(t.acknowledgment_number());
+            }
+            frame["payload_size"] = json!(t.payload().len());
+            if lab
+                && (t.payload().starts_with(b"GET / HTTP/")
+                    || t.payload().starts_with(b"HTTP/1.1 "))
+                && let Ok(text) = std::str::from_utf8(t.payload())
+            {
+                frame["message"] = json!(text);
+            }
+            Some(("TCP", t.source_port(), t.destination_port()))
+        }
+        Some(TransportSlice::Udp(t)) => {
+            frame["payload_size"] = json!(t.payload().len());
+            if lab
+                && (t.source_port() == crate::dns::PORT || t.destination_port() == crate::dns::PORT)
+                && let Some(summary) = crate::dns::summary(t.payload())
+            {
+                frame["message"] = json!(summary);
+                layers.push("UDP".into());
+                Some(("DNS", t.source_port(), t.destination_port()))
+            } else {
+                Some(("UDP", t.source_port(), t.destination_port()))
+            }
+        }
         Some(TransportSlice::Icmpv4(_)) => {
             layers.push("ICMP".into());
             None
@@ -85,6 +130,20 @@ fn describe(link: DataLink, data: &[u8]) -> Value {
     frame
 }
 
+pub fn session_packet(data: &[u8]) -> Result<Value> {
+    packet(DataLink::ETHERNET, data, true)
+}
+fn packet(link: DataLink, data: &[u8], lab: bool) -> Result<Value> {
+    let mut f = describe(link, data, lab);
+    let mut hex = String::with_capacity(data.len() * 2);
+    for byte in data {
+        write!(hex, "{byte:02x}")?;
+    }
+    f["size"] = json!(data.len());
+    f["hex"] = json!(hex);
+    Ok(f)
+}
+
 pub fn decode(source: impl Read) -> Result<Value> {
     let mut bytes = Vec::new();
     source.take((LIMIT + 1) as u64).read_to_end(&mut bytes)?;
@@ -94,18 +153,12 @@ pub fn decode(source: impl Read) -> Result<Value> {
     let mut append = |link: DataLink, time: Duration, length: u32, data: &[u8]| -> Result<()> {
         ensure!(frames.len() < MAX_FRAMES, "capture exceeds 4096 frames");
         ensure!(data.len() <= length as usize, "invalid original length");
-        let mut f = describe(link, data);
-        let mut hex = String::with_capacity(data.len() * 2);
-        for byte in data {
-            write!(hex, "{byte:02x}")?;
-        }
+        let mut f = packet(link, data, false)?;
         let nanos = time.as_nanos() as i128;
         let offset = nanos - *first.get_or_insert(nanos);
         f["time"] = json!(offset as f64 / 1e9);
         f["no"] = json!(frames.len() + 1);
-        f["size"] = json!(data.len());
         f["wire"] = json!(length);
-        f["hex"] = json!(hex);
         frames.push(f);
         Ok(())
     };

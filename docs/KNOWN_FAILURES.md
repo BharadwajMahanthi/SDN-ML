@@ -4259,3 +4259,26 @@ report includes adapter counters.
 VERIFIED for local startup, timer delivery, report consistency, termination
 and port release in adapter/test_controller_process.py with --loopback.
 The test has no switch connected. Earlier OS-Ken versions are NOT_RUN.
+
+### KF-154 — topology changes invalidated unrelated forwarding state
+
+A cable down cleared every MAC entry. The session now removes entries
+learned on the affected ports. Arrivals due on the same tick remain
+visible to a link cut until individually consumed. VERIFIED in the
+userspace engine by test_session.py for port-scoped eviction, same-tick
+queue removal, interruption and recovery.
+
+### KF-155 — event filtering left a hidden packet selected
+
+The ARP-only browser view showed the ICMP packet for decision 22.
+Selection now follows the visible subset, including when a filter has
+no retained matches. VERIFIED by simulation.test.cjs and by changing
+filters during a live three-router lab exchange.
+
+### KF-156 — cleanup retried a write after the lab child exited
+
+An unexpected process exit caused BrokenPipeError on flush and again
+on close, leaving stdout open. Reap the child and close stdout before
+disposing of the already-broken input stream. VERIFIED on macOS by
+test_concurrent_steps_serialize_and_child_exit_is_final. Idle expiry,
+explicit close and an over-budget response are separate test cases.

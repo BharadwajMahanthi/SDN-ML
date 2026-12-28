@@ -1,5 +1,6 @@
 """Local console contracts. Test copies of recordings are never written back."""
 
+import base64
 import json
 import tempfile
 import threading
@@ -7,7 +8,9 @@ import unittest
 from http.client import HTTPConnection
 from pathlib import Path
 
+from build_campus import campus
 from evidence import agent_tail, run_view, snapshot
+from lab_runner import executable
 from local_server import server
 
 ROOT = next(
@@ -138,18 +141,20 @@ class BoundaryTests(unittest.TestCase):
         self.addCleanup(self.http.server_close)
         self.addCleanup(self.http.shutdown)
 
-    def request(self, path, method="GET", **headers):
+    def request(self, path, method="GET", body=None, **headers):
         client = HTTPConnection("127.0.0.1", self.http.server_port, timeout=3)
         self.addCleanup(client.close)
-        client.request(method, path, headers=headers)
+        client.request(method, path, body=body, headers=headers)
         res = client.getresponse()
-        res.read()
+        if body is None:
+            res.read()
         return res
 
     def test_same_origin_and_no_arbitrary_files(self):
         self.start()
         url = "/api/overview"
         headers = {"X-Annulon": "console"}
+        self.assertEqual(self.request("/api/session", "POST", **headers).status, 403)
         self.assertEqual(self.request(url).status, 403)
         for key, value in (
             ("Host", "example.invalid"),
@@ -169,6 +174,7 @@ class BoundaryTests(unittest.TestCase):
     def test_opt_in_still_requires_same_origin_and_known_preset(self):
         self.start(enabled=True)
         headers = {"X-Annulon": "console", "Origin": "https://example.invalid"}
+        self.assertEqual(self.request("/api/session", "POST", **headers).status, 403)
         self.assertEqual(
             self.request("/api/demo/linear,4", "POST", **headers).status, 403
         )
@@ -176,3 +182,47 @@ class BoundaryTests(unittest.TestCase):
         self.assertEqual(
             self.request("/api/demo/linear,33", "POST", **headers).status, 404
         )
+
+    @unittest.skipUnless(executable(), "Requires the local release binary")
+    def test_step_over_loopback_and_refuse_duplicates(self):
+        self.start(enabled=True)
+
+        def post(data, status=200):
+            headers = {
+                "X-Annulon": "console",
+                "Content-Type": "application/json",
+                "Origin": f"http://127.0.0.1:{self.http.server_port}",
+            }
+            res = self.request("/api/session", "POST", json.dumps(data), **headers)
+            self.assertEqual(res.status, status)
+            payload = res.read()
+            return json.loads(payload) if status == 200 else None
+
+        opened = post({"action": "open", "design": campus(1)._spec(capture=True)})
+        base = {
+            "session": opened["session"],
+            "revision": 0,
+            "action": "start",
+            "fields": {"mode": "ping", "source": "h1", "destination": "h2"},
+        }
+        for fields in (
+            {"self": ""},
+            {"operation": "quit"},
+            {"command": "stats"},
+            dict(base["fields"], mode="demo"),
+        ):
+            post(dict(base, fields=fields), 400)
+        self.assertEqual(post(base)["phase"], "paused")
+        self.assertIn("error", post(base))
+        done = post(dict(base, revision=1, fields={}, action="resume"))
+        self.assertTrue(done["delivered"])
+        close = dict(base, revision=2, fields={}, action="close")
+        data = post(dict(close, action="pcap"))
+        self.assertEqual(data["revision"], 2)
+        self.assertGreater(data["recording"]["frames"], 0)
+        self.assertEqual(
+            len(base64.b64decode(data["capture"], validate=True)),
+            data["recording"]["bytes"],
+        )
+        self.assertEqual(post(close)["phase"], "closed")
+        self.assertIn("error", post(close))

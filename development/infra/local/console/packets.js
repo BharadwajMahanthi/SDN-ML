@@ -1,5 +1,29 @@
 "use strict";
 // Shared by the Netlab results pane and the self-contained offline report.
+function packetHex(p, width) {
+  const hex = p.hex.match(/../g) || [],
+    lines = [];
+  // Keep offset, hexadecimal bytes and printable data on the same line.
+  const groupSize = width < 378 ? 4 : width < 605 ? 8 : 16;
+  for (let k = 0; k < hex.length; k += groupSize) {
+    const group = hex.slice(k, k + groupSize);
+    const ascii = group
+      .map((b) => {
+        const n = parseInt(b, 16);
+        return n >= 32 && n < 127 ? String.fromCharCode(n) : ".";
+      })
+      .join("");
+    lines.push(
+      k.toString(16).padStart(5, "0") +
+        "   " +
+        group.join(" ").padEnd(groupSize * 3) +
+        "  " +
+        ascii,
+    );
+  }
+  return lines.join("\n");
+}
+
 function packetPanel(root, decode) {
   const escape = (s) =>
     String(s).replace(
@@ -42,29 +66,8 @@ function packetPanel(root, decode) {
     row.classList.add("picked");
     row.tabIndex = 0;
     row.setAttribute("aria-current", "true");
-    const hex = p.hex.match(/../g) || [],
-      lines = [];
-    // Keep offset, hexadecimal bytes and printable data on the same line.
-    const groupSize =
-      root.clientWidth < 378 ? 4 : root.clientWidth < 605 ? 8 : 16;
-    for (let k = 0; k < hex.length; k += groupSize) {
-      const group = hex.slice(k, k + groupSize);
-      const ascii = group
-        .map((b) => {
-          const n = parseInt(b, 16);
-          return n >= 32 && n < 127 ? String.fromCharCode(n) : ".";
-        })
-        .join("");
-      lines.push(
-        k.toString(16).padStart(5, "0") +
-          "   " +
-          group.join(" ").padEnd(groupSize * 3) +
-          "  " +
-          ascii,
-      );
-    }
     find(".frame").innerHTML =
-      `<div class="packethead"><b>Frame ${p.no}</b><span>${p.size} captured / ${p.wire} on wire · bytes</span></div><div class="layers">${escape(p.layers.split(":").join("  ›  ") + (p.ttl != null ? "  ·  TTL " + p.ttl : ""))}</div><pre>${escape(lines.join("\n"))}</pre>`;
+      `<div class="packethead"><b>Frame ${p.no}</b><span>${p.size} captured / ${p.wire} on wire · bytes</span></div><div class="layers">${escape(p.layers.split(":").join("  ›  ") + (p.ttl != null ? "  ·  TTL " + p.ttl : ""))}</div><pre>${escape(packetHex(p, root.clientWidth))}</pre>`;
   };
   const filter = () => {
     const q = find("input").value.toLowerCase().trim();

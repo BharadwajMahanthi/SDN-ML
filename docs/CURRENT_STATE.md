@@ -2452,5 +2452,20 @@ OVS installation. Keep containment disabled for this evidence check.
 
 [Netlab comparison](NETLAB_BLUEPRINT_REVIEW.md) records measured
 two-host and two-router cases against the supplied eight-phase plan.
-Replay currently runs after an experiment ends. The next lab milestone
-is to retain one running session and pause at an actual forwarding decision.
+The original replay remains available after Run once.
+
+## Netlab sessions and application traffic · 28 December 2026
+
+VERIFIED on macOS arm64 inside the native userspace lab. Step through,
+Network.session and the Rust --session protocol stop at forwarding
+decisions. A link cut during a pause prevented delivery. Reconnection
+allowed another exchange in the same process. Live delay and rate controls,
+MAC and router neighbor inspection, DNS A records, HTTP GET and bounded
+PCAP snapshots use the same datapath. See ADR-071, KF-154 through KF-156,
+NETLAB-SESSION in RESEARCH_LOG and the console README.
+
+Scope is one traffic command at a time. The browser can inspect device
+state during a run. Edit saved settings in Design. No host networking or
+broker authority is added. Windows and Linux execution for this revision
+are NOT_RUN. Next lab task is DHCP lease acquisition, expiry and recovery
+under a server outage. Existing controller work is independent.

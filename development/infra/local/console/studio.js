@@ -35,9 +35,28 @@ const studioView = ((nodeConsole) => {
     ping: "Ping · ICMP",
     udp: "UDP datagram",
     tcp: "TCP · 64 KiB",
+    http: "HTTP · GET /",
+    dns: "DNS · A record",
+    web: "Web · DNS then HTTP",
     pingall: "Ping every pair",
     demo: "Outage & recovery",
   };
+  const usesDns = (mode) => mode === "dns" || mode === "web";
+  function records(graph, mode, source, destination, current) {
+    const entries = { "": destination + ".test (DNS server)" };
+    for (const { id, name } of graph.nodes) {
+      if (
+        !id.startsWith("h") ||
+        (mode === "web" && id === source) ||
+        (id === destination && current !== id + ".test")
+      )
+        continue;
+      const record = id + ".test";
+      entries[record] = name ? record + " · " + name : record;
+    }
+    if (current && !(current in entries)) entries[current] = current;
+    return entries;
+  }
   const presets = {
     routers: "Two routers",
     backbone: "Three routers",
@@ -248,6 +267,7 @@ const studioView = ((nodeConsole) => {
     }
     return graph;
   }
+  let simulation;
   let choice = "empty",
     graph = preset(choice),
     pane = "traffic",
@@ -267,6 +287,7 @@ const studioView = ((nodeConsole) => {
     src = "h1",
     dst = "h2",
     port = 8080,
+    query = "",
     capture = true,
     tap = "",
     history = { past: [], future: [] },
@@ -540,7 +561,7 @@ const studioView = ((nodeConsole) => {
     }
   }
   function counters(e) {
-    return result?.metrics?.links.find(
+    return (simulation?.metrics ?? result?.metrics)?.links.find(
       (r) => touches(r, e.a) && touches(r, e.b),
     );
   }
@@ -654,7 +675,7 @@ const studioView = ((nodeConsole) => {
     return null;
   }
   function cable(e, used) {
-    const up = nodeConsole.enabled(e),
+    const up = simulation ? counters(e)?.up : nodeConsole.enabled(e),
       a = node(e.a),
       b = node(e.b),
       count = counters(e);
@@ -770,11 +791,14 @@ const studioView = ((nodeConsole) => {
         .join("")}</select></label>`;
     const options = Object.fromEntries(sources.map((h) => [h, h]));
     const ready = data.lab.enabled && data.lab.installed;
-    return `<div class="test-fields">${select("Experiment", "mode", modes, mode)}${mode === "pingall" ? "" : `<div class="pair route${mode === "ping" && sources.some((id) => id.startsWith("r")) ? " routed" : ""}">${select("From", "src", options, src, fixed)}${ico("arrow", 14)}${select("To", "dst", Object.fromEntries(destinations), dst, fixed)}</div>`}
- ${["tcp", "udp", "demo"].includes(mode) ? `<label class="port">Destination port<input id="service" type="number" min="1" max="65535" value="${port}"></label>` : ""}
+    if (mode === "web" && query === src + ".test") query = "";
+    return `<div class="test-fields">${select("Experiment", "mode", modes, mode)}${mode === "pingall" ? "" : `<div class="pair route${mode === "ping" && sources.some((id) => id.startsWith("r")) ? " routed" : ""}">${select("From", "src", options, src, fixed)}${ico("arrow", 14)}${select(usesDns(mode) ? "DNS server" : "To", "dst", Object.fromEntries(destinations), dst, fixed)}</div>`}
+ ${usesDns(mode) ? select("Query name", "query", records(graph, mode, src, dst, query), query) : ""}
+ ${["tcp", "udp", "http", "web", "demo"].includes(mode) ? `<label class="port">${mode === "web" ? "HTTP" : "Destination"} port<input id="service" type="number" min="1" max="65535" value="${port}"></label>` : ""}
  </div><div class="capture-options"><label class="checkline"><input type="checkbox" id="capture" ${capture ? "checked" : ""}> Capture frames</label>
  ${capture ? select("Capture point", "tap", { ...(hostCapture && { "": "Host transmissions" }), ...Object.fromEntries(graph.links.map((e) => [key(e), "Link " + key(e)])) }, tap) : ""}
- </div><button class="primary launch" id="run" data-do="run" ${!ready || sources.length < 2 ? "disabled" : ""}>${ico("play")} ${busy ? "Running…" : "Run experiment"}</button>
+ </div><div class="launch-pair"><button class="primary launch" id="run" data-do="run" ${!ready || sources.length < 2 ? "disabled" : ""}>${ico("play")} ${busy ? "Running…" : "Run once"}</button>
+ <button data-do="simulate" ${!ready || sources.length < 2 || mode === "demo" ? "disabled" : ""}>Step through</button></div>
  ${ready ? "" : `<p>${data.lab.installed ? "Start with --enable-lab to run traffic." : "Build the Netlab release and use a regular account."}</p>`}`;
   }
   function output() {
@@ -783,6 +807,93 @@ const studioView = ((nodeConsole) => {
       ${m?.elapsed_ms != null ? `<p>${m.links.reduce((sum, l) => sum + l.dropped, 0)} link drops</p>` : ""}
       <pre>${esc(result.output)}</pre>${result.capture_error ? `<p>${esc(result.capture_error)}</p>` : ""}</section>`;
   }
+  function designSpec(withCapture) {
+    return {
+      nodes: graph.nodes.map((n) => n.id),
+      links: graph.links.map((e) => ({
+        a: e.a,
+        b: e.b,
+        ports: e.ports,
+        rate: e.rate,
+        delay: e.delay,
+        up: nodeConsole.enabled(e),
+        tunnel: e.tunnel,
+      })),
+      capture: withCapture,
+      network: nodeConsole.network(graph, withCapture && tap ? tap : null),
+      port,
+      addresses: Object.fromEntries(
+        hosts().map((id) => [id, nodeConsole.address(node(id))]),
+      ),
+    };
+  }
+  function trafficSpec() {
+    return {
+      mode,
+      source: src,
+      destination: dst,
+      ...(usesDns(mode) && query ? { query } : {}),
+    };
+  }
+  function downloadPcap(encoded) {
+    download(
+      "annulon-lab.pcap",
+      new Blob([Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))], {
+        type: "application/vnd.tcpdump.pcap",
+      }),
+    );
+  }
+  async function simulate() {
+    cancelTool();
+    resetRun();
+    focus = "";
+    expanded = false;
+    busy = true;
+    show();
+    try {
+      const design = designSpec(capture);
+      const initial = await request("/api/session", "POST", {
+        action: "open",
+        design,
+      });
+      if (initial.error) throw Error(initial.error);
+      simulation = createSimulation({
+        initial,
+        graph,
+        port,
+        diagram,
+        draw,
+        highlightDecision,
+        reasons,
+        actions,
+        option,
+        modes,
+        endpointsFor,
+        endpoints,
+        labIcon,
+        traffic: trafficSpec(),
+        downloadPcap,
+        usesDns,
+        records,
+        exit() {
+          simulation = undefined;
+          if (page() === "lab") show();
+        },
+      });
+    } catch (error) {
+      feedback =
+        error.message === "Request failed"
+          ? "Check the cabling, addresses and native build."
+          : error.message;
+    } finally {
+      busy = false;
+    }
+    if (page() === "lab") {
+      show();
+      if (simulation) await simulation.start();
+    }
+  }
+
   async function run(terminalId) {
     if (busy) return;
     const error =
@@ -804,25 +915,8 @@ const studioView = ((nodeConsole) => {
     show();
     try {
       result = await request("/api/experiment", "POST", {
-        nodes: graph.nodes.map((n) => n.id),
-        links: graph.links.map((e) => ({
-          a: e.a,
-          b: e.b,
-          ports: e.ports,
-          rate: e.rate,
-          delay: e.delay,
-          up: nodeConsole.enabled(e),
-          tunnel: e.tunnel,
-        })),
-        mode,
-        source: src,
-        destination: dst,
-        capture,
-        network: nodeConsole.network(graph, capture && tap ? tap : null),
-        port,
-        addresses: Object.fromEntries(
-          hosts().map((id) => [id, nodeConsole.address(node(id))]),
-        ),
+        ...designSpec(capture),
+        ...trafficSpec(),
       });
     } catch {
       result = {
@@ -921,6 +1015,8 @@ const studioView = ((nodeConsole) => {
         return change(() => {
           selected().up = !selected().up;
         }, focus);
+      case "simulate":
+        return simulate();
       case "run":
         cancelTool();
         return run();
@@ -946,14 +1042,7 @@ const studioView = ((nodeConsole) => {
       case "open":
         return $("#loadfile").click();
       case "pcap":
-        if (result?.capture)
-          download(
-            "annulon-lab.pcap",
-            new Blob(
-              [Uint8Array.from(atob(result.capture), (c) => c.charCodeAt(0))],
-              { type: "application/vnd.tcpdump.pcap" },
-            ),
-          );
+        if (result?.capture) downloadPcap(result.capture);
         return;
     }
     show();
@@ -1111,7 +1200,8 @@ const studioView = ((nodeConsole) => {
         graph,
         metrics: result?.metrics,
         edit: (fn) => change(fn, n.id),
-        traffic: (kind, a, b, p) => {
+        traffic: (kind, a, b, p, name) => {
+          query = name || "";
           mode = kind;
           src = a;
           dst = b;
@@ -1130,6 +1220,7 @@ const studioView = ((nodeConsole) => {
   }
   // Replay is local to one completed experiment. The timer never runs the network.
   function stop() {
+    simulation?.pause();
     clearInterval(replayTimer);
     replayTimer = undefined;
     resize?.disconnect();
@@ -1417,7 +1508,7 @@ for floor in range(1, 3):
           .join("")}</div>
         ${statusBar()}
         <div class="dockbody">
-        <div class="traffic" ${pane === "traffic" ? "" : "hidden"}>${trafficForm()}<small>Isolated Ethernet · Each run starts fresh.</small></div>
+        <div class="traffic" ${pane === "traffic" ? "" : "hidden"}>${trafficForm()}<small>${mode === "demo" ? "Outage & recovery starts a fresh experiment." : "Step through keeps the lab and selected capture point active between tests."}</small></div>
         ${pane === "traffic" && graph.nodes.length ? `<div class="overview-list">${inventory()}</div>` : ""}
         ${pane === "inspect" ? `<div class="inspector">${inspector()}</div>` : ""}
         ${pane === "events" ? '<section id="replay"></section>' : ""}
@@ -1463,6 +1554,12 @@ for floor in range(1, 3):
   }
   function show() {
     stop();
+    if (simulation) {
+      simulation.mount(view);
+      mountDiagram($(".mapscroll"));
+      simulation.highlight();
+      return;
+    }
     if (pane !== "inspect" || joining || !node(focus)) expanded = false;
     const prev = $(".mapscroll");
     const position = prev &&
@@ -1541,6 +1638,12 @@ for floor in range(1, 3):
     };
   }
   function bindTraffic() {
+    if ($("#query"))
+      $("#query").onchange = (e) => {
+        query = e.target.value;
+        resetRun();
+        show();
+      };
     $("#mode").onchange = (e) => {
       mode = e.target.value;
       resetRun();
@@ -1654,6 +1757,7 @@ for floor in range(1, 3):
       compact = next;
       moreCompact = small;
       svg.innerHTML = draw();
+      if (simulation) simulation.highlight();
       if (resized && pane === "events")
         highlightDecision(result.metrics.events[decision]);
     };
@@ -1662,7 +1766,7 @@ for floor in range(1, 3):
       resize = new ResizeObserver(adapt);
       resize.observe(map);
     }
-    gestures(svg);
+    if (!simulation) gestures(svg);
   }
   if (typeof module !== "undefined")
     module.exports = {

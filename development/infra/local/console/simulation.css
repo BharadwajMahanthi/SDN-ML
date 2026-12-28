@@ -1,0 +1,335 @@
+.launch-pair,
+.sim-pair,
+.sim-bar,
+.sim-controls,
+.sim-line,
+.sim-detail form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.launch-pair button {
+  flex: 1;
+  padding-inline: 5px;
+}
+.simulator {
+  grid-template-columns: minmax(0, 1fr) clamp(340px, 28vw, 415px);
+  grid-template-rows: auto minmax(0, 1fr) clamp(165px, 24dvh, 268px);
+}
+.simulator .sim-bar {
+  grid-column: 1/-1;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 10px 15px;
+  border-bottom: 1px solid var(--line);
+  background: var(--nav);
+}
+.simulator button,
+.simulator select,
+.simulator input {
+  font-size: 12px;
+  min-height: 32px;
+  padding: 6px 10px;
+}
+.sim-bar strong {
+  letter-spacing: -0.02em;
+}
+.sim-state {
+  font-size: 12px;
+  color: var(--aqua);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.sim-state:before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.sim-state[data-tone="bad"],
+.sim-warning,
+.sim-wire .disrupt {
+  color: #ffac98;
+}
+.sim-state[data-tone="wait"] {
+  color: #ffd294;
+}
+.sim-time {
+  font: 13px var(--mono);
+  min-width: 72px;
+}
+.sim-controls {
+  margin-left: auto;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sim-controls button {
+  min-width: 74px;
+}
+.sim-dock {
+  grid-column: 2;
+  grid-row: 2/4;
+  overflow: auto;
+}
+.sim-route,
+.sim-wire {
+  padding: 14px;
+  display: grid;
+  gap: 9px;
+  grid-template-columns: minmax(0, 1fr);
+  border-bottom: 1px solid var(--line);
+}
+.sim-line {
+  justify-content: space-between;
+}
+.sim-pair select,
+.sim-line select,
+.sim-detail input {
+  min-width: 0;
+  flex: 1;
+  width: 0;
+}
+.sim-pair[hidden],
+#sim-query[hidden],
+.simulator button[hidden] {
+  display: none;
+}
+.sim-line button {
+  flex: none;
+}
+.sim-wire summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 12px;
+}
+#sim-shape {
+  margin: 9px 0 5px;
+}
+#sim-value {
+  width: 76px;
+  min-width: 0;
+}
+.sim-result,
+.sim-eyebrow,
+.sim-line small,
+.sim-detail p,
+.sim-detail small {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.sim-result.sim-warning,
+.sim-detail .sim-warning {
+  color: #ffad96;
+}
+.sim-result {
+  white-space: pre-wrap;
+  font-family: var(--mono);
+}
+.sim-message {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: 12px/1.5 var(--mono);
+  color: var(--aqua);
+}
+.simulator h3 {
+  font-size: 14px;
+  letter-spacing: 0;
+  line-height: 1.45;
+}
+.sim-dock .paneltabs button {
+  text-transform: capitalize;
+  min-height: 38px;
+}
+.sim-detail {
+  padding: 15px;
+  min-height: 164px;
+  overflow: auto;
+  flex: 1;
+}
+.sim-detail > * + * {
+  margin-top: 10px;
+}
+.sim-detail .sim-eyebrow {
+  color: var(--aqua);
+  font-family: var(--mono);
+}
+.sim-detail .sim-path {
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.sim-detail dl {
+  display: grid;
+  gap: 6px;
+  grid-template-columns: auto minmax(0, 1fr);
+  font-size: 12px;
+}
+.sim-detail dt {
+  color: var(--muted);
+}
+.sim-detail dd {
+  margin: 0;
+  font-family: var(--mono);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.sim-detail pre {
+  padding: 10px;
+  background: var(--bg);
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  font: 12px/1.6 var(--mono);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sim-detail .sim-hex {
+  font-size: 11px;
+  white-space: pre;
+  max-height: 300px;
+}
+.sim-detail .sim-line {
+  justify-content: start;
+  border-bottom: 1px solid var(--line);
+  padding: 3px 0 7px;
+  gap: 20px;
+  font: 12px var(--mono);
+}
+.sim-detail .sim-line small {
+  display: block;
+}
+.sim-detail form {
+  font: 12px var(--mono);
+  color: var(--aqua);
+}
+.sim-detail label select {
+  width: 100%;
+}
+#sim-history {
+  max-height: 22vh;
+}
+.sim-timeline {
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+.sim-timeline > .sim-line {
+  flex-wrap: wrap;
+  padding: 7px 14px;
+  justify-content: start;
+  border-bottom: 1px solid var(--line);
+}
+.sim-timeline [data-sim="pcap"] {
+  font-size: 12px;
+  padding-inline: 8px;
+}
+.sim-timeline .sim-line select {
+  margin-left: auto;
+  max-width: 136px;
+}
+.sim-list {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.sim-list > small {
+  display: block;
+  padding: 14px;
+}
+.sim-list button {
+  display: grid;
+  grid-template-columns: 9% 16% 18% 24% 1fr;
+  width: 100%;
+  font: 12px var(--mono);
+  text-align: left;
+  justify-content: start;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  color: var(--muted);
+  border-left: 3px solid transparent;
+  padding: 7px 11px;
+  gap: 0;
+}
+.sim-list button b {
+  color: var(--aqua);
+  font-weight: 500;
+}
+.sim-list button span:last-child {
+  color: var(--text);
+}
+.sim-list button:is(:hover, :focus-visible) {
+  background: var(--raised);
+}
+.sim-list button[aria-pressed="true"] {
+  background: #1b3250;
+  color: #c5dcff;
+  border-left-color: var(--accent);
+}
+.sim-list button > * {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.simulator #design [data-pick] {
+  cursor: pointer;
+}
+@media (max-width: 1000px) {
+  .desk.simulator {
+    grid-template-columns: minmax(0, 1fr);
+    height: auto;
+    grid-template-rows: auto minmax(265px, 40dvh) auto 215px;
+  }
+  .sim-dock {
+    grid-column: 1;
+    grid-row: 3;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto auto;
+    overscroll-behavior: auto;
+  }
+  .sim-route,
+  .sim-wire {
+    align-content: center;
+  }
+  .sim-dock .paneltabs,
+  .sim-detail {
+    grid-column: 1/-1;
+  }
+  .sim-detail {
+    max-height: 265px;
+  }
+  .sim-list button {
+    font-size: 11px;
+  }
+  .sim-controls {
+    margin-left: 0;
+  }
+}
+@media (max-width: 620px) {
+  .sim-dock {
+    display: flex;
+  }
+  .simulator .sim-bar {
+    gap: 8px;
+    padding: 8px;
+  }
+  .sim-controls button {
+    min-width: 0;
+    padding: 6px 9px;
+  }
+  .sim-route,
+  .sim-wire {
+    padding: 10px;
+  }
+  .sim-timeline .sim-line select {
+    max-width: 104px;
+  }
+}

@@ -1,6 +1,7 @@
 use std::{
+    io::Write,
     path::Path,
-    process::{Command, Output},
+    process::{Command, Output, Stdio},
 };
 
 fn run(dir: &Path, args: &[&str]) -> Output {
@@ -14,6 +15,82 @@ fn run(dir: &Path, args: &[&str]) -> Output {
 fn output(result: Output) -> String {
     assert!(result.status.success(), "{result:?}");
     String::from_utf8(result.stdout).unwrap()
+}
+
+fn session(script: &str) -> Output {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_annulon-netlab"))
+        .args(["--session", "--topo", "single,2"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(script.as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+#[test]
+fn paused_session_changes_the_exchange_in_progress() {
+    let text = output(session(
+        "start h1 ping h2\nstatus\nstep\nlink h2 s1 down\nstep\nstep\nresume\nlink h2 s1 up\nh1 ping h2\nquit\n",
+    ));
+    let states: Vec<serde_json::Value> = text
+        .lines()
+        .filter_map(|s| s.strip_prefix("@session "))
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect();
+    assert_eq!(states.len(), 10);
+    assert_eq!(states[0]["phase"], "ready");
+    assert_eq!(states[1], states[2]);
+    assert_eq!(states[1]["event"]["packet"]["protocol"], "ARP");
+    let path: Vec<_> = [1, 3, 5, 6]
+        .map(|i| &states[i]["event"])
+        .iter()
+        .map(|e| (e["time"].as_u64().unwrap(), e["reason"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        path,
+        [(0, "sent"), (1, "ingress"), (1, "flood"), (1, "link-down")]
+    );
+    assert_eq!(states[3], states[4]);
+    assert_eq!(states[7]["delivered"], false);
+    assert_eq!(states[9]["delivered"], true);
+    assert!(text.contains("timeout  2000 virtual ms"));
+    assert!(text.contains("delivered  9 virtual ms"));
+}
+
+#[test]
+fn a_paused_exchange_exits_on_eof_and_rejects_nested_or_invalid_commands() {
+    for stop in ["", "quit\n"] {
+        assert!(
+            session(&format!("start h1 ping h2\n{stop}"))
+                .status
+                .success()
+        );
+    }
+    for line in [
+        "step",
+        "advance 0",
+        "advance 60001",
+        "start stats",
+        "start h1 ping h2\nadvance 1",
+        "start h1 tcp h2\nstart h2 udp h1",
+        &"x".repeat(1025),
+    ] {
+        assert!(!session(&format!("{line}\n")).status.success(), "{line}");
+    }
+}
+
+#[test]
+fn http_needs_a_reply_and_the_client_must_receive_it() {
+    let text = output(session("h1 http h2\nlink s1 h2 down\nh1 http h2\n"));
+    assert_eq!(text.matches("HTTP GET / 200 OK  delivered").count(), 1);
+    assert_eq!(text.matches("HTTP GET /  timeout").count(), 1);
 }
 
 #[test]
