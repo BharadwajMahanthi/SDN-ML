@@ -14,13 +14,15 @@ anything holding switch state records the generation it was created under.
 from __future__ import annotations
 
 import enum
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Iterator
 
 from sdnguard.domain.identity import DatapathId, InvalidIdentity, _ValueObject
 
-__all__ = ["SwitchState", "SwitchRecord", "SwitchRegistry", "SwitchRegistryFull"]
+__all__ = ["DEFAULT_MAX_SWITCHES", "SwitchRecord", "SwitchRegistry", "SwitchRegistryFull", "SwitchState"]
+
+DEFAULT_MAX_SWITCHES = 256
 
 
 class SwitchState(enum.Enum):
@@ -34,7 +36,7 @@ class SwitchRegistryFull(Exception):
 
 @dataclass(frozen=True)
 class SwitchRecord(_ValueObject):
-    __slots__ = ("dpid", "state", "generation", "changed_at", "connect_count")
+    __slots__ = ("changed_at", "connect_count", "dpid", "generation", "state")
     dpid: DatapathId
     state: SwitchState
     generation: int
@@ -62,7 +64,7 @@ class SwitchRecord(_ValueObject):
 class SwitchRegistry:
     """Tracks which switches are connected, and under which generation."""
 
-    def __init__(self, *, max_switches: int = 256) -> None:
+    def __init__(self, *, max_switches: int = DEFAULT_MAX_SWITCHES) -> None:
         if max_switches < 1:
             raise ValueError("max_switches must be positive")
         self._max = max_switches

@@ -34,20 +34,24 @@ from sdnguard.domain.host import (
 from sdnguard.domain.identity import InvalidIdentity, PortIdentity
 
 __all__ = [
+    "LLDP_MULTICAST",
+    "PROBE_SOURCE_IP",
     "EtherType",
     "MalformedFrame",
     "ParsedFrame",
-    "parse_ethernet",
     "is_probe_reply",
+    "parse_ethernet",
     "to_observation",
-    "LLDP_MULTICAST",
 ]
 
 LLDP_MULTICAST = MacAddress.parse("01:80:c2:00:00:0e")
+PROBE_SOURCE_IP = IPAddress.parse("0.0.0.0")
 
 _ETH_HEADER = struct.Struct("!6s6sH")
 _ARP_FIXED = struct.Struct("!HHBBH")
+_ARP_ETH_IPV4 = struct.Struct("!6s4s6s4s")
 _IPV4_FIXED = struct.Struct("!BBHHHBBH4s4s")
+_FRAGMENT_OFFSET = 0x1FFF  # RFC 791, lower 13 bits after the three flags
 _VLAN_TAG = struct.Struct("!HH")
 
 MIN_ETHERNET = 14
@@ -82,6 +86,8 @@ class ParsedFrame:
     arp_opcode: int | None = None
     payload: bytes = b""
     vlan_ids: tuple[int, ...] = ()
+    arp_sender: MacAddress | None = None
+    arp_target: MacAddress | None = None
 
     @property
     def is_lldp(self) -> bool:
@@ -153,8 +159,8 @@ def parse_ethernet(data: bytes) -> ParsedFrame | None:
         raise MalformedFrame(str(exc)) from exc
 
     body = data[offset:]
-    common = dict(source_mac=source_mac, destination_mac=destination_mac,
-                  ethertype=ethertype, vlan_ids=tuple(vlan_ids))
+    common = {"source_mac": source_mac, "destination_mac": destination_mac,
+              "ethertype": ethertype, "vlan_ids": tuple(vlan_ids)}
 
     if ethertype == EtherType.ARP:
         return _parse_arp(body, common)
@@ -172,14 +178,14 @@ def _parse_arp(body: bytes, common: dict) -> ParsedFrame:
     # an unexpected hardware type is how parsers get exploited.
     if htype != 1 or ptype != EtherType.IPV4 or hlen != 6 or plen != 4:
         return ParsedFrame(arp_opcode=opcode, payload=body, **common)
-    needed = _ARP_FIXED.size + 2 * (hlen + plen)
+    needed = _ARP_FIXED.size + _ARP_ETH_IPV4.size
     if len(body) < needed:
         return ParsedFrame(arp_opcode=opcode, payload=body, **common)
 
-    base = _ARP_FIXED.size
-    sender_ip = body[base + hlen: base + hlen + plen]
-    target_ip = body[base + 2 * hlen + plen: base + 2 * hlen + 2 * plen]
+    sender, sender_ip, target, target_ip = _ARP_ETH_IPV4.unpack_from(body, _ARP_FIXED.size)
     return ParsedFrame(
+        arp_sender=MacAddress.from_bytes(sender),
+        arp_target=MacAddress.from_bytes(target),
         source_ip=IPAddress(sender_ip, 4),
         destination_ip=IPAddress(target_ip, 4),
         arp_opcode=opcode,
@@ -191,22 +197,24 @@ def _parse_arp(body: bytes, common: dict) -> ParsedFrame:
 def _parse_ipv4(body: bytes, common: dict) -> ParsedFrame:
     if len(body) < _IPV4_FIXED.size:
         return ParsedFrame(payload=body, **common)
-    (version_ihl, _tos, total_length, _ident, _flags, _ttl, protocol,
+    (version_ihl, _tos, total_length, _ident, fragment, _ttl, protocol,
      _checksum, src_raw, dst_raw) = _IPV4_FIXED.unpack_from(body, 0)
 
     version, ihl = version_ihl >> 4, version_ihl & 0x0F
     if version != 4 or ihl < IPV4_MIN_IHL:
         return ParsedFrame(payload=body, **common)
     header_length = ihl * 4
-    if len(body) < header_length:
+    if len(body) < header_length or total_length < header_length:
         return ParsedFrame(payload=body, **common)
 
     frame = dict(source_ip=IPAddress(src_raw, 4),
                  destination_ip=IPAddress(dst_raw, 4),
                  ip_protocol=protocol, **common)
-    payload = body[header_length:]
+    # Packet-In may be truncated. Conversely Ethernet padding past Total
+    # Length is outside IP (RFC 894). Only the first fragment starts at L4.
+    payload = body[header_length:total_length]
 
-    if protocol == 1 and len(payload) >= 2:
+    if protocol == 1 and fragment & _FRAGMENT_OFFSET == 0 and len(payload) >= 2:
         return ParsedFrame(icmp_type=payload[0], icmp_code=payload[1],
                            payload=payload, **frame)
     return ParsedFrame(payload=payload, **frame)
@@ -215,14 +223,16 @@ def _parse_ipv4(body: bytes, common: dict) -> ParsedFrame:
 def is_probe_reply(frame: ParsedFrame, probe_mac: MacAddress) -> bool:
     """Whether ``frame`` answers one of the controller's probes.
 
-    An ARP reply, sent to the probe address at the Ethernet layer. The
-    probe is an ARP request from that address (``build_probe_frame``),
-    and a host answers to the requester. Nothing else qualifies: not an
-    ARP request from a host that happens to target the probe address,
-    not a reply to anyone else, not a broadcast. Who sent it and on which
-    port is for the core to judge, not this function (KF-137)."""
-    return (frame.is_arp_reply and not frame.is_broadcast
-            and frame.destination_mac == probe_mac)
+    Require the complete Ethernet/IPv4 reply to our specific request
+    format. An opcode alone survives truncation. The core checks the
+    outstanding IP, MAC, generation, ingress port and deadline.
+    """
+    return (frame.is_arp_reply and probe_mac.is_unicast_routable
+            and frame.source_mac.is_unicast_routable
+            and frame.destination_mac == probe_mac
+            and frame.arp_sender == frame.source_mac
+            and frame.arp_target == probe_mac
+            and frame.destination_ip == PROBE_SOURCE_IP)
 
 
 def to_observation(frame: ParsedFrame, port: PortIdentity,

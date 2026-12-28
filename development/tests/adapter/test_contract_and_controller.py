@@ -8,9 +8,9 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
-
 from sdnguard.adapter.contract import (
     OpenFlowAdapter,
+    PortChanged,
     PortStatus,
     SecurityCore,
     SendOutcome,
@@ -45,6 +45,15 @@ MAC = VICTIM.mac
 @pytest.fixture
 def adapter() -> FakeAdapter:
     return FakeAdapter()
+
+
+@pytest.fixture(params=["test", "osken"])
+def sending_adapter(request):
+    if request.param == "test":
+        return FakeAdapter()
+    pytest.importorskip("os_ken")
+    from .osken_driver import OpenFlowDriver
+    return OpenFlowDriver()
 
 
 @pytest.fixture
@@ -95,18 +104,19 @@ def test_send_result_rejects_a_false_failure():
         (lambda a: (a.connect_switch(DPID, [1]), a.disconnect_switch(DPID)), SendOutcome.NO_SUCH_SWITCH),
     ],
 )
-def test_the_fake_models_real_send_failures(adapter, setup, expected):
-    setup(adapter)
-    probe = ProbeRequest.create(VICTIM, P1, adapter.now, timedelta(seconds=3))
-    assert adapter.send_probe(probe, generation=1).outcome is expected
+def test_adapters_report_send_outcomes(sending_adapter, setup, expected):
+    setup(sending_adapter)
+    probe = ProbeRequest.create(VICTIM, P1, sending_adapter.now, timedelta(seconds=3))
+    assert sending_adapter.commands().send_probe(probe, generation=1).outcome is expected
 
 
-def test_a_stale_generation_cannot_send(adapter):
+def test_a_stale_generation_cannot_send(sending_adapter):
+    adapter = sending_adapter
     adapter.connect_switch(DPID, [1])
     probe = ProbeRequest.create(VICTIM, P1, adapter.now, timedelta(seconds=3))
     adapter.connect_switch(DPID, [1])          # reconnect -> generation 2
-    assert adapter.send_probe(probe, generation=1).outcome is SendOutcome.STALE_GENERATION
-    assert adapter.send_probe(probe, generation=2).sent
+    assert adapter.commands().send_probe(probe, generation=1).outcome is SendOutcome.STALE_GENERATION
+    assert adapter.commands().send_probe(probe, generation=2).sent
 
 
 # -- lifecycle -------------------------------------------------------------
@@ -151,6 +161,81 @@ def test_reconnect_cancels_probes_from_the_previous_generation(adapter, controll
 # -- host observation ------------------------------------------------------
 
 
+def test_port_down_up_and_removal_preserve_only_live_links(adapter, controller):
+    generation = adapter.connect_switch(DPID, [1, 2])
+    peer1, peer2 = (PortIdentity.of(OTHER.value, n) for n in (1, 2))
+    adapter.lldp(P1, peer1)
+    adapter.lldp(P2, peer2)
+    adapter.set_port(P1, False)
+    assert not controller.ports.get(P1).is_up and len(controller.links) == 2
+    adapter.set_port(P1, True)
+    assert controller.ports.get(P1).is_up
+    controller.on_port_changed(PortChanged(P1, PortStatus.REMOVED, adapter.now, generation))
+    assert not controller.ports.get(P1).is_up
+    assert controller.links.get(P1, peer1) is None
+    assert controller.links.get(P2, peer2) is not None
+
+
+def test_switch_port_seen_before_host_generates_one_inconclusive_finding(adapter, controller):
+    adapter.connect_switch(DPID, [1])
+    adapter.lldp(P1, PortIdentity.of(OTHER.value, 1))
+    adapter.host_traffic(VICTIM, P1)
+    record, = controller.evidence
+    assert record.finding.kind is FindingKind.HOST_TRAFFIC_FROM_SWITCH_PORT
+    assert record.finding.port == P1 and record.finding.verdict is Verdict.INCONCLUSIVE
+    assert controller.stats.enforcements == 0
+
+
+def test_absent_finding_never_reaches_policy_or_evidence(controller):
+    before = controller.health()
+    controller._record(None)
+    assert controller.health() == before
+
+
+def test_orphan_resolution_is_counted_without_affecting_another_host(adapter, controller):
+    adapter.connect_switch(DPID, [1, 4])
+    adapter.host_traffic(VICTIM, P1)
+    adapter.host_traffic(VICTIM, P4)
+    assert controller.movement.forget(MAC)
+    other = HostIdentity.of(MacAddress.parse("aa:bb:cc:dd:ee:02"), IPAddress.parse("10.0.0.2"))
+    adapter.host_traffic(other, P1)
+    advance(adapter, controller, 4)
+    assert controller.stats.dropped_events == 1 and len(controller.probes) == 0
+    assert controller.movement.get(other.mac).current.port == P1
+    assert not len(controller.evidence)
+
+
+def test_disconnect_cleans_up_and_surfaces_unexpected_resolution_failure(
+        adapter, controller, monkeypatch):
+    adapter.connect_switch(DPID, [1, 4])
+    adapter.host_traffic(VICTIM, P1)
+    adapter.host_traffic(VICTIM, P4)
+
+    def fail_resolution(mac, result):
+        raise RuntimeError("injected resolution failure")
+
+    monkeypatch.setattr(controller.movement, "on_probe_result", fail_resolution)
+    with pytest.raises(RuntimeError, match="injected resolution failure"):
+        adapter.disconnect_switch(DPID)
+    assert len(controller.ports) == len(controller.hosts) == len(controller.probes) == 0
+    assert controller.movement.get(MAC) is None
+
+
+@pytest.mark.parametrize("elapsed", [3, 4])
+def test_expired_reply_before_next_timer_is_not_a_hijack(adapter, controller, elapsed):
+    adapter.connect_switch(DPID, [1, 4])
+    adapter.host_traffic(VICTIM, P1)
+    adapter.host_traffic(VICTIM, P4)
+    adapter.advance(elapsed)
+    controller.clock.advance(elapsed)
+    adapter.probe_reply(P1, MAC)
+    assert not len(controller.evidence)
+    assert controller.stats.probe_replies_unmatched == 1
+    assert len(controller.tick()) == 1 and not controller.tick()
+    assert all(r.finding.kind is not FindingKind.HOST_LOCATION_HIJACK
+               for r in controller.evidence)
+
+
 def test_host_traffic_populates_the_table_and_classifies_the_port(adapter, controller):
     adapter.connect_switch(DPID, [1])
     adapter.host_traffic(VICTIM, P1)
@@ -175,6 +260,71 @@ def test_a_move_issues_a_probe_out_the_old_port_only(adapter, controller):
     adapter.host_traffic(VICTIM, P4)
     assert len(adapter.sent) == 1
     assert adapter.sent[0].probe.target_port == P1
+
+
+def test_probe_uses_the_generation_of_its_target_switch(adapter, controller):
+    adapter.connect_switch(DPID, [1])
+    adapter.disconnect_switch(DPID)
+    adapter.connect_switch(DPID, [1])
+    adapter.connect_switch(OTHER, [4])
+    adapter.host_traffic(VICTIM, P1)
+    adapter.host_traffic(VICTIM, PortIdentity.of(OTHER.value, 4))
+    assert controller.probes.outstanding_for(MAC).generation == 2
+    adapter.probe_reply(P1, MAC)
+    assert any(r.finding.kind is FindingKind.HOST_LOCATION_HIJACK for r in controller.evidence)
+
+
+def test_loss_of_claiming_switch_cleans_up_remote_probe(adapter, controller):
+    adapter.connect_switch(DPID, [1])
+    adapter.connect_switch(OTHER, [4])
+    adapter.host_traffic(VICTIM, P1)
+    adapter.host_traffic(VICTIM, PortIdentity.of(OTHER.value, 4))
+    assert len(controller.probes) == 1
+    adapter.disconnect_switch(OTHER)
+    assert not controller.probes
+    assert controller.health()["probes_invalidated"] == 1
+    assert controller.movement.get(MAC) is None
+    advance(adapter, controller, 5)
+    assert controller.stats.dropped_events == 0
+
+
+def test_old_attachment_without_movement_record_is_ignored(adapter, controller):
+    adapter.connect_switch(DPID, [1])
+    adapter.host_traffic(VICTIM, P1)
+    assert controller.movement.forget(MAC)
+    adapter.set_port(P1, False)
+    assert controller.movement.get(MAC) is None
+    assert not controller.ports.get(P1).is_up
+    assert controller.stats.probes_invalidated == 0
+
+
+def test_third_sighting_does_not_make_that_port_a_probe_endpoint(adapter, controller):
+    adapter.connect_switch(DPID, [1, 2, 4])
+    adapter.host_traffic(VICTIM, P1)
+    adapter.host_traffic(VICTIM, P4)
+    pending = controller.probes.outstanding_for(MAC)
+    assert pending is not None
+    adapter.host_traffic(VICTIM, P2)
+    adapter.set_port(P2, False)
+    assert controller.probes.outstanding_for(MAC) is pending
+    adapter.probe_reply(P1, MAC)
+    assert controller.stats.probes_invalidated == 0
+    assert any(r.finding.kind is FindingKind.HOST_LOCATION_HIJACK for r in controller.evidence)
+
+
+def test_unexpected_send_failure_cannot_turn_into_silence(adapter, controller, monkeypatch):
+    def fail(*args, **kwargs):
+        raise RuntimeError("injected send failure")
+
+    adapter.connect_switch(DPID, [1, 4])
+    adapter.host_traffic(VICTIM, P1)
+    monkeypatch.setattr(adapter, "send_probe", fail)
+    with pytest.raises(RuntimeError, match="injected send failure"):
+        adapter.host_traffic(VICTIM, P4)
+    advance(adapter, controller, 5)
+    assert not controller.probes
+    assert controller.stats.probes_undeliverable == 1
+    assert any(r.finding.kind is FindingKind.PROBE_UNRESOLVED for r in controller.evidence)
 
 
 def test_an_unsendable_probe_is_resolved_immediately(adapter, controller):

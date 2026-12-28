@@ -2432,3 +2432,25 @@ no physical sample on this Mac. The optional transport view discards
 raw bytes. No claim of full network coverage or production containment.
 Next reproduce the saved campus and inspect one permitted adapter on
 each native target, keeping lab, host and broker evidence separate.
+
+### SDN probe evidence and Netlab review · 2026-12-28
+
+KF-149 through KF-153 cover complete ARP evidence, monotonic expiry,
+connection-scoped inventory, loss of a movement endpoint and controller
+startup with the declared framework. A port must allow both probe and
+reply. A withdrawn endpoint invalidates pending evidence. The lab launcher
+accepts --loopback and includes adapter counters in health.json. Expiry
+runs on the same OS-Ken application queue as network events.
+
+VERIFIED on this arm64 Mac for OS-Ken 5.0.0 in process with a test send
+queue, plus a separate loopback process with no switch for startup,
+shutdown and journal failure. The optional dependency cases are skipped
+when OS-Ken is absent. NOT_RUN on a switch with this revision. The prior
+OVS result above belongs to the earlier implementation. Next repeat
+legitimate movement, late reply and reconnect checks on a controlled
+OVS installation. Keep containment disabled for this evidence check.
+
+[Netlab comparison](NETLAB_BLUEPRINT_REVIEW.md) records measured
+two-host and two-router cases against the supplied eight-phase plan.
+Replay currently runs after an experiment ends. The next lab milestone
+is to retain one running session and pause at an actual forwarding decision.

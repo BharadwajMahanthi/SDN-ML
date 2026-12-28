@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from sdnguard.detection.deterministic import (
     DetectionPolicy,
     HostHijackDetector,
@@ -21,11 +20,11 @@ from sdnguard.domain.events import (
 )
 from sdnguard.domain.host import HostIdentity, HostLocation, MacAddress
 from sdnguard.domain.identity import DatapathId, PortIdentity
-from sdnguard.hosts.movement import MovementStateMachine
+from sdnguard.hosts.movement import Action, ActionKind, MovementStateMachine
 from sdnguard.topology.links import LinkRegistry
 from sdnguard.topology.ports import ClassificationConflict, PortRegistry
 
-T0 = datetime(2026, 9, 20, 12, 0, 0, tzinfo=timezone.utc)
+T0 = datetime(2026, 9, 20, 12, 0, 0, tzinfo=UTC)
 DPID = DatapathId(0x0000AABBCCDDEEFF)
 P1 = PortIdentity.of(DPID.value, 1)
 P2 = PortIdentity.of(DPID.value, 2)
@@ -67,6 +66,7 @@ def test_a_probe_reply_produces_a_high_severity_hijack_finding(detector):
     assert finding.kind is FindingKind.HOST_LOCATION_HIJACK
     assert finding.verdict is Verdict.SUSPICIOUS
     assert finding.severity is Severity.HIGH
+    assert detector.verdict_for(state) is Verdict.SUSPICIOUS
     assert finding.port == P2, "the finding names the new, suspect location"
     assert any("replied at its previous location" in e for e in finding.evidence)
 
@@ -109,11 +109,25 @@ def test_multi_location_is_reported_independently_of_the_probe_outcome(detector)
     assert any("3 ports concurrently" in e for e in multi.evidence)
 
 
+@pytest.mark.parametrize("count", [1, 2])
+def test_suspicious_move_reports_only_concurrent_ports(detector, count):
+    state, actions = resolve(ProbeOutcome.REPLIED)
+    findings = detector.from_resolution(state, actions, T0, concurrent_locations=count)
+    assert [f.kind for f in findings].count(FindingKind.HOST_MULTI_LOCATION) == count - 1
+    assert all(f.port == P2 for f in findings)
+
+
+def test_each_finding_uses_its_own_port_before_falling_back(detector):
+    state, actions = resolve(ProbeOutcome.REPLIED)
+    actions.extend([Action.of(ActionKind.EMIT_FINDING, "probe_unresolved", port=P3),
+                    Action.of(ActionKind.EMIT_FINDING, "probe_unresolved")])
+    findings = detector.from_resolution(state, actions, T0)
+    assert [f.port for f in findings] == [P2, P3, P2]
+
+
 def test_the_mapping_from_actions_to_findings_is_total(detector):
     """Every EMIT_FINDING produces exactly one finding and no finding appears
     without one, so a finding can always be traced to its transition."""
-    from sdnguard.hosts.movement import ActionKind
-
     for outcome in ProbeOutcome:
         state, actions = resolve(outcome)
         emits = [a for a in actions if a.kind is ActionKind.EMIT_FINDING]

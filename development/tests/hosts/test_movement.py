@@ -6,10 +6,10 @@ runs with no network, no clock and no OVS.
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from sdnguard.domain.events import (
     ProbeOutcome,
     ProbeRequest,
@@ -17,7 +17,7 @@ from sdnguard.domain.events import (
     new_correlation_id,
 )
 from sdnguard.domain.host import HostIdentity, HostLocation, MacAddress
-from sdnguard.domain.identity import DatapathId, PortIdentity
+from sdnguard.domain.identity import DatapathId, InvalidIdentity, PortIdentity
 from sdnguard.hosts.movement import (
     ActionKind,
     IllegalTransition,
@@ -25,7 +25,7 @@ from sdnguard.hosts.movement import (
     MovementStateMachine,
 )
 
-T0 = datetime(2026, 9, 20, 12, 0, 0, tzinfo=timezone.utc)
+T0 = datetime(2026, 9, 20, 12, 0, 0, tzinfo=UTC)
 DPID = DatapathId(0x0000AABBCCDDEEFF)
 P1 = PortIdentity.of(DPID.value, 1)
 P2 = PortIdentity.of(DPID.value, 2)
@@ -83,6 +83,32 @@ def test_move_observed_to_validating(machine):
     assert state.state is MovementState.VALIDATING
     assert state.probe_id == probe.correlation_id
     assert state.has_outstanding_probe
+
+
+def test_incomplete_state_cannot_claim_an_outstanding_probe(machine):
+    drive_to_validating(machine)
+    state = machine.get(MAC)
+    assert not replace(state, probe_id=None).has_outstanding_probe
+    assert not replace(state, state=MovementState.LEARNED).has_outstanding_probe
+
+
+def test_movement_event_needs_both_locations_and_keeps_their_order(machine):
+    machine.on_observation(IDENT, loc(P1))
+    with pytest.raises(InvalidIdentity, match="no pending movement"):
+        machine.to_event(MAC, T0)
+    machine.on_port_down(MAC, P1)
+    machine.on_observation(IDENT, loc(P2, 1))
+    event = machine.to_event(MAC, T0 + timedelta(seconds=1), concurrent_locations=2)
+    assert event.previous.port == P1 and event.current.port == P2
+    assert event.port_down_seen and event.concurrent_locations == 2
+
+
+def test_forget_is_idempotent_and_clears_pending_state(machine):
+    drive_to_validating(machine)
+    assert machine.forget(MAC) is True
+    assert machine.forget(MAC) is False
+    assert machine.outstanding_probes() == {}
+    assert machine.state_of(MAC) is MovementState.UNKNOWN
 
 
 def test_reply_from_the_old_location_is_suspicious(machine):
@@ -214,10 +240,12 @@ def test_probe_issued_outside_move_observed_is_illegal(machine):
 
 def test_a_mismatched_correlation_id_is_rejected(machine):
     """A forged or stale reply must not resolve a live probe."""
-    drive_to_validating(machine)
-    with pytest.raises(IllegalTransition, match="does not match"):
+    probe = drive_to_validating(machine)
+    with pytest.raises(IllegalTransition, match="does not match") as rejected:
         machine.on_probe_result(
             MAC, ProbeResult.of(new_correlation_id(), ProbeOutcome.REPLIED, T0))
+    assert probe.correlation_id[:8] in str(rejected.value)
+    assert probe.correlation_id not in str(rejected.value)
     assert machine.state_of(MAC) is MovementState.VALIDATING
 
 

@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import random
 import struct
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
-
 from sdnguard.adapter.normalize import (
     LLDP_MULTICAST,
     EtherType,
@@ -18,7 +17,7 @@ from sdnguard.adapter.normalize import (
 from sdnguard.domain.host import IPAddress, MacAddress
 from sdnguard.domain.identity import PortIdentity
 
-T0 = datetime(2026, 9, 20, 12, 0, 0, tzinfo=timezone.utc)
+T0 = datetime(2026, 9, 20, 12, 0, 0, tzinfo=UTC)
 PORT = PortIdentity.of(0x0000AABBCCDDEEFF, 1)
 SRC = "aabbccddee01"
 DST = "aabbccddee02"
@@ -38,9 +37,11 @@ def arp_frame(dst=BCAST, src=SRC, opcode=1, sender_ip=(10, 0, 0, 1),
 
 
 def ipv4_frame(protocol=1, payload=b"\x00\x00\x00\x00", src=(10, 0, 0, 1),
-               dst=(10, 0, 0, 2), ihl=5):
-    header = struct.pack("!BBHHHBBH4s4s", 0x40 | ihl, 0, 20 + len(payload),
-                         0, 0, 64, protocol, 0, bytes(src), bytes(dst))
+               dst=(10, 0, 0, 2), ihl=5, total_length=None, fragment=0):
+    if total_length is None:
+        total_length = 20 + len(payload)
+    header = struct.pack("!BBHHHBBH4s4s", 0x40 | ihl, 0, total_length,
+                         0, fragment, 64, protocol, 0, bytes(src), bytes(dst))
     return eth(DST, SRC, EtherType.IPV4, header + payload)
 
 
@@ -85,6 +86,16 @@ def test_truncated_arp_is_parsed_only_as_far_as_it_is_valid():
     assert frame is not None and frame.source_ip is None
 
 
+def test_arp_opcode_and_address_boundaries_at_every_byte():
+    raw = arp_frame(opcode=2)
+    for length in range(14, len(raw) + 1):
+        frame = parse_ethernet(raw[:length])
+        assert frame.arp_opcode == (2 if length >= 14 + 8 else None)
+        complete = length == len(raw)
+        assert (frame.source_ip is not None) == complete
+        assert (frame.destination_ip is not None) == complete
+
+
 # -- IPv4 and ICMP ---------------------------------------------------------
 
 
@@ -118,6 +129,43 @@ def test_ipv4_options_are_skipped_correctly():
     assert frame.ip_protocol == 1
 
 
+@pytest.mark.parametrize("ihl", [5, 6, 15])
+def test_every_ipv4_header_and_icmp_prefix_length(ihl):
+    options = b"\x01" * (ihl * 4 - 20)
+    raw = ipv4_frame(ihl=ihl, payload=options + b"\x08\x01")
+    for length in range(14, len(raw) + 1):
+        frame = parse_ethernet(raw[:length])
+        complete = length >= 14 + ihl * 4
+        assert (frame.source_ip is not None) == complete
+        assert frame.ip_protocol == (1 if complete else None)
+        expected = (8, 1) if length == len(raw) else (None, None)
+        assert (frame.icmp_type, frame.icmp_code) == expected
+
+
+@pytest.mark.parametrize("ihl,total", [(5, 0), (5, 19), (6, 23)])
+def test_impossible_ipv4_total_length_does_not_supply_identity(ihl, total):
+    frame = parse_ethernet(ipv4_frame(ihl=ihl, total_length=total))
+    assert frame.source_ip is frame.destination_ip is frame.ip_protocol is None
+
+
+@pytest.mark.parametrize("prefix", [b"", b"\x00", b"\x08\x00"])
+def test_ethernet_padding_stays_out_of_the_ip_packet(prefix):
+    frame = parse_ethernet(ipv4_frame(payload=prefix) + bytes(32))
+    assert frame.payload == prefix
+    assert not frame.is_icmp_echo_reply
+
+
+@pytest.mark.parametrize("fragment,first", [
+    (0, True), (0x4000, True), (0x2000, True),
+    (1, False), (0x2001, False), (0x1fff, False),
+])
+def test_only_initial_fragments_can_supply_an_icmp_header(fragment, first):
+    frame = parse_ethernet(ipv4_frame(fragment=fragment, payload=bytes(8)))
+    assert frame.payload == bytes(8) and frame.ip_protocol == 1
+    assert frame.is_icmp_echo_reply is first
+    assert (frame.icmp_code is not None) is first
+
+
 @pytest.mark.parametrize("bad_ihl", [0, 1, 4])
 def test_an_impossible_header_length_is_not_trusted(bad_ihl):
     frame = parse_ethernet(ipv4_frame(ihl=bad_ihl))
@@ -133,6 +181,19 @@ def test_a_vlan_tag_is_unwrapped():
                                struct.pack("!H", 100) + inner))
     assert frame.vlan_ids == (100,)
     assert frame.is_arp and frame.source_ip == IPAddress.parse("10.0.0.1")
+
+
+@pytest.mark.parametrize("depth", range(1, 5))
+def test_tag_stack_ends_exactly_at_inner_ethertype(depth):
+    tags = b"".join(struct.pack("!HH", 0xe000 | n,
+                                EtherType.VLAN if n < depth else EtherType.IPV6)
+                    for n in range(1, depth + 1))
+    raw = eth(DST, SRC, EtherType.QINQ, tags)
+    for missing in range(1, 5):
+        assert parse_ethernet(raw[:-missing]) is None
+    frame = parse_ethernet(raw)
+    assert frame.vlan_ids == tuple(range(1, depth + 1))
+    assert frame.ethertype == EtherType.IPV6 and frame.payload == b""
 
 
 def test_a_stack_of_vlan_tags_is_bounded():
@@ -155,6 +216,16 @@ def test_lldp_is_identified_and_is_not_broadcast():
 
 
 # -- observation conversion ------------------------------------------------
+
+
+@pytest.mark.parametrize("raw,label", [
+    (ipv4_frame(), "icmp"),
+    (ipv4_frame(protocol=17), "ipv4"),
+    (eth(DST, SRC, EtherType.IPV6), "ipv6"),
+    (eth(DST, SRC, 0x1234), "unknown"),
+])
+def test_observation_preserves_the_protocol_source(raw, label):
+    assert to_observation(parse_ethernet(raw), PORT, T0).source == label
 
 
 def test_a_broadcast_arp_becomes_an_observation():

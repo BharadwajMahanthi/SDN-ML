@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Launch the sdnguard controller on the lab host.
 
 Wires the real OS-Ken adapter to the security core and writes structured
@@ -6,7 +5,7 @@ evidence to disk. The security core is constructed here, in the launcher, so
 that the adapter never decides anything about security configuration.
 
     python3 run_controller.py --evidence /opt/sdnguard/evidence/run-1 \
-        [--observe-only] [--seconds 120]
+        [--loopback] [--seconds 120]
 """
 
 from __future__ import annotations
@@ -19,14 +18,16 @@ import signal
 import sys
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 sys.path.insert(0, os.environ.get("SDNGUARD_SRC", "/opt/sdnguard/src"))
 
-from sdnguard.clock import SystemClock                       # noqa: E402
-from sdnguard.controller.app import SecurityController       # noqa: E402
-from sdnguard.policy.engine import PolicyEngine, PolicyMode  # noqa: E402
+from sdnguard.clock import SystemClock
+from sdnguard.controller.app import SecurityController
+from sdnguard.policy.engine import PolicyEngine, PolicyMode
+
+LOG = logging.getLogger("sdnguard.lab.controller")
 
 
 class EvidenceWriter:
@@ -72,7 +73,7 @@ class RecordingController(SecurityController):
         self._evidence_writer.write("controller_events", {
             "sequence": self._sequence,
             "kind": kind,
-            "received_utc": datetime.now(timezone.utc).isoformat(),
+            "received_utc": datetime.now(UTC).isoformat(),
             **payload,
         })
 
@@ -144,18 +145,22 @@ def main() -> int:
     parser.add_argument("--detection-disabled", action="store_true",
                         help="negative control: normalise events but emit no findings")
     parser.add_argument("--ofp-port", type=int, default=6653)
+    parser.add_argument("--loopback", action="store_true",
+                        help="listen only on IPv4 loopback for local checks")
     args = parser.parse_args()
 
     logging.basicConfig(level=logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
-    from os_ken.base.app_manager import AppManager      # noqa: E402
-    from os_ken import cfg                              # noqa: E402
+    from os_ken import cfg
+    from os_ken.base.app_manager import AppManager
+    from os_ken.lib import hub
+    from sdnguard.adapter.osken import OsKenAdapter
 
-    from sdnguard.adapter.osken import OsKenAdapter     # noqa: E402
-
-    cfg.CONF(["--ofp-tcp-listen-port", str(args.ofp_port)],
-             project="os_ken", default_config_files=[])
+    options = ["--ofp-tcp-listen-port", str(args.ofp_port)]
+    if args.loopback:
+        options.extend(["--ofp-listen-host", "127.0.0.1"])
+    cfg.CONF(options, project="os_ken", default_config_files=[])
 
     writer = EvidenceWriter(Path(args.evidence))
     mode = PolicyMode.ENFORCE if args.enforce else PolicyMode.OBSERVE
@@ -164,8 +169,8 @@ def main() -> int:
     manager = AppManager.get_instance()
     manager.load_apps(["sdnguard.adapter.osken"])
     contexts = manager.create_contexts()
-    services = manager.instantiate_apps(**contexts)
-    adapter = manager.applications["OsKenAdapter"]
+    manager.instantiate_apps(**contexts)
+    adapter = manager.applications[OsKenAdapter.__name__]
 
     controller = RecordingController(commands=adapter, clock=SystemClock(),
                                      policy=policy)
@@ -197,7 +202,7 @@ def main() -> int:
 
     writer.write("controller_events", {
         "sequence": 0, "kind": "controller_started",
-        "received_utc": datetime.now(timezone.utc).isoformat(),
+        "received_utc": datetime.now(UTC).isoformat(),
         "mode": mode.value, "detection_disabled": args.detection_disabled,
         "openflow_listen_port": args.ofp_port})
 
@@ -207,48 +212,42 @@ def main() -> int:
 
     # KF-21: do NOT spawn OpenFlowController here. AppManager.instantiate_apps()
     # starts os_ken's OFPHandler, whose start() already spawns the listener.
-    # Spawning a second one races for port 6653 and the loser raises inside an
-    # eventlet timer -- noisy, and it would mask a real bind failure.
-    import eventlet                                      # noqa: E402
-
-    def ticker() -> None:
-        while not stop.is_set():
-            controller.tick()
-            eventlet.sleep(0.5)
-    tick_thread = eventlet.spawn(ticker)
-
+    # The framework may use native threads. Schedule expiry on the
+    # adapter queue so the launcher never races a reply in the core.
     deadline = time.monotonic() + args.seconds if args.seconds else None
     try:
         while not stop.is_set():
             if deadline and time.monotonic() >= deadline:
                 break
-            eventlet.sleep(0.5)
+            adapter.request_tick()
+            hub.sleep(0.5)
     finally:
         stop.set()
-        tick_thread.kill()
-        health = controller.health()
-        writer.write("controller_events", {
-            "sequence": -1, "kind": "controller_stopped",
-            "received_utc": datetime.now(timezone.utc).isoformat(),
-            "health": health})
-        (Path(args.evidence) / "health.json").write_text(
-            json.dumps(health, indent=2, sort_keys=True) + "\n")
-        writer.close()
-        print(json.dumps(health, indent=2, sort_keys=True))
-        sys.stdout.flush()
-        # KF-22: returning from main() does NOT end the process. os_ken's
-        # AppManager leaves greenthreads and a hub running, so the interpreter
-        # stays alive, keeps port 6653 bound, and the next experiment's
-        # controller silently fails to bind -- producing a run whose emptiness
-        # could be misread as a negative result. Close the apps, then leave
-        # unconditionally.
         try:
             manager.close()
-        except Exception:
-            LOG_EXIT = True
-        os._exit(0)
+        finally:
+            health = controller.health()
+            health["adapter"] = adapter.health()
+            writer.write("controller_events", {
+                "sequence": -1, "kind": "controller_stopped",
+                "received_utc": datetime.now(UTC).isoformat(),
+                "health": health})
+            (Path(args.evidence) / "health.json").write_text(
+                json.dumps(health, indent=2, sort_keys=True) + "\n")
+            writer.close()
+            print(json.dumps(health, indent=2, sort_keys=True), flush=True)
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    # KF-22: even a failed startup can leave framework listener threads.
+    # End the dedicated process after flushing evidence, preserving failure.
+    try:
+        status = main()
+    finally:
+        failure = sys.exc_info()[0]
+        # Let argparse handle help and usage errors before any listener exists.
+        if failure is not None and failure is not SystemExit:
+            LOG.error("Controller terminated (%s)", failure.__name__)
+            os._exit(1)
+    os._exit(status)

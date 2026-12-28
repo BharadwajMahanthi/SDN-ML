@@ -1555,3 +1555,193 @@ node --test *.test.cjs (23), Ruff check and format --check on the changed
 Python files. Coverage includes loopback authorization, malformed inputs,
 projection bounds, failure and recovery and an unprotected control.
 The direct tests do not substitute for the repository gate.
+
+### 2026-12-28 · SDN-BOUNDARIES · KF-137 follow-up
+
+Started on clean a93a585. No open claims or in-progress mutation. The
+handoff in the KF-137 entry prioritised truncated frames. I ran
+tools/mutate.py sequentially on Python 3.12 with --module under
+development/src/sdnguard and these --tests under development/tests
+(.py suffixes omitted). Each baseline command exited 1.
+
+| Module | Test selection | Killed | Survived |
+|---|---|---:|---:|
+| adapter/normalize | adapter/test_normalize, adapter/test_probe_reply_path | 44 | 11 |
+| controller/app | adapter/test_contract_and_controller, adapter/test_probe_reply_path | 29 | 8 |
+| detection/deterministic | detection/test_deterministic, adapter/test_probe_reply_path | 24 | 3 |
+| hosts/movement | hosts/test_movement, hosts/test_movement_scenarios, adapter/test_probe_reply_path | 50 | 5 |
+
+The parser selection differs from the earlier 45/10 result. Both totals
+are 55. The current selection misses L119, L123 (twice), L143, L167,
+L176, L192, L201 (twice), L209 (twice). For this run the total across
+the four modules is 11+8+3+5 = 27 survivors. The baseline is local
+mutation evidence only. No switch experiment was run here.
+
+**Negative controls.** With os-ken 5.0.0 installed in an isolated Python
+3.12 environment, pytest -q on the parser selection above first gave
+20 failed / 86 passed (exit 1) against a93a585. Among those failures the
+real OS-Ken Packet-In handler accepted a one-byte-short ARP reply,
+recording 1 matched reply and 2 findings. This was in process, with
+constructed OS-Ken messages, a test fabric and a manual clock. No packet
+went to a switch. Four unanswerable addresses and a new test adapter
+sender-IP argument brought it to 25 failed / 86 passed (exit 1). One
+of those five failures was the missing test API, not a measured defect.
+
+After the changes, same two tests with OS-Ken installed gave 111 passed
+(exit 0). Without the optional framework the parser mutation command above
+gave 60 killed / 0 survived (exit 0). Address layout follows
+[RFC 826](https://www.rfc-editor.org/rfc/rfc826.html). Checking both
+Ethernet addresses, the controller's specific request address, and the
+IP actually requested is Annulon's evidence policy. IP length and
+fragment semantics follow [RFC 791](https://www.rfc-editor.org/rfc/rfc791.html)
+and [RFC 894](https://www.rfc-editor.org/rfc/rfc894.html). Retain a
+partial parse, exclude Ethernet padding and withhold ICMP fields on
+noninitial fragments.
+
+**Timing and lifecycle.** Repeated pytest with os-ken installed across
+development/tests/{adapter,hosts,probes,detection}. Before the manager
+and disconnect fixes, 7 failed / 266 passed (exit 1). The 250 ms window
+accepted replies at 250 and 251 ms before the next timer callback. The
+controller also accepted replies at 3 and 4 s with a 3 s window. An
+explicit zero timeout silently used the default. The remaining failures
+were uncounted orphan results and a swallowed injected RuntimeError on
+disconnect. After fixing those, 273 passed, then 279 after adding tests
+for movement diagnostics, event construction, explicit port attribution
+and verdicts (both exit 0).
+
+The same mutation commands as above yielded controller 39/0, movement
+55/0 and deterministic 27/0 (killed/survived, exit 0 each). Adding
+probes/manager with probes/test_manager and adapter/test_contract_and_controller
+gave 31/3 (exit 1). The survivors were request validation, the lower
+capacity boundary, and the replay window boundary. Testing the smallest
+allowed capacity revealed that the resolved-ID set trimmed in arbitrary
+order (manager selection alone 1 failed / 37 passed, exit 1). Kept the
+same 4 × capacity bound in FIFO resolution order. This history describes
+recent resolutions only. It cannot authenticate wire traffic. The four
+focused directories then gave 281 passed (exit 0).
+
+The manager rerun killed 34/34, exit 0. In a separate optional dependency
+check, directly importing the OS-Ken controller first hit a circular import
+(exit 1). Loading the base app manager first as the product does worked
+(exit 0). Further tests exercise the installed adapter's message handling.
+
+**Installed adapter follow-up.** Resumed the existing SDN-BOUNDARIES
+claim on a93a585 with the additional driver and contract tests in the
+working tree. The first run of python -m pytest -q --tb=short over the
+same four directories (isolated Python 3.12, os-ken==5.0.0) gave 5 failed
+and 286 passed, exit 1. Selecting the four failed probe-path tests alone
+gave 4 failed, 50 deselected, exit 1. The superseded connection produced
+two findings on a probe sent by its replacement. A partial inventory
+exposed one port before completion. A down port still received PacketOut
+and returned SENT. Input port zero raised InvalidIdentity. The shared
+contract also failed the down-port outcome on the installed adapter.
+
+Inspected the installed Datapath.send_msg/send and OFPHandler handshake
+handlers. The queue returns a boolean. OS-Ken requests its own inventory
+in CONFIG before transitioning to MAIN. The application's inventory must
+use its own transaction and never merge fragments from separate requests.
+See the [OpenFlow message reference](https://docs.openstack.org/os-ken/latest/ofproto_v1_3_ref.html).
+
+Switched the driver to the installed Datapath.send_msg, set_xid, serializers
+and event classes. It substitutes the final send queue. One selected
+packet-path test passed, exit 0. After adapter changes the four-directory
+run passed 291 tests (exit 0). Next selected five cases with
+-k 'inflight_probe_loses or readded_port or loss_of_claiming or generation_of_its_target'
+under development/tests/adapter, 5 failed and 154 deselected (exit 1).
+A port flap during an outstanding probe still allowed SUSPICIOUS_MOVE
+for either endpoint, an added port stayed down in the core, a probe used
+the claiming switch's generation and one remote probe outlived its
+claiming switch. The next four-directory run gave 2 failed / 294 passed
+(exit 1). My new assertion expected only PROBE_UNRESOLVED. The independent
+HOST_MULTI_LOCATION observation is required by detection/deterministic.py
+when two locations are recorded and the move is not accepted. Asserted
+both findings and exactly one invalidation. Rerun 296 passed (exit 0).
+
+**Transport and resource limits.** The next four-directory run was 3
+failed and 303 passed (exit 1). An inventory send exception was uncaught
+and a port configured to suppress receive or Packet-In still appeared
+usable for probe traffic. Centralised the enqueue acknowledgement and
+treated these ports as unavailable. Rerun 306 passed (exit 0). The first
+adapter/osken mutation run under the same installed framework with
+adapter/test_probe_reply_path and adapter/test_contract_and_controller
+gave 77 killed / 7 survived (exit 1). Survivors covered tracking changes
+after publication, duplicate FEATURES and MAIN, over-capacity on the
+final fragment and the distinction between ADD and MODIFY. Added
+regressions and bounded pending and historical switch IDs by the registry
+limit. The first follow-up gave 1 failed / 308 passed (exit 1). The test
+driver assumed every handshake produced a message. Used the datapath's
+actual XID, including on refusal. Next 309 passed (exit 0).
+
+Sequential reruns of tools/mutate.py with the two adapter tests above
+gave adapter/osken 87/0 (exit 0) and controller/app 44/4 (exit 1). The
+four survivors concerned a port with no movement state and a third
+port unrelated to a pending move. Added both cases and injected an
+unexpected send failure. Selected by -k 'old_attachment or third_sighting
+or unexpected_send', 1 failed / 2 passed, exit 1. A send exception
+left a probe outstanding until expiry. Resolve it as undeliverable before
+propagating the exception. The four directories now gave 312 passed
+with OS-Ken and 285 passed + 27 skipped without it (both exit 0).
+After sharing the undeliverable path, controller/app 46/0 and
+probes/manager 34/0 with their earlier test selections (both exit 0).
+The changed number of controller mutations follows removal of repeated
+guards. An enqueue acknowledgement still says nothing about delivery
+by a switch.
+
+Rechecked adapter/normalize 60/0, detection/deterministic 27/0 and
+hosts/movement 55/0 using the original selections with OS-Ken installed,
+all exit 0. The first wide lint pass reported 62 diagnostics across the
+touched paths including the launcher. These included existing import and
+style issues. The narrower Ruff F pass exposed unused imports in the core,
+two unused launcher assignments and a launcher import. Removed the unused
+imports, used the adapter class to look up the instantiated application,
+and made close failures observable. The changed Python paths passed
+ruff check --select F, exit 0. This is not a full style clearance.
+
+**Process check.** Installed OS-Ken 5.0.0 has native threads and no
+eventlet dependency in this isolated environment. Started run_controller.py
+with an OS-Ken loopback override, a dynamically allocated local port,
+--seconds 1 and a temporary evidence directory. The first attempt hit
+the 10 s subprocess timeout. Surfacing the child exception showed
+ModuleNotFoundError for eventlet, no health file (exit 1). The adapter
+had already been instantiated. Use OS-Ken's hub and deliver timer events
+through the existing application queue. The two diagnostic reruns exited
+0 with health, the second reporting two timer events and zero switch
+events in one second. Added --loopback to the launcher and an automated
+process test that checks the journal against the health file, then binds
+the released port. Four directories now 314 passed with the dependency
+and 285 passed + 29 skipped without it, exit 0 each. No external switch,
+VM, physical packet capture or enforcement experiment ran in this session.
+
+**Netlab reference check.** The owner supplied a 44-page research PDF
+and pasted blueprint. Page 39 describes proposed phases and page 40
+makes the status of that plan explicit. Searching the extracted pages
+with pypdf for the revision and totals in the filename found none. Git
+log -1 on f8a6712 exited 128. No evidence for those figures here. The
+private file remains in place and outside Git at the owner's request.
+Use a separate clean checkout of the same main commit for verification.
+
+The reproduction commands and eight-phase comparison are in
+[NETLAB_BLUEPRINT_REVIEW.md](NETLAB_BLUEPRINT_REVIEW.md).
+On the Mac cargo test --locked returned 8 + 4 + 17 = 29 tests,
+console unittest discovery 42 and both Node test files 23, exit 0 each.
+After cargo build --release --locked (exit 0), build_campus.py
+--hosts-per-site 3 returned 6 × 5 = 30/30 ordered replies and
+23 / 2000 / 23 virtual ms for baseline / timeout / recovery, exit 0.
+The separate two-host VLAN check gave 9 virtual ms delivered then 2000
+virtual ms timeout. Repeated with explicit outcome and trace completeness
+assertions, exit 0. All timings describe the simulated fabric.
+
+The OS-Ken mutation rerun after timer integration caught 88/88 with
+the same two adapter tests (exit 0). Latest applied counts by module
+sum to 88 + 46 + 34 + 60 + 27 + 55 = 310, no surviving mutations in
+those selections. This is selected predicate coverage only. The runs
+preceded final import, annotation, unused variable and dictionary style
+cleanup and the launcher teardown adjustment. The full changed-path
+Ruff pass initially reported 59 items at that point, including ordering
+and launcher exception handling. Running Ruff's fixes and explicit edits
+cleared the remaining diagnostics. Four unused test bindings were renamed
+with Ruff's RUF059 fix. The final process test makes the journal path
+unwritable by putting a directory at the file location. The child exited
+1 without a success report and released the port. Final four-directory
+runs 315 passed with OS-Ken, 285 passed + 30 skipped without, exit 0
+both. Final changed-file ruff check and git diff --check exited 0.

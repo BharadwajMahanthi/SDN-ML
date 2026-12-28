@@ -5,12 +5,12 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
-
 from sdnguard.clock import ManualClock
 from sdnguard.domain.events import ProbeMethod, ProbeOutcome
 from sdnguard.domain.host import HostIdentity, MacAddress
-from sdnguard.domain.identity import DatapathId, PortIdentity
+from sdnguard.domain.identity import DatapathId, InvalidIdentity, PortIdentity
 from sdnguard.probes.manager import (
+    OutstandingProbe,
     ProbeManager,
     ProbeManagerFull,
     ProbeRejected,
@@ -43,6 +43,20 @@ def test_issue_registers_an_outstanding_probe(manager):
     assert len(manager) == 1
     assert manager.outstanding_for(MAC_A).correlation_id == request.correlation_id
     assert request.method is ProbeMethod.ARP, "ARP is the default (ADR-006)"
+
+
+def test_outstanding_entry_requires_a_real_request():
+    with pytest.raises(InvalidIdentity, match="ProbeRequest"):
+        OutstandingProbe(None, MAC_A, 1, 10.0)
+
+
+def test_replay_window_retains_the_most_recent_ids_in_resolution_order(clock):
+    manager = ProbeManager(clock=clock, max_outstanding=1)
+    ids = []
+    for _ in range(8):
+        ids.append(manager.issue(IDENT_A, P1).correlation_id)
+        manager.cancel(MAC_A)
+        assert [cid for cid in ids if manager.was_resolved(cid)] == ids[-4:]
 
 
 def test_one_outstanding_probe_per_host(manager):
@@ -81,6 +95,27 @@ def test_issued_probes_have_distinct_nonces(manager):
 
 
 # -- correlation -----------------------------------------------------------
+
+
+@pytest.mark.parametrize("seconds", [0, -1])
+def test_nonpositive_override_never_falls_back_to_default(manager, seconds):
+    with pytest.raises(InvalidIdentity, match="positive"):
+        manager.issue(IDENT_A, P1, timeout=timedelta(seconds=seconds))
+    assert len(manager) == 0
+
+
+@pytest.mark.parametrize("elapsed", [0.249, 0.250, 0.251])
+def test_reply_deadline_is_independent_of_expiry_scheduling(manager, clock, elapsed):
+    probe = manager.issue(IDENT_A, P1, timeout=timedelta(milliseconds=250))
+    clock.advance(elapsed)
+    result = manager.correlate(probe.correlation_id, source_port=P1, mac=MAC_A)
+    if elapsed < 0.250:
+        assert result.outcome is ProbeOutcome.REPLIED
+    else:
+        assert result is None
+        expired, = manager.expire()
+        assert expired.outcome is ProbeOutcome.EXPIRED
+    assert not manager.expire() and len(manager) == 0
 
 
 def test_a_matching_reply_resolves_as_replied(manager):

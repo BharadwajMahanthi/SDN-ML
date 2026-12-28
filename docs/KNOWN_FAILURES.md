@@ -4188,3 +4188,74 @@ changes only on an uncontested sighting at the host's own port.
 
 **Evidence.** 11/11 `VERIFIED` twice on OVS, with "no finding names the
 victim's own port" as an explicit question; 2 probes instead of 4.
+
+### KF-149 — incomplete ARP replies entered the evidence path
+
+A reply missing the final byte still contained an opcode. The old
+classifier accepted it and the installed adapter recorded a matched reply
+and two findings in process. The adapter now requires a full Ethernet/IPv4
+ARP layout, agreeing Ethernet and ARP addresses, and the probe's target
+address. The core also matches the sender IP with the original request.
+Unusable probe addresses immediately yield inconclusive evidence. Invalid
+ARP replies addressed to the dedicated probe MAC cannot become sightings.
+
+The parser also bounds IPv4 data by its declared length and withholds ICMP
+fields on later fragments. See adapter/test_normalize.py and
+adapter/test_probe_reply_path.py. VERIFIED with constructed messages on
+OS-Ken 5.0.0. ARP has no authenticated request identifier. The switch
+and its reports of ingress remain trust assumptions.
+
+### KF-150 — a delayed timer extended the reply window
+
+The manager accepted replies at and beyond the deadline until its next
+expiry sweep. An explicit zero timeout also selected the default. Both
+reply and expiry paths now apply the same monotonic boundary. Resolution
+remains exactly once. Recent resolved IDs are evicted oldest first under
+the existing capacity bound. This is local bookkeeping only.
+
+VERIFIED by probes/test_manager.py and adapter/test_contract_and_controller.py
+using a manual clock, including the 250 ms boundary and late timer cases.
+Physical scheduling under load is NOT_RUN.
+
+### KF-151 — stale connections and incomplete port lists supplied evidence
+
+Events used the latest generation for a numeric switch ID even when the
+old connection produced them. A superseded connection produced two
+findings and could also remove its replacement. A multipart inventory
+published its first part early. Invalid ingress port zero raised an exception.
+
+OS-Ken now checks the connection object, waits for MAIN, matches a single
+inventory transaction and applies intervening port changes before publishing.
+Switch and port counts are bounded. Duplicate handshakes and late events
+cannot republish a generation. VERIFIED in process with the installed
+framework and a test send queue. A switch that never finishes its
+inventory stays unavailable until disconnect. Pending connections use
+capacity. New switch IDs are refused when history reaches the registry
+limit. No physical switch or reconnect storm was tested.
+
+### KF-152 — unavailable probes could be interpreted as silence
+
+A down port still received PacketOut. A refused enqueue was called sent.
+A probe survived a flap of either endpoint. A move between switches used
+the generation of the claiming switch and could outlive its disappearance.
+An unexpected send exception left the request eligible to expire.
+
+Check the target switch's generation, current port availability and queue
+acknowledgement. Invalidate only probes that depend on the lost endpoint.
+Restore port availability on re-add. Disconnect cleanup runs even on a
+resolution error and unexpected errors surface at the adapter boundary.
+VERIFIED with installed adapter events, shared adapter contracts, simulated
+time and injected errors. Queue acceptance cannot prove physical delivery.
+
+### KF-153 — declared SDN installation could not run the controller timer
+
+In a fresh Python 3.12 environment with os-ken 5.0.0, the process
+instantiated the adapter and then failed to import eventlet. The listener
+kept the failed process alive. The launcher now sleeps through OS-Ken's
+own hub and sends timer events to the same application queue as Packet-In.
+A close failure is logged and exits nonzero. The controller's final health
+report includes adapter counters.
+
+VERIFIED for local startup, timer delivery, report consistency, termination
+and port release in adapter/test_controller_process.py with --loopback.
+The test has no switch connected. Earlier OS-Ken versions are NOT_RUN.

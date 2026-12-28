@@ -8,9 +8,9 @@ than incidental:
   resolved, so the "no reply implies legitimate migration" conclusion was
   unreachable and the map grew for the process lifetime. Here every probe
   carries a deadline and ``expire()`` resolves it.
-* **Replies could not be authenticated.** The correlation test compared
-  source IP, source MAC and a hardcoded controller IP -- all forgeable by an
-  on-segment attacker. Here a single-use unguessable nonce must match.
+* **Reply correlation.** A single-use identifier binds internal work to a
+  pending probe. ARP carries no such identifier. Matching a reply relies on
+  the switch's ingress report and the controller's current evidence window.
 * **Shared mutable probe fields.** ``targetMAC``/``targetIP`` were instance
   fields overwritten by each probe, so concurrent probes clobbered one
   another. Here every probe is an immutable value in a keyed table.
@@ -24,9 +24,11 @@ immune to wall-clock steps (ADR-009).
 
 from __future__ import annotations
 
+from collections import OrderedDict
+from collections.abc import Iterator
 from dataclasses import dataclass
-from datetime import datetime, timedelta
-from typing import Callable, Final, Iterator
+from datetime import timedelta
+from typing import Final
 
 from sdnguard.clock import Clock, SystemClock
 from sdnguard.domain.events import (
@@ -36,15 +38,20 @@ from sdnguard.domain.events import (
     ProbeResult,
 )
 from sdnguard.domain.host import HostIdentity, MacAddress
-from sdnguard.domain.identity import DatapathId, InvalidIdentity, PortIdentity, _ValueObject
+from sdnguard.domain.identity import (
+    DatapathId,
+    InvalidIdentity,
+    PortIdentity,
+    _ValueObject,
+)
 
 __all__ = [
+    "DEFAULT_MAX_OUTSTANDING",
+    "DEFAULT_TIMEOUT",
     "OutstandingProbe",
     "ProbeManager",
     "ProbeManagerFull",
     "ProbeRejected",
-    "DEFAULT_MAX_OUTSTANDING",
-    "DEFAULT_TIMEOUT",
 ]
 
 DEFAULT_MAX_OUTSTANDING: Final = 1024
@@ -69,7 +76,7 @@ class OutstandingProbe(_ValueObject):
     """A probe awaiting resolution, plus the connection generation it was
     issued under."""
 
-    __slots__ = ("request", "mac", "generation", "monotonic_deadline")
+    __slots__ = ("generation", "mac", "monotonic_deadline", "request")
     request: ProbeRequest
     mac: MacAddress
     generation: int
@@ -86,6 +93,9 @@ class OutstandingProbe(_ValueObject):
     @property
     def target_port(self) -> PortIdentity:
         return self.request.target_port
+
+    def expired_at(self, monotonic_time: float) -> bool:
+        return monotonic_time >= self.monotonic_deadline
 
     def __str__(self) -> str:
         return f"{self.request} for {self.mac}"
@@ -106,7 +116,7 @@ class ProbeManager:
         self._max = max_outstanding
         self._by_id: dict[str, OutstandingProbe] = {}
         self._by_mac: dict[MacAddress, str] = {}
-        self._resolved_ids: set[str] = set()
+        self._resolved_ids: OrderedDict[str, None] = OrderedDict()
 
     # -- issuing ---------------------------------------------------------
 
@@ -127,7 +137,7 @@ class ProbeManager:
                 "refusing rather than evicting, so an attacker cannot flush "
                 "the validation of their own move")
 
-        window = timeout or self._timeout
+        window = self._timeout if timeout is None else timeout
         request = ProbeRequest.create(identity, target_port, self._clock.now(),
                                       window, method)
         entry = OutstandingProbe(request, mac, generation,
@@ -143,10 +153,8 @@ class ProbeManager:
         """Match an observed reply to an outstanding probe.
 
         Returns ``None`` when nothing matches -- an unsolicited or forged
-        reply is not an error, it is simply not evidence. All three checks
-        must pass: the nonce is known, the MAC is the probed host, and the
-        reply arrived on the port we probed. The legacy check omitted the
-        nonce entirely and so could be satisfied by any on-segment attacker.
+        reply is not an error, it is simply not evidence. The internal ID,
+        host, target port and monotonic deadline must all match.
         """
         entry = self._by_id.get(correlation_id)
         if entry is None:
@@ -155,15 +163,19 @@ class ProbeManager:
             return None
         if entry.target_port != source_port:
             return None
+        # A delayed timer cannot extend the evidence window. Leave the
+        # result for expire() so the movement machine receives it once.
+        if entry.expired_at(self._clock.monotonic()):
+            return None
         return self._resolve(entry, ProbeOutcome.REPLIED,
-                             "reply matched nonce, host and probed port")
+                             "reply matched active request, host and probed port")
 
     # -- resolution ------------------------------------------------------
 
     def expire(self, now: float | None = None) -> list[ProbeResult]:
         """Resolve every probe whose monotonic deadline has passed."""
         moment = self._clock.monotonic() if now is None else now
-        due = [e for e in self._by_id.values() if moment >= e.monotonic_deadline]
+        due = [e for e in self._by_id.values() if e.expired_at(moment)]
         return [self._resolve(e, ProbeOutcome.EXPIRED,
                               "deadline passed with no matching reply")
                 for e in sorted(due, key=lambda e: e.monotonic_deadline)]
@@ -208,11 +220,11 @@ class ProbeManager:
         del self._by_id[entry.correlation_id]
         if self._by_mac.get(entry.mac) == entry.correlation_id:
             del self._by_mac[entry.mac]
-        self._resolved_ids.add(entry.correlation_id)
+        # Keep the existing four-window budget in resolution order.
+        # Trimming an unordered set could forget the newest reply first.
+        self._resolved_ids[entry.correlation_id] = None
         if len(self._resolved_ids) > self._max * 4:
-            # Bounded replay memory: enough to recognise a late duplicate,
-            # not enough to grow without limit.
-            self._resolved_ids = set(list(self._resolved_ids)[-self._max * 2:])
+            self._resolved_ids.popitem(last=False)
         return ProbeResult.of(entry.correlation_id, outcome, self._clock.now(), detail)
 
     # -- queries ---------------------------------------------------------

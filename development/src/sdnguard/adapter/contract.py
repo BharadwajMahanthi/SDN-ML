@@ -23,22 +23,22 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol, runtime_checkable
 
-from sdnguard.domain.events import ProbeRequest
-from sdnguard.domain.host import HostObservation, MacAddress
+from sdnguard.domain.events import ProbeRequest, ProbeResult
+from sdnguard.domain.host import HostObservation, IPAddress, MacAddress
 from sdnguard.domain.identity import DatapathId, PortIdentity, _ValueObject
 
 __all__ = [
-    "PortStatus",
-    "SwitchConnected",
-    "SwitchDisconnected",
-    "PortChanged",
     "LinkObserved",
+    "OpenFlowAdapter",
+    "PortChanged",
+    "PortStatus",
     "ProbeReplyObserved",
+    "SecurityCore",
     "SendOutcome",
     "SendResult",
     "SwitchCommands",
-    "SecurityCore",
-    "OpenFlowAdapter",
+    "SwitchConnected",
+    "SwitchDisconnected",
 ]
 
 
@@ -51,7 +51,7 @@ class PortStatus(enum.Enum):
 
 @dataclass(frozen=True)
 class SwitchConnected(_ValueObject):
-    __slots__ = ("dpid", "ports", "at", "generation")
+    __slots__ = ("at", "dpid", "generation", "ports")
     dpid: DatapathId
     ports: tuple[PortIdentity, ...]
     at: datetime
@@ -60,7 +60,7 @@ class SwitchConnected(_ValueObject):
 
 @dataclass(frozen=True)
 class SwitchDisconnected(_ValueObject):
-    __slots__ = ("dpid", "at", "generation")
+    __slots__ = ("at", "dpid", "generation")
     dpid: DatapathId
     at: datetime
     generation: int
@@ -68,7 +68,7 @@ class SwitchDisconnected(_ValueObject):
 
 @dataclass(frozen=True)
 class PortChanged(_ValueObject):
-    __slots__ = ("port", "status", "at", "generation")
+    __slots__ = ("at", "generation", "port", "status")
     port: PortIdentity
     status: PortStatus
     at: datetime
@@ -84,7 +84,7 @@ class LinkObserved(_ValueObject):
     detector compare a claim against an observation.
     """
 
-    __slots__ = ("receiving_port", "claimed_source", "at", "generation")
+    __slots__ = ("at", "claimed_source", "generation", "receiving_port")
     receiving_port: PortIdentity
     claimed_source: PortIdentity | None
     at: datetime
@@ -100,14 +100,16 @@ class ProbeReplyObserved(_ValueObject):
     a host elsewhere cannot forge; that is what makes a reply evidence
     that the replier is still at the port it was probed on. The frame
     carries no correlation id (an ARP reply has nowhere to put one), so
-    the core matches it to the one outstanding probe for that MAC.
+    the core matches it to the one outstanding probe for that MAC and
+    checks the sender IP against the address it actually probed.
     """
 
-    __slots__ = ("receiving_port", "replier", "at", "generation")
+    __slots__ = ("at", "generation", "receiving_port", "replier", "sender_ip")
     receiving_port: PortIdentity
     replier: MacAddress
     at: datetime
     generation: int
+    sender_ip: IPAddress | None
 
 
 class SendOutcome(enum.Enum):
@@ -123,16 +125,16 @@ class SendOutcome(enum.Enum):
 class SendResult(_ValueObject):
     """Typed result. 'The switch went away' is ordinary here, not exceptional."""
 
-    __slots__ = ("outcome", "detail")
+    __slots__ = ("detail", "outcome")
     outcome: SendOutcome
     detail: str
 
     @classmethod
-    def ok(cls, detail: str = "") -> "SendResult":
+    def ok(cls, detail: str = "") -> SendResult:
         return cls(SendOutcome.SENT, detail)
 
     @classmethod
-    def failed(cls, outcome: SendOutcome, detail: str = "") -> "SendResult":
+    def failed(cls, outcome: SendOutcome, detail: str = "") -> SendResult:
         if outcome is SendOutcome.SENT:
             raise ValueError("failed() requires a failure outcome")
         return cls(outcome, detail)
@@ -168,6 +170,7 @@ class SecurityCore(Protocol):
                             generation: int) -> None: ...
     def on_link_observed(self, event: LinkObserved) -> None: ...
     def on_probe_reply(self, event: ProbeReplyObserved) -> None: ...
+    def tick(self) -> list[ProbeResult]: ...
 
 
 @runtime_checkable

@@ -18,14 +18,13 @@ Design rules it enforces, each recovered from a specific legacy defect:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 from sdnguard.adapter.contract import (
     LinkObserved,
     PortChanged,
-    ProbeReplyObserved,
     PortStatus,
-    SendOutcome,
+    ProbeReplyObserved,
     SwitchCommands,
     SwitchConnected,
     SwitchDisconnected,
@@ -36,9 +35,9 @@ from sdnguard.detection.deterministic import (
     HostHijackDetector,
     LinkFabricationDetector,
 )
-from sdnguard.domain.events import ProbeOutcome, ProbeResult, SecurityFinding
-from sdnguard.domain.host import HostIdentity, HostObservation
-from sdnguard.domain.identity import DatapathId, PortIdentity
+from sdnguard.domain.events import ProbeResult, SecurityFinding
+from sdnguard.domain.host import HostIdentity, HostObservation, IPAddress
+from sdnguard.domain.identity import PortIdentity
 from sdnguard.hosts.movement import ActionKind, MovementStateMachine
 from sdnguard.hosts.table import HostTable
 from sdnguard.observability.evidence import EvidenceStore
@@ -48,7 +47,7 @@ from sdnguard.topology.links import LinkRegistry
 from sdnguard.topology.ports import ClassificationConflict, PortRegistry
 from sdnguard.topology.switches import SwitchRegistry
 
-__all__ = ["SecurityController", "ControllerStats"]
+__all__ = ["ControllerStats", "SecurityController"]
 
 
 @dataclass
@@ -57,6 +56,7 @@ class ControllerStats:
     movements: int = 0
     probes_issued: int = 0
     probes_undeliverable: int = 0
+    probes_invalidated: int = 0
     findings: int = 0
     enforcements: int = 0
     dropped_events: int = 0
@@ -70,6 +70,7 @@ class ControllerStats:
             "movements": self.movements,
             "probes_issued": self.probes_issued,
             "probes_undeliverable": self.probes_undeliverable,
+            "probes_invalidated": self.probes_invalidated,
             "findings": self.findings,
             "enforcements": self.enforcements,
             "dropped_events": self.dropped_events,
@@ -114,30 +115,40 @@ class SecurityController:
 
     def on_switch_disconnected(self, event: SwitchDisconnected) -> None:
         self.switches.disconnect(event.dpid, event.at)
-        for result in self.probes.cancel_switch(event.dpid):
-            self._resolve_probe(result, suppress_missing=True)
-        # Capture the port list BEFORE clearing the registry: reading it
-        # afterwards finds nothing and silently leaks every host that was
-        # attached to the departed switch -- the same class of leak as KF-12.
-        departed_ports = self._ports_of(event.dpid)
-        self.ports.remove_switch(event.dpid)
-        self.links.remove_switch(event.dpid)
-        self.movement.on_switch_lost(event.dpid)
-        for port in departed_ports:
-            self.hosts.forget_port(port)
+        try:
+            for result in self.probes.cancel_switch(event.dpid):
+                self._resolve_probe(result)
+        finally:
+            # Even a failed resolution must release the departed switch.
+            # Read the ports before clearing the registry (KF-17).
+            departed_ports = self.ports.ports_of(event.dpid)
+            self.ports.remove_switch(event.dpid)
+            self.links.remove_switch(event.dpid)
+            for mac in self.movement.on_switch_lost(event.dpid):
+                # The questioned location can disappear while the target
+                # of its probe is on another, still connected switch.
+                if self.probes.cancel(mac, "claiming switch disconnected") is not None:
+                    self.stats.probes_invalidated += 1
+            for port in departed_ports:
+                self.hosts.forget_port(port)
 
     def on_port_changed(self, event: PortChanged) -> None:
-        if event.status is PortStatus.ADDED:
-            self.ports.register(event.port)
-            return
-        if event.status is PortStatus.UP:
+        if event.status in (PortStatus.ADDED, PortStatus.UP):
             self.ports.observe_port_up(event.port)
             return
         # DOWN or REMOVED: record the migration pre-condition for every host
         # currently attached here, before any of them appears elsewhere.
         record = self.ports.observe_port_down(event.port)
         for mac in sorted(record.host_macs):
-            self.movement.on_port_down(mac, event.port)
+            state = self.movement.on_port_down(mac, event.port)
+            if state is None or not state.has_outstanding_probe:
+                continue
+            if any(loc is not None and loc.port == event.port
+                   for loc in (state.current, state.pending_from)):
+                result = self.probes.cancel(mac, "movement endpoint went down")
+                if result is not None:
+                    self.stats.probes_invalidated += 1
+                    self._resolve_probe(result)
         if event.status is PortStatus.REMOVED:
             self.links.remove_port(event.port)
 
@@ -162,9 +173,9 @@ class SecurityController:
         prior = self.movement.get(observation.mac)
         prior_ip = prior.identity.ip if prior is not None else None
         self.hosts.observe(observation)
-        state, actions = self.movement.on_observation(
+        _, actions = self.movement.on_observation(
             observation.identity, observation.to_location(), generation)
-        self._perform(actions, observation, generation, prior_ip)
+        self._perform(actions, observation, prior_ip)
 
     def on_link_observed(self, event: LinkObserved) -> None:
         conflict = self.ports.observe_lldp(event.receiving_port)
@@ -181,19 +192,20 @@ class SecurityController:
     # -- outbound and resolution ----------------------------------------
 
     def _perform(self, actions: list, observation: HostObservation,
-                 generation: int, prior_ip=None) -> None:
+                 prior_ip: IPAddress | None) -> None:
         for action in actions:
             if action.kind is ActionKind.ISSUE_PROBE and action.port is not None:
                 self.stats.movements += 1
-                self._issue_probe(observation, action.port, generation,
-                                  prior_ip)
+                self._issue_probe(observation, action.port, prior_ip)
 
     def _issue_probe(self, observation: HostObservation,
-                     target: PortIdentity, generation: int,
-                     prior_ip=None) -> None:
+                     target: PortIdentity, prior_ip: IPAddress | None) -> None:
         # Ask for the address the host had at ``target``, never one taken
         # from the frame that raised the question.
         identity = HostIdentity(observation.mac, prior_ip)
+        # The observation and the target need not be on the same switch.
+        # Generation zero never names an established connection.
+        generation = self.switches.generation_of(target.datapath_id) or 0
         try:
             probe = self.probes.issue(identity, target,
                                       generation=generation,
@@ -204,30 +216,39 @@ class SecurityController:
         self.movement.on_probe_issued(observation.mac, probe)
         self.stats.probes_issued += 1
 
-        if prior_ip is None:
+        if (prior_ip is None or prior_ip.version != 4 or prior_ip.is_unspecified
+                or prior_ip.address.is_multicast or prior_ip.packed == b"\xff" * 4):
             # An ARP probe with no target address cannot be answered, so its
             # silence would be read as "the host left" -- a conclusion from
             # missing evidence. Resolved as undeliverable: inconclusive,
             # never accepted (KF-147; on OVS such probes went out asking
             # for nothing).
             self.stats.probes_without_address += 1
-            undeliverable = self.probes.mark_undeliverable(
+            self._undeliverable(
                 probe.correlation_id,
-                "no address is known for the previous location; an ARP "
+                "no usable IPv4 address for the previous location; an ARP "
                 "probe could not be answered")
-            if undeliverable is not None:
-                self._resolve_probe(undeliverable)
             return
 
-        result = self.commands.send_probe(probe, generation=generation)
+        try:
+            result = self.commands.send_probe(probe, generation=generation)
+        except Exception:
+            # Preserve the original failure at the adapter boundary. An
+            # exception must never leave a timer that can accept this move.
+            self.stats.probes_undeliverable += 1
+            self._undeliverable(probe.correlation_id, "adapter send failed")
+            raise
         if not result.sent:
             # Never leave an unsendable probe outstanding: that is exactly how
             # the legacy probedPorts map grew without bound.
             self.stats.probes_undeliverable += 1
-            undeliverable = self.probes.mark_undeliverable(
+            self._undeliverable(
                 probe.correlation_id, f"{result.outcome.value}: {result.detail}")
-            if undeliverable is not None:
-                self._resolve_probe(undeliverable)
+
+    def _undeliverable(self, correlation_id: str, reason: str) -> None:
+        result = self.probes.mark_undeliverable(correlation_id, reason)
+        if result is not None:
+            self._resolve_probe(result)
 
     def tick(self) -> list[ProbeResult]:
         """Advance expiry. Called by the adapter's timer or by a test."""
@@ -236,17 +257,12 @@ class SecurityController:
             self._resolve_probe(result)
         return results
 
-    def _resolve_probe(self, result: ProbeResult, *,
-                       suppress_missing: bool = False) -> None:
+    def _resolve_probe(self, result: ProbeResult) -> None:
         mac = self._mac_for(result.correlation_id)
         if mac is None:
+            self.stats.dropped_events += 1
             return
-        try:
-            state, actions = self.movement.on_probe_result(mac, result)
-        except Exception:
-            if suppress_missing:
-                return
-            raise
+        state, actions = self.movement.on_probe_result(mac, result)
         record = self.hosts.get(mac)
         findings = self.hijack.from_resolution(
             state, actions, self.clock.now(),
@@ -270,6 +286,7 @@ class SecurityController:
         # A reply on a later connection than the probe's is not an answer
         # to it: the port number may now be a different physical link.
         if entry is None or entry.generation != event.generation \
+                or entry.request.identity.ip != event.sender_ip \
                 or not self.observe_probe_reply(
                     entry.correlation_id, source_port=event.receiving_port,
                     mac=event.replier):
@@ -294,9 +311,6 @@ class SecurityController:
         if decision.is_enforcing:
             self.stats.enforcements += 1
         self.evidence.record(finding, decision)
-
-    def _ports_of(self, dpid: DatapathId) -> list[PortIdentity]:
-        return [r.port for r in self.ports if r.port.datapath_id == dpid]
 
     # -- introspection ---------------------------------------------------
 

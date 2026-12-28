@@ -12,13 +12,13 @@ the same contract, and the conformance suite runs against both.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sdnguard.adapter.contract import (
     LinkObserved,
     PortChanged,
-    ProbeReplyObserved,
     PortStatus,
+    ProbeReplyObserved,
     SecurityCore,
     SendOutcome,
     SendResult,
@@ -26,10 +26,10 @@ from sdnguard.adapter.contract import (
     SwitchDisconnected,
 )
 from sdnguard.domain.events import ProbeRequest
-from sdnguard.domain.host import HostIdentity, HostObservation
+from sdnguard.domain.host import HostIdentity, HostObservation, IPAddress, MacAddress
 from sdnguard.domain.identity import DatapathId, PortIdentity
 
-__all__ = ["FakeSwitch", "FakeAdapter", "SentProbe"]
+__all__ = ["FakeAdapter", "FakeSwitch", "SentProbe"]
 
 
 @dataclass
@@ -50,7 +50,7 @@ class FakeAdapter:
     """Implements both halves of the contract."""
 
     def __init__(self, *, now: datetime | None = None) -> None:
-        self._now = now or datetime(2026, 9, 20, 12, 0, tzinfo=timezone.utc)
+        self._now = now or datetime(2026, 9, 20, 12, 0, tzinfo=UTC)
         self._switches: dict[DatapathId, FakeSwitch] = {}
         self._core: SecurityCore | None = None
         self.sent: list[SentProbe] = []
@@ -67,7 +67,7 @@ class FakeAdapter:
     def attach(self, core: SecurityCore) -> None:
         self._core = core
 
-    def commands(self) -> "FakeAdapter":
+    def commands(self) -> FakeAdapter:
         return self
 
     def _emit(self, method: str, *args) -> None:
@@ -126,14 +126,18 @@ class FakeAdapter:
         self._emit("on_link_observed",
                    LinkObserved(receiving_port, claimed_source, self._now, generation))
 
-    def probe_reply(self, port: PortIdentity, replier) -> None:
+    def probe_reply(self, port: PortIdentity, replier: MacAddress, *,
+                    sender_ip: IPAddress | None = None) -> None:
         """A reply to one of our probes arrived on ``port``. The same
         event the real adapter emits for an ARP reply addressed to the
         probe address; no shortcut into the controller."""
         switch = self._switches.get(port.datapath_id)
         generation = switch.generation if switch else 0
+        if sender_ip is None:
+            sender_ip = next((sent.probe.identity.ip for sent in reversed(self.sent)
+                              if sent.probe.identity.mac == replier), None)
         self._emit("on_probe_reply",
-                   ProbeReplyObserved(port, replier, self._now, generation))
+                   ProbeReplyObserved(port, replier, self._now, generation, sender_ip))
 
     # -- SwitchCommands --------------------------------------------------
 
