@@ -4282,3 +4282,21 @@ on close, leaving stdout open. Reap the child and close stdout before
 disposing of the already-broken input stream. VERIFIED on macOS by
 test_concurrent_steps_serialize_and_child_exit_is_final. Idle expiry,
 explicit close and an over-budget response are separate test cases.
+
+### KF-157 — an attack that silenced its victim also silenced the detector
+
+Discovery reported a host using the gateway's MAC only if the gateway had
+answered and so was known to own it. On REF-VM the forgery cut the gateway off,
+it did not answer, and nothing was reported. Unit tests had both devices
+answering. The check now also compares what a neighbour hears announced on one
+port with where that address is learned. Family: a detector whose evidence comes
+from the party under attack. VERIFIED on REF-VM, three runs, with the earlier
+code REFUTED by the same check (docs/DISCOVERY.md).
+
+### KF-158 — the newest host on the network was dropped from the map
+
+snmpd caches its interface table, so a port attached seconds earlier had learned
+addresses and no name. Discovery discarded addresses on ports it could not name,
+without saying so. Such ports are now reported by bridge port number. Likewise
+"no answer" and "an unreadable answer" are now separate lists. Family: a join
+that silently drops rows it cannot match. VERIFIED on REF-VM and by unit test.

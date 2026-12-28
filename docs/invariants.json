@@ -352,6 +352,27 @@
       ],
       "evidence": "docs/evidence/v2-host-04f-fullchain-docker.json detection",
       "status": "covered"
+    },
+    {
+      "id": "INV-035",
+      "statement": "Discovery contacts no address outside the operator's allowlist, including addresses learned from the network.",
+      "rationale": "A hostile neighbour chooses the management addresses it advertises. ADR-072.",
+      "tests": [
+        "development/tests/discovery/test_scope_and_snmp.py",
+        "development/tests/discovery/test_model.py"
+      ],
+      "evidence": "docs/evidence/discovery-01-refvm-run1.json annex_datagrams",
+      "status": "covered"
+    },
+    {
+      "id": "INV-036",
+      "statement": "An unauthenticated announcement cannot create a device role or a cable.",
+      "rationale": "LLDP is unauthenticated; a host that says it is the core switch must not become part of the map.",
+      "tests": [
+        "development/tests/discovery/test_model.py"
+      ],
+      "evidence": "docs/evidence/discovery-01-refvm-run1.json lying_hosts",
+      "status": "covered"
     }
   ]
 }

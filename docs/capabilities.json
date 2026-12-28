@@ -302,6 +302,24 @@
       "limitations": [
         "ADR-063. Not started. Host-level exhaustion only when built; a volumetric DDoS upstream of the host is out of scope for a host agent."
       ]
+    },
+    {
+      "id": "NETWORK_DISCOVERY",
+      "pack": "network",
+      "status": "SUPPORTED",
+      "profiles": [
+        "REF-VM"
+      ],
+      "evidence": "docs/evidence/discovery-01-refvm-run1.json, docs/evidence/discovery-01-refvm-run2.json, docs/evidence/discovery-01-refvm-run3.json",
+      "$comment": "Added 2026-12-28 (ADR-072 layers 1-2, docs/DISCOVERY.md). Read-only SNMPv3 discovery of a five-floor lab from one seed; scope refusal counted by the refused device's kernel; three kinds of lying host reported without changing the confirmed map.",
+      "limitations": [
+        "a lab of network namespaces on one aarch64 Ubuntu VM; no physical switch and no vendor SNMP agent has been queried (NOT_RUN)",
+        "BRIDGE-MIB is served by a lab shim over the kernel's real forwarding table, because net-snmp has none on this platform",
+        "per-VLAN forwarding tables (Q-BRIDGE-MIB) are not read; hosts would be missing on switches that only provide those",
+        "IPv4 management, SNMPv3 authPriv only; no CDP, wireless, link aggregation or stacking",
+        "each scan stands alone: no change detection, continuous monitoring or response",
+        "hosts that relay LLDP between two access ports can fabricate a cable"
+      ]
     }
   ]
 }

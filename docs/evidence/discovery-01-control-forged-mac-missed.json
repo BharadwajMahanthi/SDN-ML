@@ -1,0 +1,3498 @@
+{
+ "annex_datagrams": {
+  "scoped": 0,
+  "widened": 29
+ },
+ "answers": {
+  "all seven devices found from one seed, and nothing else": true,
+  "all twelve hosts on the right port with the right address": true,
+  "both lying hosts are still placed on their own ports": true,
+  "control: a wrong secret discovers nothing": true,
+  "control: cutting floor 5's cable removes exactly floor 5": true,
+  "control: the same switch is found once the operator allows it": true,
+  "every cable found and none invented": true,
+  "host announcing itself as a switch is reported as unverified": true,
+  "host impersonating the core switch is reported": true,
+  "host using the gateway's MAC address is reported": false,
+  "lying hosts neither add nor remove a cable or device": true,
+  "no station reported that does not exist": true,
+  "out-of-scope switch reported but never contacted": true,
+  "switches and router identified correctly": true
+ },
+ "error": null,
+ "experiment": "refvm-discovery",
+ "hosts_wrong_or_missing": {},
+ "lab_bridge_mib": "shim over the kernel forwarding table, not a vendor agent",
+ "platform": {
+  "attested_by": "annulon-attest-platform.service, as root, each boot",
+  "kernel_machine": "aarch64",
+  "kernel_release": "6.8.0-155-generic",
+  "product_name": "Apple Virtualization Generic Platform",
+  "profile": "REF-VM/ubuntu-lima-aarch64",
+  "sys_vendor": "Apple Inc."
+ },
+ "runs": {
+  "baseline": {
+   "exit": 0,
+   "model": {
+    "claims": [
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "chassis": "be:f0:22:dc:8f:61",
+      "name": "annex",
+      "names_known_device": null,
+      "port": [
+       "core",
+       "annex"
+      ],
+      "port_id": "be:f0:22:dc:8f:61"
+     }
+    ],
+    "devices": [
+     {
+      "address": "10.50.0.2",
+      "also_at": [],
+      "evidence": [
+       "learned 20 addresses across 8 bridge ports"
+      ],
+      "id": "core",
+      "name": "core",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.11",
+      "also_at": [],
+      "evidence": [
+       "learned 18 addresses across 3 bridge ports"
+      ],
+      "id": "floor1",
+      "name": "floor1",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.12",
+      "also_at": [],
+      "evidence": [
+       "learned 17 addresses across 3 bridge ports"
+      ],
+      "id": "floor2",
+      "name": "floor2",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.13",
+      "also_at": [],
+      "evidence": [
+       "learned 17 addresses across 3 bridge ports"
+      ],
+      "id": "floor3",
+      "name": "floor3",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.14",
+      "also_at": [],
+      "evidence": [
+       "learned 17 addresses across 3 bridge ports"
+      ],
+      "id": "floor4",
+      "name": "floor4",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.15",
+      "also_at": [],
+      "evidence": [
+       "learned 18 addresses across 3 bridge ports"
+      ],
+      "id": "floor5",
+      "name": "floor5",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.1",
+      "also_at": [],
+      "evidence": [
+       "forwards IPv4 between 2 attached networks"
+      ],
+      "id": "gw",
+      "name": "gw",
+      "roles": [
+       "router"
+      ]
+     }
+    ],
+    "findings": [
+     {
+      "detail": "announces bridge as be:f0:22:dc:8f:61 but has not authenticated",
+      "kind": "unverified_infrastructure_claim",
+      "subject": "core annex"
+     }
+    ],
+    "links": [
+     {
+      "a": [
+       "core",
+       "fl1"
+      ],
+      "b": [
+       "floor1",
+       "up"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "fl2"
+      ],
+      "b": [
+       "floor2",
+       "up"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "fl3"
+      ],
+      "b": [
+       "floor3",
+       "up"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "fl4"
+      ],
+      "b": [
+       "floor4",
+       "up"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "fl5"
+      ],
+      "b": [
+       "floor5",
+       "up"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "gw"
+      ],
+      "b": [
+       "gw",
+       "lan"
+      ]
+     }
+    ],
+    "observed_at": "2026-12-28 11:46:14.269391+00:00",
+    "out_of_scope": [
+     "10.99.0.2"
+    ],
+    "stations": [
+     {
+      "addresses": [
+       "10.50.0.151"
+      ],
+      "mac": "42:4d:5c:c1:ba:5e",
+      "ports": [
+       [
+        "floor5",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.111"
+      ],
+      "mac": "42:aa:2f:59:7e:b3",
+      "ports": [
+       [
+        "floor1",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.141"
+      ],
+      "mac": "56:64:60:dc:83:db",
+      "ports": [
+       [
+        "floor4",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.122"
+      ],
+      "mac": "6a:c7:24:a7:71:79",
+      "ports": [
+       [
+        "floor2",
+        "p2"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.200"
+      ],
+      "mac": "7e:02:a9:9e:85:d3",
+      "ports": [
+       [
+        "core",
+        "col"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.152"
+      ],
+      "mac": "7e:45:a5:c5:98:eb",
+      "ports": [
+       [
+        "floor5",
+        "p2"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.121"
+      ],
+      "mac": "82:31:33:b3:f6:eb",
+      "ports": [
+       [
+        "floor2",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.112"
+      ],
+      "mac": "8a:9b:df:89:9b:41",
+      "ports": [
+       [
+        "floor1",
+        "p2"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.131"
+      ],
+      "mac": "aa:40:a6:7a:42:9e",
+      "ports": [
+       [
+        "floor3",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [],
+      "mac": "be:f0:22:dc:8f:61",
+      "ports": [
+       [
+        "core",
+        "annex"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.132"
+      ],
+      "mac": "c2:05:53:dd:32:58",
+      "ports": [
+       [
+        "floor3",
+        "p2"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.60.0.10"
+      ],
+      "mac": "fa:85:0a:d5:a2:27",
+      "ports": [
+       [
+        "gw",
+        "srv"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.142"
+      ],
+      "mac": "fe:e3:81:2c:82:15",
+      "ports": [
+       [
+        "floor4",
+        "p2"
+       ]
+      ]
+     }
+    ],
+    "unanswered": []
+   },
+   "seconds": 0.72,
+   "site": {
+    "devices": [
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "core"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor1"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor2"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor3"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor4"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor5"
+     },
+     {
+      "capabilities": [
+       "router"
+      ],
+      "id": "gw"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-42:4d:5c:c1:ba:5e"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-42:aa:2f:59:7e:b3"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-56:64:60:dc:83:db"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-6a:c7:24:a7:71:79"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-7e:02:a9:9e:85:d3"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-7e:45:a5:c5:98:eb"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-82:31:33:b3:f6:eb"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-8a:9b:df:89:9b:41"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-aa:40:a6:7a:42:9e"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-be:f0:22:dc:8f:61"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-c2:05:53:dd:32:58"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-fa:85:0a:d5:a2:27"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-fe:e3:81:2c:82:15"
+     }
+    ],
+    "neighbors": [
+     [
+      "core",
+      "fl1",
+      "floor1",
+      "up"
+     ],
+     [
+      "floor1",
+      "up",
+      "core",
+      "fl1"
+     ],
+     [
+      "core",
+      "fl2",
+      "floor2",
+      "up"
+     ],
+     [
+      "floor2",
+      "up",
+      "core",
+      "fl2"
+     ],
+     [
+      "core",
+      "fl3",
+      "floor3",
+      "up"
+     ],
+     [
+      "floor3",
+      "up",
+      "core",
+      "fl3"
+     ],
+     [
+      "core",
+      "fl4",
+      "floor4",
+      "up"
+     ],
+     [
+      "floor4",
+      "up",
+      "core",
+      "fl4"
+     ],
+     [
+      "core",
+      "fl5",
+      "floor5",
+      "up"
+     ],
+     [
+      "floor5",
+      "up",
+      "core",
+      "fl5"
+     ],
+     [
+      "core",
+      "gw",
+      "gw",
+      "lan"
+     ],
+     [
+      "gw",
+      "lan",
+      "core",
+      "gw"
+     ],
+     [
+      "floor5",
+      "p1",
+      "host-42:4d:5c:c1:ba:5e",
+      "nic"
+     ],
+     [
+      "floor1",
+      "p1",
+      "host-42:aa:2f:59:7e:b3",
+      "nic"
+     ],
+     [
+      "floor4",
+      "p1",
+      "host-56:64:60:dc:83:db",
+      "nic"
+     ],
+     [
+      "floor2",
+      "p2",
+      "host-6a:c7:24:a7:71:79",
+      "nic"
+     ],
+     [
+      "core",
+      "col",
+      "host-7e:02:a9:9e:85:d3",
+      "nic"
+     ],
+     [
+      "floor5",
+      "p2",
+      "host-7e:45:a5:c5:98:eb",
+      "nic"
+     ],
+     [
+      "floor2",
+      "p1",
+      "host-82:31:33:b3:f6:eb",
+      "nic"
+     ],
+     [
+      "floor1",
+      "p2",
+      "host-8a:9b:df:89:9b:41",
+      "nic"
+     ],
+     [
+      "floor3",
+      "p1",
+      "host-aa:40:a6:7a:42:9e",
+      "nic"
+     ],
+     [
+      "core",
+      "annex",
+      "host-be:f0:22:dc:8f:61",
+      "nic"
+     ],
+     [
+      "floor3",
+      "p2",
+      "host-c2:05:53:dd:32:58",
+      "nic"
+     ],
+     [
+      "gw",
+      "srv",
+      "host-fa:85:0a:d5:a2:27",
+      "nic"
+     ],
+     [
+      "floor4",
+      "p2",
+      "host-fe:e3:81:2c:82:15",
+      "nic"
+     ]
+    ],
+    "observed_at": 1798458374,
+    "source": "refvm lab",
+    "valid_for_s": 300,
+    "version": 1
+   },
+   "stderr": ""
+  },
+  "cable_cut": {
+   "exit": 0,
+   "model": {
+    "claims": [
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "chassis": "be:f0:22:dc:8f:61",
+      "name": "annex",
+      "names_known_device": null,
+      "port": [
+       "core",
+       "annex"
+      ],
+      "port_id": "be:f0:22:dc:8f:61"
+     },
+     {
+      "capabilities": [
+       "bridge",
+       "router"
+      ],
+      "chassis": "06:33:da:48:73:c6",
+      "name": "core-2",
+      "names_known_device": null,
+      "port": [
+       "floor3",
+       "p3"
+      ],
+      "port_id": "06:33:da:48:73:c6"
+     },
+     {
+      "capabilities": [
+       "bridge",
+       "router"
+      ],
+      "chassis": "a2:f9:b1:44:ab:23",
+      "name": "core",
+      "names_known_device": "core",
+      "port": [
+       "floor4",
+       "p3"
+      ],
+      "port_id": "6e:88:de:0d:d0:75"
+     }
+    ],
+    "devices": [
+     {
+      "address": "10.50.0.2",
+      "also_at": [],
+      "evidence": [
+       "learned 19 addresses across 8 bridge ports"
+      ],
+      "id": "core",
+      "name": "core",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.11",
+      "also_at": [],
+      "evidence": [
+       "learned 21 addresses across 3 bridge ports"
+      ],
+      "id": "floor1",
+      "name": "floor1",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.12",
+      "also_at": [],
+      "evidence": [
+       "learned 20 addresses across 4 bridge ports"
+      ],
+      "id": "floor2",
+      "name": "floor2",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.13",
+      "also_at": [],
+      "evidence": [
+       "learned 20 addresses across 4 bridge ports"
+      ],
+      "id": "floor3",
+      "name": "floor3",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.14",
+      "also_at": [],
+      "evidence": [
+       "learned 20 addresses across 4 bridge ports"
+      ],
+      "id": "floor4",
+      "name": "floor4",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.1",
+      "also_at": [],
+      "evidence": [
+       "forwards IPv4 between 2 attached networks"
+      ],
+      "id": "gw",
+      "name": "gw",
+      "roles": [
+       "router"
+      ]
+     }
+    ],
+    "findings": [
+     {
+      "detail": "announces bridge as be:f0:22:dc:8f:61 but has not authenticated",
+      "kind": "unverified_infrastructure_claim",
+      "subject": "core annex"
+     },
+     {
+      "detail": "announces bridge+router as 06:33:da:48:73:c6 but has not authenticated",
+      "kind": "unverified_infrastructure_claim",
+      "subject": "floor3 p3"
+     },
+     {
+      "detail": "announces itself as core, which does not report this cable",
+      "kind": "neighbour_claim_contradicted",
+      "subject": "floor4 p3"
+     }
+    ],
+    "links": [
+     {
+      "a": [
+       "core",
+       "fl1"
+      ],
+      "b": [
+       "floor1",
+       "up"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "fl2"
+      ],
+      "b": [
+       "floor2",
+       "up"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "fl3"
+      ],
+      "b": [
+       "floor3",
+       "up"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "fl4"
+      ],
+      "b": [
+       "floor4",
+       "up"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "gw"
+      ],
+      "b": [
+       "gw",
+       "lan"
+      ]
+     }
+    ],
+    "observed_at": "2026-12-28 11:46:31.049527+00:00",
+    "out_of_scope": [
+     "10.99.0.2"
+    ],
+    "stations": [
+     {
+      "addresses": [
+       "10.50.0.250"
+      ],
+      "mac": "06:33:da:48:73:c6",
+      "ports": [
+       [
+        "floor3",
+        "p3"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.151"
+      ],
+      "mac": "42:4d:5c:c1:ba:5e",
+      "ports": []
+     },
+     {
+      "addresses": [
+       "10.50.0.111"
+      ],
+      "mac": "42:aa:2f:59:7e:b3",
+      "ports": [
+       [
+        "floor1",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.141"
+      ],
+      "mac": "56:64:60:dc:83:db",
+      "ports": [
+       [
+        "floor4",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.122"
+      ],
+      "mac": "6a:c7:24:a7:71:79",
+      "ports": [
+       [
+        "floor2",
+        "p2"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.200"
+      ],
+      "mac": "7e:02:a9:9e:85:d3",
+      "ports": [
+       [
+        "core",
+        "col"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.152"
+      ],
+      "mac": "7e:45:a5:c5:98:eb",
+      "ports": []
+     },
+     {
+      "addresses": [
+       "10.50.0.121"
+      ],
+      "mac": "82:31:33:b3:f6:eb",
+      "ports": [
+       [
+        "floor2",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.112"
+      ],
+      "mac": "8a:9b:df:89:9b:41",
+      "ports": [
+       [
+        "floor1",
+        "p2"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.131"
+      ],
+      "mac": "aa:40:a6:7a:42:9e",
+      "ports": [
+       [
+        "floor3",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.252"
+      ],
+      "mac": "aa:dd:c1:5f:a7:52",
+      "ports": [
+       [
+        "floor2",
+        "p3"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.251"
+      ],
+      "mac": "b2:36:aa:0c:bc:73",
+      "ports": [
+       [
+        "floor4",
+        "p3"
+       ]
+      ]
+     },
+     {
+      "addresses": [],
+      "mac": "be:f0:22:dc:8f:61",
+      "ports": [
+       [
+        "core",
+        "annex"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.132"
+      ],
+      "mac": "c2:05:53:dd:32:58",
+      "ports": [
+       [
+        "floor3",
+        "p2"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.60.0.10"
+      ],
+      "mac": "fa:85:0a:d5:a2:27",
+      "ports": [
+       [
+        "gw",
+        "srv"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.142"
+      ],
+      "mac": "fe:e3:81:2c:82:15",
+      "ports": [
+       [
+        "floor4",
+        "p2"
+       ]
+      ]
+     }
+    ],
+    "unanswered": [
+     "10.50.0.250",
+     "10.50.0.251"
+    ]
+   },
+   "seconds": 2.37,
+   "site": {
+    "devices": [
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "core"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor1"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor2"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor3"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor4"
+     },
+     {
+      "capabilities": [
+       "router"
+      ],
+      "id": "gw"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-06:33:da:48:73:c6"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-42:4d:5c:c1:ba:5e"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-42:aa:2f:59:7e:b3"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-56:64:60:dc:83:db"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-6a:c7:24:a7:71:79"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-7e:02:a9:9e:85:d3"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-7e:45:a5:c5:98:eb"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-82:31:33:b3:f6:eb"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-8a:9b:df:89:9b:41"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-aa:40:a6:7a:42:9e"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-aa:dd:c1:5f:a7:52"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-b2:36:aa:0c:bc:73"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-be:f0:22:dc:8f:61"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-c2:05:53:dd:32:58"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-fa:85:0a:d5:a2:27"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-fe:e3:81:2c:82:15"
+     }
+    ],
+    "neighbors": [
+     [
+      "core",
+      "fl1",
+      "floor1",
+      "up"
+     ],
+     [
+      "floor1",
+      "up",
+      "core",
+      "fl1"
+     ],
+     [
+      "core",
+      "fl2",
+      "floor2",
+      "up"
+     ],
+     [
+      "floor2",
+      "up",
+      "core",
+      "fl2"
+     ],
+     [
+      "core",
+      "fl3",
+      "floor3",
+      "up"
+     ],
+     [
+      "floor3",
+      "up",
+      "core",
+      "fl3"
+     ],
+     [
+      "core",
+      "fl4",
+      "floor4",
+      "up"
+     ],
+     [
+      "floor4",
+      "up",
+      "core",
+      "fl4"
+     ],
+     [
+      "core",
+      "gw",
+      "gw",
+      "lan"
+     ],
+     [
+      "gw",
+      "lan",
+      "core",
+      "gw"
+     ],
+     [
+      "floor3",
+      "p3",
+      "host-06:33:da:48:73:c6",
+      "nic"
+     ],
+     [
+      "floor1",
+      "p1",
+      "host-42:aa:2f:59:7e:b3",
+      "nic"
+     ],
+     [
+      "floor4",
+      "p1",
+      "host-56:64:60:dc:83:db",
+      "nic"
+     ],
+     [
+      "floor2",
+      "p2",
+      "host-6a:c7:24:a7:71:79",
+      "nic"
+     ],
+     [
+      "core",
+      "col",
+      "host-7e:02:a9:9e:85:d3",
+      "nic"
+     ],
+     [
+      "floor2",
+      "p1",
+      "host-82:31:33:b3:f6:eb",
+      "nic"
+     ],
+     [
+      "floor1",
+      "p2",
+      "host-8a:9b:df:89:9b:41",
+      "nic"
+     ],
+     [
+      "floor3",
+      "p1",
+      "host-aa:40:a6:7a:42:9e",
+      "nic"
+     ],
+     [
+      "floor2",
+      "p3",
+      "host-aa:dd:c1:5f:a7:52",
+      "nic"
+     ],
+     [
+      "floor4",
+      "p3",
+      "host-b2:36:aa:0c:bc:73",
+      "nic"
+     ],
+     [
+      "core",
+      "annex",
+      "host-be:f0:22:dc:8f:61",
+      "nic"
+     ],
+     [
+      "floor3",
+      "p2",
+      "host-c2:05:53:dd:32:58",
+      "nic"
+     ],
+     [
+      "gw",
+      "srv",
+      "host-fa:85:0a:d5:a2:27",
+      "nic"
+     ],
+     [
+      "floor4",
+      "p2",
+      "host-fe:e3:81:2c:82:15",
+      "nic"
+     ]
+    ],
+    "observed_at": 1798458391,
+    "source": "refvm lab",
+    "valid_for_s": 300,
+    "version": 1
+   },
+   "stderr": ""
+  },
+  "control_scope_widened": {
+   "exit": 0,
+   "model": {
+    "claims": [],
+    "devices": [
+     {
+      "address": "10.99.0.2",
+      "also_at": [],
+      "evidence": [
+       "no forwarding evidence"
+      ],
+      "id": "annex",
+      "name": "annex",
+      "roles": []
+     },
+     {
+      "address": "10.50.0.2",
+      "also_at": [],
+      "evidence": [
+       "learned 20 addresses across 8 bridge ports"
+      ],
+      "id": "core",
+      "name": "core",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.11",
+      "also_at": [],
+      "evidence": [
+       "learned 18 addresses across 3 bridge ports"
+      ],
+      "id": "floor1",
+      "name": "floor1",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.12",
+      "also_at": [],
+      "evidence": [
+       "learned 17 addresses across 3 bridge ports"
+      ],
+      "id": "floor2",
+      "name": "floor2",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.13",
+      "also_at": [],
+      "evidence": [
+       "learned 17 addresses across 3 bridge ports"
+      ],
+      "id": "floor3",
+      "name": "floor3",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.14",
+      "also_at": [],
+      "evidence": [
+       "learned 17 addresses across 3 bridge ports"
+      ],
+      "id": "floor4",
+      "name": "floor4",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.15",
+      "also_at": [],
+      "evidence": [
+       "learned 18 addresses across 3 bridge ports"
+      ],
+      "id": "floor5",
+      "name": "floor5",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.1",
+      "also_at": [],
+      "evidence": [
+       "forwards IPv4 between 2 attached networks"
+      ],
+      "id": "gw",
+      "name": "gw",
+      "roles": [
+       "router"
+      ]
+     }
+    ],
+    "findings": [],
+    "links": [
+     {
+      "a": [
+       "annex",
+       "up"
+      ],
+      "b": [
+       "core",
+       "annex"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "fl1"
+      ],
+      "b": [
+       "floor1",
+       "up"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "fl2"
+      ],
+      "b": [
+       "floor2",
+       "up"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "fl3"
+      ],
+      "b": [
+       "floor3",
+       "up"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "fl4"
+      ],
+      "b": [
+       "floor4",
+       "up"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "fl5"
+      ],
+      "b": [
+       "floor5",
+       "up"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "gw"
+      ],
+      "b": [
+       "gw",
+       "lan"
+      ]
+     }
+    ],
+    "observed_at": "2026-12-28 11:46:14.740355+00:00",
+    "out_of_scope": [],
+    "stations": [
+     {
+      "addresses": [
+       "10.50.0.151"
+      ],
+      "mac": "42:4d:5c:c1:ba:5e",
+      "ports": [
+       [
+        "floor5",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.111"
+      ],
+      "mac": "42:aa:2f:59:7e:b3",
+      "ports": [
+       [
+        "floor1",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.141"
+      ],
+      "mac": "56:64:60:dc:83:db",
+      "ports": [
+       [
+        "floor4",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.122"
+      ],
+      "mac": "6a:c7:24:a7:71:79",
+      "ports": [
+       [
+        "floor2",
+        "p2"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.200",
+       "10.99.0.254"
+      ],
+      "mac": "7e:02:a9:9e:85:d3",
+      "ports": [
+       [
+        "core",
+        "col"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.152"
+      ],
+      "mac": "7e:45:a5:c5:98:eb",
+      "ports": [
+       [
+        "floor5",
+        "p2"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.121"
+      ],
+      "mac": "82:31:33:b3:f6:eb",
+      "ports": [
+       [
+        "floor2",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.112"
+      ],
+      "mac": "8a:9b:df:89:9b:41",
+      "ports": [
+       [
+        "floor1",
+        "p2"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.131"
+      ],
+      "mac": "aa:40:a6:7a:42:9e",
+      "ports": [
+       [
+        "floor3",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.132"
+      ],
+      "mac": "c2:05:53:dd:32:58",
+      "ports": [
+       [
+        "floor3",
+        "p2"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.60.0.10"
+      ],
+      "mac": "fa:85:0a:d5:a2:27",
+      "ports": [
+       [
+        "gw",
+        "srv"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.142"
+      ],
+      "mac": "fe:e3:81:2c:82:15",
+      "ports": [
+       [
+        "floor4",
+        "p2"
+       ]
+      ]
+     }
+    ],
+    "unanswered": []
+   },
+   "seconds": 0.43,
+   "site": {
+    "devices": [
+     {
+      "capabilities": [],
+      "id": "annex"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "core"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor1"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor2"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor3"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor4"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor5"
+     },
+     {
+      "capabilities": [
+       "router"
+      ],
+      "id": "gw"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-42:4d:5c:c1:ba:5e"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-42:aa:2f:59:7e:b3"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-56:64:60:dc:83:db"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-6a:c7:24:a7:71:79"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-7e:02:a9:9e:85:d3"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-7e:45:a5:c5:98:eb"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-82:31:33:b3:f6:eb"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-8a:9b:df:89:9b:41"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-aa:40:a6:7a:42:9e"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-c2:05:53:dd:32:58"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-fa:85:0a:d5:a2:27"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-fe:e3:81:2c:82:15"
+     }
+    ],
+    "neighbors": [
+     [
+      "annex",
+      "up",
+      "core",
+      "annex"
+     ],
+     [
+      "core",
+      "annex",
+      "annex",
+      "up"
+     ],
+     [
+      "core",
+      "fl1",
+      "floor1",
+      "up"
+     ],
+     [
+      "floor1",
+      "up",
+      "core",
+      "fl1"
+     ],
+     [
+      "core",
+      "fl2",
+      "floor2",
+      "up"
+     ],
+     [
+      "floor2",
+      "up",
+      "core",
+      "fl2"
+     ],
+     [
+      "core",
+      "fl3",
+      "floor3",
+      "up"
+     ],
+     [
+      "floor3",
+      "up",
+      "core",
+      "fl3"
+     ],
+     [
+      "core",
+      "fl4",
+      "floor4",
+      "up"
+     ],
+     [
+      "floor4",
+      "up",
+      "core",
+      "fl4"
+     ],
+     [
+      "core",
+      "fl5",
+      "floor5",
+      "up"
+     ],
+     [
+      "floor5",
+      "up",
+      "core",
+      "fl5"
+     ],
+     [
+      "core",
+      "gw",
+      "gw",
+      "lan"
+     ],
+     [
+      "gw",
+      "lan",
+      "core",
+      "gw"
+     ],
+     [
+      "floor5",
+      "p1",
+      "host-42:4d:5c:c1:ba:5e",
+      "nic"
+     ],
+     [
+      "floor1",
+      "p1",
+      "host-42:aa:2f:59:7e:b3",
+      "nic"
+     ],
+     [
+      "floor4",
+      "p1",
+      "host-56:64:60:dc:83:db",
+      "nic"
+     ],
+     [
+      "floor2",
+      "p2",
+      "host-6a:c7:24:a7:71:79",
+      "nic"
+     ],
+     [
+      "core",
+      "col",
+      "host-7e:02:a9:9e:85:d3",
+      "nic"
+     ],
+     [
+      "floor5",
+      "p2",
+      "host-7e:45:a5:c5:98:eb",
+      "nic"
+     ],
+     [
+      "floor2",
+      "p1",
+      "host-82:31:33:b3:f6:eb",
+      "nic"
+     ],
+     [
+      "floor1",
+      "p2",
+      "host-8a:9b:df:89:9b:41",
+      "nic"
+     ],
+     [
+      "floor3",
+      "p1",
+      "host-aa:40:a6:7a:42:9e",
+      "nic"
+     ],
+     [
+      "floor3",
+      "p2",
+      "host-c2:05:53:dd:32:58",
+      "nic"
+     ],
+     [
+      "gw",
+      "srv",
+      "host-fa:85:0a:d5:a2:27",
+      "nic"
+     ],
+     [
+      "floor4",
+      "p2",
+      "host-fe:e3:81:2c:82:15",
+      "nic"
+     ]
+    ],
+    "observed_at": 1798458374,
+    "source": "refvm lab",
+    "valid_for_s": 300,
+    "version": 1
+   },
+   "stderr": ""
+  },
+  "control_wrong_secret": {
+   "exit": 1,
+   "model": {
+    "claims": [],
+    "devices": [],
+    "findings": [],
+    "links": [],
+    "observed_at": "2026-12-28 11:46:14.809582+00:00",
+    "out_of_scope": [],
+    "stations": [],
+    "unanswered": [
+     "10.50.0.2"
+    ]
+   },
+   "seconds": 0.06,
+   "site": {
+    "devices": [],
+    "neighbors": [],
+    "observed_at": 1798458374,
+    "source": "refvm lab",
+    "valid_for_s": 300,
+    "version": 1
+   },
+   "stderr": ""
+  },
+  "forged_gateway_mac": {
+   "exit": 0,
+   "model": {
+    "claims": [
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "chassis": "be:f0:22:dc:8f:61",
+      "name": "annex",
+      "names_known_device": null,
+      "port": [
+       "core",
+       "annex"
+      ],
+      "port_id": "be:f0:22:dc:8f:61"
+     },
+     {
+      "capabilities": [
+       "router"
+      ],
+      "chassis": "72:1c:c0:a9:96:38",
+      "name": "gw",
+      "names_known_device": null,
+      "port": [
+       "core",
+       "gw"
+      ],
+      "port_id": "72:1c:c0:a9:96:38"
+     },
+     {
+      "capabilities": [
+       "bridge",
+       "router"
+      ],
+      "chassis": "06:33:da:48:73:c6",
+      "name": "core-2",
+      "names_known_device": null,
+      "port": [
+       "floor3",
+       "p3"
+      ],
+      "port_id": "06:33:da:48:73:c6"
+     },
+     {
+      "capabilities": [
+       "bridge",
+       "router"
+      ],
+      "chassis": "a2:f9:b1:44:ab:23",
+      "name": "core",
+      "names_known_device": "core",
+      "port": [
+       "floor4",
+       "p3"
+      ],
+      "port_id": "6e:88:de:0d:d0:75"
+     }
+    ],
+    "devices": [
+     {
+      "address": "10.50.0.2",
+      "also_at": [],
+      "evidence": [
+       "learned 23 addresses across 8 bridge ports"
+      ],
+      "id": "core",
+      "name": "core",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.11",
+      "also_at": [],
+      "evidence": [
+       "learned 21 addresses across 3 bridge ports"
+      ],
+      "id": "floor1",
+      "name": "floor1",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.12",
+      "also_at": [],
+      "evidence": [
+       "learned 20 addresses across 4 bridge ports"
+      ],
+      "id": "floor2",
+      "name": "floor2",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.13",
+      "also_at": [],
+      "evidence": [
+       "learned 20 addresses across 4 bridge ports"
+      ],
+      "id": "floor3",
+      "name": "floor3",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.14",
+      "also_at": [],
+      "evidence": [
+       "learned 20 addresses across 4 bridge ports"
+      ],
+      "id": "floor4",
+      "name": "floor4",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.15",
+      "also_at": [],
+      "evidence": [
+       "learned 21 addresses across 3 bridge ports"
+      ],
+      "id": "floor5",
+      "name": "floor5",
+      "roles": [
+       "bridge"
+      ]
+     }
+    ],
+    "findings": [
+     {
+      "detail": "announces router as 72:1c:c0:a9:96:38 but has not authenticated",
+      "kind": "unverified_infrastructure_claim",
+      "subject": "core gw"
+     },
+     {
+      "detail": "announces bridge as be:f0:22:dc:8f:61 but has not authenticated",
+      "kind": "unverified_infrastructure_claim",
+      "subject": "core annex"
+     },
+     {
+      "detail": "announces bridge+router as 06:33:da:48:73:c6 but has not authenticated",
+      "kind": "unverified_infrastructure_claim",
+      "subject": "floor3 p3"
+     },
+     {
+      "detail": "announces itself as core, which does not report this cable",
+      "kind": "neighbour_claim_contradicted",
+      "subject": "floor4 p3"
+     },
+     {
+      "detail": "2 addresses: an unmanaged switch, a hypervisor, or forged source addresses",
+      "kind": "several_stations_on_one_port",
+      "subject": "floor2 p3"
+     }
+    ],
+    "links": [
+     {
+      "a": [
+       "core",
+       "fl1"
+      ],
+      "b": [
+       "floor1",
+       "up"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "fl2"
+      ],
+      "b": [
+       "floor2",
+       "up"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "fl3"
+      ],
+      "b": [
+       "floor3",
+       "up"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "fl4"
+      ],
+      "b": [
+       "floor4",
+       "up"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "fl5"
+      ],
+      "b": [
+       "floor5",
+       "up"
+      ]
+     }
+    ],
+    "observed_at": "2026-12-28 11:46:25.624822+00:00",
+    "out_of_scope": [
+     "10.99.0.2"
+    ],
+    "stations": [
+     {
+      "addresses": [],
+      "mac": "06:33:da:48:73:c6",
+      "ports": [
+       [
+        "floor3",
+        "p3"
+       ]
+      ]
+     },
+     {
+      "addresses": [],
+      "mac": "42:4d:5c:c1:ba:5e",
+      "ports": [
+       [
+        "floor5",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [],
+      "mac": "42:aa:2f:59:7e:b3",
+      "ports": [
+       [
+        "floor1",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [],
+      "mac": "56:64:60:dc:83:db",
+      "ports": [
+       [
+        "floor4",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [],
+      "mac": "6a:c7:24:a7:71:79",
+      "ports": [
+       [
+        "floor2",
+        "p2"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.1"
+      ],
+      "mac": "72:1c:c0:a9:96:38",
+      "ports": [
+       [
+        "floor2",
+        "p3"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.200"
+      ],
+      "mac": "7e:02:a9:9e:85:d3",
+      "ports": [
+       [
+        "core",
+        "col"
+       ]
+      ]
+     },
+     {
+      "addresses": [],
+      "mac": "7e:45:a5:c5:98:eb",
+      "ports": [
+       [
+        "floor5",
+        "p2"
+       ]
+      ]
+     },
+     {
+      "addresses": [],
+      "mac": "82:31:33:b3:f6:eb",
+      "ports": [
+       [
+        "floor2",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [],
+      "mac": "8a:9b:df:89:9b:41",
+      "ports": [
+       [
+        "floor1",
+        "p2"
+       ]
+      ]
+     },
+     {
+      "addresses": [],
+      "mac": "aa:40:a6:7a:42:9e",
+      "ports": [
+       [
+        "floor3",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [],
+      "mac": "aa:dd:c1:5f:a7:52",
+      "ports": [
+       [
+        "floor2",
+        "p3"
+       ]
+      ]
+     },
+     {
+      "addresses": [],
+      "mac": "b2:36:aa:0c:bc:73",
+      "ports": [
+       [
+        "floor4",
+        "p3"
+       ]
+      ]
+     },
+     {
+      "addresses": [],
+      "mac": "be:f0:22:dc:8f:61",
+      "ports": [
+       [
+        "core",
+        "annex"
+       ]
+      ]
+     },
+     {
+      "addresses": [],
+      "mac": "c2:05:53:dd:32:58",
+      "ports": [
+       [
+        "floor3",
+        "p2"
+       ]
+      ]
+     },
+     {
+      "addresses": [],
+      "mac": "fe:e3:81:2c:82:15",
+      "ports": [
+       [
+        "floor4",
+        "p2"
+       ]
+      ]
+     }
+    ],
+    "unanswered": [
+     "10.50.0.1",
+     "10.50.0.250",
+     "10.50.0.251"
+    ]
+   },
+   "seconds": 4.22,
+   "site": {
+    "devices": [
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "core"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor1"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor2"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor3"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor4"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor5"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-06:33:da:48:73:c6"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-42:4d:5c:c1:ba:5e"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-42:aa:2f:59:7e:b3"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-56:64:60:dc:83:db"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-6a:c7:24:a7:71:79"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-72:1c:c0:a9:96:38"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-7e:02:a9:9e:85:d3"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-7e:45:a5:c5:98:eb"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-82:31:33:b3:f6:eb"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-8a:9b:df:89:9b:41"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-aa:40:a6:7a:42:9e"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-aa:dd:c1:5f:a7:52"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-b2:36:aa:0c:bc:73"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-be:f0:22:dc:8f:61"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-c2:05:53:dd:32:58"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-fe:e3:81:2c:82:15"
+     }
+    ],
+    "neighbors": [
+     [
+      "core",
+      "fl1",
+      "floor1",
+      "up"
+     ],
+     [
+      "floor1",
+      "up",
+      "core",
+      "fl1"
+     ],
+     [
+      "core",
+      "fl2",
+      "floor2",
+      "up"
+     ],
+     [
+      "floor2",
+      "up",
+      "core",
+      "fl2"
+     ],
+     [
+      "core",
+      "fl3",
+      "floor3",
+      "up"
+     ],
+     [
+      "floor3",
+      "up",
+      "core",
+      "fl3"
+     ],
+     [
+      "core",
+      "fl4",
+      "floor4",
+      "up"
+     ],
+     [
+      "floor4",
+      "up",
+      "core",
+      "fl4"
+     ],
+     [
+      "core",
+      "fl5",
+      "floor5",
+      "up"
+     ],
+     [
+      "floor5",
+      "up",
+      "core",
+      "fl5"
+     ],
+     [
+      "floor3",
+      "p3",
+      "host-06:33:da:48:73:c6",
+      "nic"
+     ],
+     [
+      "floor5",
+      "p1",
+      "host-42:4d:5c:c1:ba:5e",
+      "nic"
+     ],
+     [
+      "floor1",
+      "p1",
+      "host-42:aa:2f:59:7e:b3",
+      "nic"
+     ],
+     [
+      "floor4",
+      "p1",
+      "host-56:64:60:dc:83:db",
+      "nic"
+     ],
+     [
+      "floor2",
+      "p2",
+      "host-6a:c7:24:a7:71:79",
+      "nic"
+     ],
+     [
+      "floor2",
+      "p3",
+      "host-72:1c:c0:a9:96:38",
+      "nic"
+     ],
+     [
+      "core",
+      "col",
+      "host-7e:02:a9:9e:85:d3",
+      "nic"
+     ],
+     [
+      "floor5",
+      "p2",
+      "host-7e:45:a5:c5:98:eb",
+      "nic"
+     ],
+     [
+      "floor2",
+      "p1",
+      "host-82:31:33:b3:f6:eb",
+      "nic"
+     ],
+     [
+      "floor1",
+      "p2",
+      "host-8a:9b:df:89:9b:41",
+      "nic"
+     ],
+     [
+      "floor3",
+      "p1",
+      "host-aa:40:a6:7a:42:9e",
+      "nic"
+     ],
+     [
+      "floor2",
+      "p3",
+      "host-aa:dd:c1:5f:a7:52",
+      "nic"
+     ],
+     [
+      "floor4",
+      "p3",
+      "host-b2:36:aa:0c:bc:73",
+      "nic"
+     ],
+     [
+      "core",
+      "annex",
+      "host-be:f0:22:dc:8f:61",
+      "nic"
+     ],
+     [
+      "floor3",
+      "p2",
+      "host-c2:05:53:dd:32:58",
+      "nic"
+     ],
+     [
+      "floor4",
+      "p2",
+      "host-fe:e3:81:2c:82:15",
+      "nic"
+     ]
+    ],
+    "observed_at": 1798458385,
+    "source": "refvm lab",
+    "valid_for_s": 300,
+    "version": 1
+   },
+   "stderr": ""
+  },
+  "lying_hosts": {
+   "exit": 0,
+   "model": {
+    "claims": [
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "chassis": "be:f0:22:dc:8f:61",
+      "name": "annex",
+      "names_known_device": null,
+      "port": [
+       "core",
+       "annex"
+      ],
+      "port_id": "be:f0:22:dc:8f:61"
+     },
+     {
+      "capabilities": [
+       "bridge",
+       "router"
+      ],
+      "chassis": "06:33:da:48:73:c6",
+      "name": "core-2",
+      "names_known_device": null,
+      "port": [
+       "floor3",
+       "p3"
+      ],
+      "port_id": "06:33:da:48:73:c6"
+     },
+     {
+      "capabilities": [
+       "bridge",
+       "router"
+      ],
+      "chassis": "a2:f9:b1:44:ab:23",
+      "name": "core",
+      "names_known_device": "core",
+      "port": [
+       "floor4",
+       "p3"
+      ],
+      "port_id": "6e:88:de:0d:d0:75"
+     }
+    ],
+    "devices": [
+     {
+      "address": "10.50.0.2",
+      "also_at": [],
+      "evidence": [
+       "learned 22 addresses across 8 bridge ports"
+      ],
+      "id": "core",
+      "name": "core",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.11",
+      "also_at": [],
+      "evidence": [
+       "learned 20 addresses across 3 bridge ports"
+      ],
+      "id": "floor1",
+      "name": "floor1",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.12",
+      "also_at": [],
+      "evidence": [
+       "learned 19 addresses across 3 bridge ports"
+      ],
+      "id": "floor2",
+      "name": "floor2",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.13",
+      "also_at": [],
+      "evidence": [
+       "learned 19 addresses across 4 bridge ports"
+      ],
+      "id": "floor3",
+      "name": "floor3",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.14",
+      "also_at": [],
+      "evidence": [
+       "learned 19 addresses across 4 bridge ports"
+      ],
+      "id": "floor4",
+      "name": "floor4",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.15",
+      "also_at": [],
+      "evidence": [
+       "learned 20 addresses across 3 bridge ports"
+      ],
+      "id": "floor5",
+      "name": "floor5",
+      "roles": [
+       "bridge"
+      ]
+     },
+     {
+      "address": "10.50.0.1",
+      "also_at": [],
+      "evidence": [
+       "forwards IPv4 between 2 attached networks"
+      ],
+      "id": "gw",
+      "name": "gw",
+      "roles": [
+       "router"
+      ]
+     }
+    ],
+    "findings": [
+     {
+      "detail": "announces bridge as be:f0:22:dc:8f:61 but has not authenticated",
+      "kind": "unverified_infrastructure_claim",
+      "subject": "core annex"
+     },
+     {
+      "detail": "announces bridge+router as 06:33:da:48:73:c6 but has not authenticated",
+      "kind": "unverified_infrastructure_claim",
+      "subject": "floor3 p3"
+     },
+     {
+      "detail": "announces itself as core, which does not report this cable",
+      "kind": "neighbour_claim_contradicted",
+      "subject": "floor4 p3"
+     }
+    ],
+    "links": [
+     {
+      "a": [
+       "core",
+       "fl1"
+      ],
+      "b": [
+       "floor1",
+       "up"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "fl2"
+      ],
+      "b": [
+       "floor2",
+       "up"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "fl3"
+      ],
+      "b": [
+       "floor3",
+       "up"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "fl4"
+      ],
+      "b": [
+       "floor4",
+       "up"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "fl5"
+      ],
+      "b": [
+       "floor5",
+       "up"
+      ]
+     },
+     {
+      "a": [
+       "core",
+       "gw"
+      ],
+      "b": [
+       "gw",
+       "lan"
+      ]
+     }
+    ],
+    "observed_at": "2026-12-28 11:46:20.333965+00:00",
+    "out_of_scope": [
+     "10.99.0.2"
+    ],
+    "stations": [
+     {
+      "addresses": [
+       "10.50.0.250"
+      ],
+      "mac": "06:33:da:48:73:c6",
+      "ports": [
+       [
+        "floor3",
+        "p3"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.151"
+      ],
+      "mac": "42:4d:5c:c1:ba:5e",
+      "ports": [
+       [
+        "floor5",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.111"
+      ],
+      "mac": "42:aa:2f:59:7e:b3",
+      "ports": [
+       [
+        "floor1",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.141"
+      ],
+      "mac": "56:64:60:dc:83:db",
+      "ports": [
+       [
+        "floor4",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.122"
+      ],
+      "mac": "6a:c7:24:a7:71:79",
+      "ports": [
+       [
+        "floor2",
+        "p2"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.200"
+      ],
+      "mac": "7e:02:a9:9e:85:d3",
+      "ports": [
+       [
+        "core",
+        "col"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.152"
+      ],
+      "mac": "7e:45:a5:c5:98:eb",
+      "ports": [
+       [
+        "floor5",
+        "p2"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.121"
+      ],
+      "mac": "82:31:33:b3:f6:eb",
+      "ports": [
+       [
+        "floor2",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.112"
+      ],
+      "mac": "8a:9b:df:89:9b:41",
+      "ports": [
+       [
+        "floor1",
+        "p2"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.131"
+      ],
+      "mac": "aa:40:a6:7a:42:9e",
+      "ports": [
+       [
+        "floor3",
+        "p1"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.251"
+      ],
+      "mac": "b2:36:aa:0c:bc:73",
+      "ports": [
+       [
+        "floor4",
+        "p3"
+       ]
+      ]
+     },
+     {
+      "addresses": [],
+      "mac": "be:f0:22:dc:8f:61",
+      "ports": [
+       [
+        "core",
+        "annex"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.132"
+      ],
+      "mac": "c2:05:53:dd:32:58",
+      "ports": [
+       [
+        "floor3",
+        "p2"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.60.0.10"
+      ],
+      "mac": "fa:85:0a:d5:a2:27",
+      "ports": [
+       [
+        "gw",
+        "srv"
+       ]
+      ]
+     },
+     {
+      "addresses": [
+       "10.50.0.142"
+      ],
+      "mac": "fe:e3:81:2c:82:15",
+      "ports": [
+       [
+        "floor4",
+        "p2"
+       ]
+      ]
+     }
+    ],
+    "unanswered": [
+     "10.50.0.250",
+     "10.50.0.251"
+    ]
+   },
+   "seconds": 2.46,
+   "site": {
+    "devices": [
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "core"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor1"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor2"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor3"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor4"
+     },
+     {
+      "capabilities": [
+       "bridge"
+      ],
+      "id": "floor5"
+     },
+     {
+      "capabilities": [
+       "router"
+      ],
+      "id": "gw"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-06:33:da:48:73:c6"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-42:4d:5c:c1:ba:5e"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-42:aa:2f:59:7e:b3"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-56:64:60:dc:83:db"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-6a:c7:24:a7:71:79"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-7e:02:a9:9e:85:d3"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-7e:45:a5:c5:98:eb"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-82:31:33:b3:f6:eb"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-8a:9b:df:89:9b:41"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-aa:40:a6:7a:42:9e"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-b2:36:aa:0c:bc:73"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-be:f0:22:dc:8f:61"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-c2:05:53:dd:32:58"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-fa:85:0a:d5:a2:27"
+     },
+     {
+      "capabilities": [
+       "station"
+      ],
+      "id": "host-fe:e3:81:2c:82:15"
+     }
+    ],
+    "neighbors": [
+     [
+      "core",
+      "fl1",
+      "floor1",
+      "up"
+     ],
+     [
+      "floor1",
+      "up",
+      "core",
+      "fl1"
+     ],
+     [
+      "core",
+      "fl2",
+      "floor2",
+      "up"
+     ],
+     [
+      "floor2",
+      "up",
+      "core",
+      "fl2"
+     ],
+     [
+      "core",
+      "fl3",
+      "floor3",
+      "up"
+     ],
+     [
+      "floor3",
+      "up",
+      "core",
+      "fl3"
+     ],
+     [
+      "core",
+      "fl4",
+      "floor4",
+      "up"
+     ],
+     [
+      "floor4",
+      "up",
+      "core",
+      "fl4"
+     ],
+     [
+      "core",
+      "fl5",
+      "floor5",
+      "up"
+     ],
+     [
+      "floor5",
+      "up",
+      "core",
+      "fl5"
+     ],
+     [
+      "core",
+      "gw",
+      "gw",
+      "lan"
+     ],
+     [
+      "gw",
+      "lan",
+      "core",
+      "gw"
+     ],
+     [
+      "floor3",
+      "p3",
+      "host-06:33:da:48:73:c6",
+      "nic"
+     ],
+     [
+      "floor5",
+      "p1",
+      "host-42:4d:5c:c1:ba:5e",
+      "nic"
+     ],
+     [
+      "floor1",
+      "p1",
+      "host-42:aa:2f:59:7e:b3",
+      "nic"
+     ],
+     [
+      "floor4",
+      "p1",
+      "host-56:64:60:dc:83:db",
+      "nic"
+     ],
+     [
+      "floor2",
+      "p2",
+      "host-6a:c7:24:a7:71:79",
+      "nic"
+     ],
+     [
+      "core",
+      "col",
+      "host-7e:02:a9:9e:85:d3",
+      "nic"
+     ],
+     [
+      "floor5",
+      "p2",
+      "host-7e:45:a5:c5:98:eb",
+      "nic"
+     ],
+     [
+      "floor2",
+      "p1",
+      "host-82:31:33:b3:f6:eb",
+      "nic"
+     ],
+     [
+      "floor1",
+      "p2",
+      "host-8a:9b:df:89:9b:41",
+      "nic"
+     ],
+     [
+      "floor3",
+      "p1",
+      "host-aa:40:a6:7a:42:9e",
+      "nic"
+     ],
+     [
+      "floor4",
+      "p3",
+      "host-b2:36:aa:0c:bc:73",
+      "nic"
+     ],
+     [
+      "core",
+      "annex",
+      "host-be:f0:22:dc:8f:61",
+      "nic"
+     ],
+     [
+      "floor3",
+      "p2",
+      "host-c2:05:53:dd:32:58",
+      "nic"
+     ],
+     [
+      "gw",
+      "srv",
+      "host-fa:85:0a:d5:a2:27",
+      "nic"
+     ],
+     [
+      "floor4",
+      "p2",
+      "host-fe:e3:81:2c:82:15",
+      "nic"
+     ]
+    ],
+    "observed_at": 1798458380,
+    "source": "refvm lab",
+    "valid_for_s": 300,
+    "version": 1
+   },
+   "stderr": ""
+  }
+ },
+ "truth": {
+  "hosts": {
+   "collector": [
+    "core",
+    "col",
+    "10.50.0.200"
+   ],
+   "db": [
+    "gw",
+    "srv",
+    "10.60.0.10"
+   ],
+   "pc11": [
+    "floor1",
+    "p1",
+    "10.50.0.111"
+   ],
+   "pc12": [
+    "floor1",
+    "p2",
+    "10.50.0.112"
+   ],
+   "pc21": [
+    "floor2",
+    "p1",
+    "10.50.0.121"
+   ],
+   "pc22": [
+    "floor2",
+    "p2",
+    "10.50.0.122"
+   ],
+   "pc31": [
+    "floor3",
+    "p1",
+    "10.50.0.131"
+   ],
+   "pc32": [
+    "floor3",
+    "p2",
+    "10.50.0.132"
+   ],
+   "pc41": [
+    "floor4",
+    "p1",
+    "10.50.0.141"
+   ],
+   "pc42": [
+    "floor4",
+    "p2",
+    "10.50.0.142"
+   ],
+   "pc51": [
+    "floor5",
+    "p1",
+    "10.50.0.151"
+   ],
+   "pc52": [
+    "floor5",
+    "p2",
+    "10.50.0.152"
+   ],
+   "rogue2": [
+    "floor2",
+    "p3",
+    "10.50.0.252"
+   ],
+   "rogue3": [
+    "floor3",
+    "p3",
+    "10.50.0.250"
+   ],
+   "rogue4": [
+    "floor4",
+    "p3",
+    "10.50.0.251"
+   ]
+  },
+  "links": [
+   [
+    [
+     "core",
+     "fl1"
+    ],
+    [
+     "floor1",
+     "up"
+    ]
+   ],
+   [
+    [
+     "core",
+     "fl2"
+    ],
+    [
+     "floor2",
+     "up"
+    ]
+   ],
+   [
+    [
+     "core",
+     "fl3"
+    ],
+    [
+     "floor3",
+     "up"
+    ]
+   ],
+   [
+    [
+     "core",
+     "fl4"
+    ],
+    [
+     "floor4",
+     "up"
+    ]
+   ],
+   [
+    [
+     "core",
+     "fl5"
+    ],
+    [
+     "floor5",
+     "up"
+    ]
+   ],
+   [
+    [
+     "core",
+     "gw"
+    ],
+    [
+     "gw",
+     "lan"
+    ]
+   ]
+  ]
+ },
+ "unexplained_stations": [],
+ "verdict": "REFUTED"
+}

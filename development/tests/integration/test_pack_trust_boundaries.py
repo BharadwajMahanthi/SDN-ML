@@ -165,11 +165,15 @@ MAY_EXECUTE = {
         "runs the package installer, after the release signature and hash "
         "have both verified. It is the install path rather than the running "
         "agent, and it builds one fixed argv from verified inputs.",
+    "annulon/discovery/snmp.py":
+        "runs snmpbulkwalk, and only that, to read a device the operator "
+        "allowed. Unprivileged, fixed argv, no shell. Approved by the owner "
+        "2026-12-28 (docs/DISCOVERY.md).",
 }
 
 
 def test_only_named_modules_may_execute():
-    """Spawning a process is allowed in exactly two places, both justified.
+    """Spawning a process is allowed only in the places named above, each justified.
 
     Widening this set is the single easiest way to give a detector bug
     privileged reach, so it is a list somebody has to edit deliberately.

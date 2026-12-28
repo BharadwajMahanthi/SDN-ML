@@ -56,6 +56,10 @@ MAY_IMPORT_SUBPROCESS = {
         "runs the package installer. It is the install path, not the running "
         "agent, and it executes one fixed argv built from verified inputs "
         "after the signature and hash have both been checked.",
+    "annulon/discovery/snmp.py":
+        "runs snmpbulkwalk, and only that, to read a device the operator "
+        "allowed. Unprivileged, fixed argv, no shell; it changes no state "
+        "here or on the device. Approved by the owner 2026-12-28.",
 }
 
 EXECUTION_NAMES = {"system", "popen", "spawn", "spawnv", "spawnve", "execv",
