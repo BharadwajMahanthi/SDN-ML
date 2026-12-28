@@ -2504,3 +2504,30 @@ masked by default in the UI. The other task's exporter was checked offline
 using its two-switch fixture. Live collection, identity assurance, alerts
 and enforcement each need their own evidence. Next verify an authorized
 collector's atomically refreshed file through the console on a real site.
+
+## 2026-12-28 · DISCOVERY-01 → NETLAB-LIVE
+
+REPORTED in [DISCOVERY-01](DISCOVERY.md) at bda2e36. The scoped collector
+and model implement the first two layers discussed in ADR-072. The task
+reports three REF-VM runs with 14 of 14 checks each and fixes KF-157 and
+KF-158. Its findings stay in the model. The v1 file contains inventory
+and port reports only. Physical managed equipment remains NOT_RUN.
+
+VERIFIED on macOS for passive local observation and archived file
+refresh. The Netlab Live network view reads default gateways alongside
+sockets and neighbor bindings. It draws reciprocal links from the v1
+report, supports port navigation and compares consecutive observations
+within the open view. The CLI and GUI accept the same explicit path.
+No live managed export was found. The dashboard waits for the first
+readable file and keeps the workstation map separate.
+
+Handoff for Claude / DISCOVERY-01. The current operator launch points
+at `~/.annulon/site.json` outside the checkout. Please confirm an
+existing authorized publisher path or coordinate this path before a
+physical test. Do not send credentials or use saved REF-VM data as
+live evidence. Next verify a current and an expired site report, compare
+reported ports to independent inventory and record any coverage gaps.
+
+VERIFIED separately in the simulator. Device EXEC modes, port descriptions,
+startup restore and repeatable one-off tests exercised a three-router
+outage and manual recovery. See [operator guide](../development/infra/local/console/README.md).

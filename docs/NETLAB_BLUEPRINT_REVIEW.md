@@ -136,3 +136,18 @@ and [Advantech board dimensions, p. 43](https://advcloudfiles.advantech.com/ecat
 Specific board variants can differ. Fit is conditional on the chassis
 assumptions documented in the [console guide](../development/infra/local/console/README.md#device-and-workload-planning).
 Full component qualification and a complete list of production GPUs remain open.
+
+### 28 December · device console and discovery follow-up
+
+Cisco Networking Academy, exercise 2.5.5, *Configure Initial Switch Settings*,
+informed the user EXEC, privileged EXEC, configuration and startup
+workflow. The Annulon implementation shares one parser across Config
+and CLI. A saved port description and administrative state can be
+checked against the virtual jack, the device console and the result of
+repeating a test. The terminal implements a subset of commands. There
+is no IOS firmware, full hardware emulation or Packet Tracer file import.
+
+Live network distinguishes workstation evidence from reported device
+links. A collector report never creates a lab device or enables a
+configuration command against a live system. Measurements and remaining
+coverage limits are in the NETLAB-LIVE entry in RESEARCH_LOG.md.

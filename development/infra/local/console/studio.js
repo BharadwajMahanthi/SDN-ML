@@ -272,6 +272,8 @@ const studioView = ((nodeConsole) => {
     return graph;
   }
   let simulation;
+  const attempts = [];
+  const attemptLimit = 20;
   let choice = "empty",
     graph = preset(choice),
     pane = "traffic",
@@ -353,6 +355,7 @@ const studioView = ((nodeConsole) => {
     if (pane !== "inspect") pane = "traffic";
   }
   function redraw() {
+    attempts.length = 0;
     nodeConsole.reset();
     focus = "";
     pane = "traffic";
@@ -885,6 +888,43 @@ const studioView = ((nodeConsole) => {
       ...(usesDns(mode) && query ? { query } : {}),
     };
   }
+  // Keep only run summaries and traffic choices. No packet buffers or past
+  // node settings are carried forward to a repeat on the current topology.
+  function recordAttempt(list, spec, response) {
+    const m = response.metrics;
+    const measured = m?.elapsed_ms != null && !!m.links?.length;
+    list.unshift({
+      spec,
+      outcome: !measured
+        ? "Run unavailable"
+        : response.ok
+          ? "Completed"
+          : "Traffic failed",
+      elapsed: measured ? m.elapsed_ms : null,
+      drops: measured ? m.links.reduce((n, l) => n + l.dropped, 0) : null,
+      replies: m?.pairs ? `${m.pairs.replies}/${m.pairs.sent} replies` : "",
+    });
+    if (list.length > attemptLimit) list.pop();
+  }
+  function testLog() {
+    return `<section class="test-log"><div class="spread"><h3>Run history</h3><button data-do="clear-tests">Clear</button></div>
+      <small>Latest ${attemptLimit} one-off tests. Repeat sends the same traffic on the current topology and capture settings.</small>
+      ${attempts
+        .map(({ spec: s, outcome, elapsed, drops, replies }, i) => {
+          const path =
+            s.mode === "pingall" || s.mode === "demo"
+              ? ""
+              : s.source + " → " + s.destination;
+          const service = ["tcp", "udp", "web", "http", "demo"].includes(s.mode)
+            ? "Port " + s.port
+            : "";
+          return `<article><div class="spread"><b>${esc(modes[s.mode])}</b><button data-do="repeat" data-index="${i}">Repeat</button></div>
+          <div>${esc([path, s.query, service].filter(Boolean).join(" · "))}</div>
+          <strong class="${outcome === "Completed" ? "good" : "warn"}">${outcome}</strong>
+          ${elapsed === null ? "" : `<small>${esc([replies, elapsed + " virtual ms", drops + " link drops"].filter(Boolean).join(" · "))}</small>`}</article>`;
+        })
+        .join("")}</section>`;
+  }
   function downloadPcap(encoded) {
     download(
       "annulon-lab.pcap",
@@ -964,10 +1004,11 @@ const studioView = ((nodeConsole) => {
     resetRun();
     feedback = "";
     show();
+    const attempt = { ...trafficSpec(), port };
     try {
       result = await request("/api/experiment", "POST", {
         ...designSpec(capture),
-        ...trafficSpec(),
+        ...attempt,
       });
     } catch {
       result = {
@@ -977,6 +1018,7 @@ const studioView = ((nodeConsole) => {
       };
     } finally {
       busy = false;
+      recordAttempt(attempts, attempt, result);
       if (!terminalId)
         pane = result.metrics?.events?.length ? "events" : "output";
       decision = initialDecision(result.metrics?.events || [], result.ok);
@@ -1018,9 +1060,35 @@ const studioView = ((nodeConsole) => {
       }
     }
   }
-  function actions(action) {
+  function repeatable(design, spec) {
+    if (["demo", "pingall"].includes(spec.mode)) return true;
+    const { source, destinations } = endpointsFor(
+      design,
+      spec.mode,
+      spec.source,
+    );
+    return (
+      source === spec.source &&
+      destinations.some(([id]) => id === spec.destination)
+    );
+  }
+  function actions(action, index) {
     if (busy) return;
     switch (action) {
+      case "repeat": {
+        const previous = attempts[index]?.spec;
+        if (!previous) return;
+        if (!repeatable(graph, previous))
+          return message(
+            "Original endpoints unavailable. Choose endpoints in Traffic.",
+          );
+        ({ mode, source: src, destination: dst, port, query = "" } = previous);
+        return run();
+      }
+      case "clear-tests":
+        attempts.length = 0;
+        pane = "traffic";
+        break;
       case "clear-tool":
         cancelTool();
         focus = "";
@@ -1079,6 +1147,7 @@ const studioView = ((nodeConsole) => {
         return redraw();
       }
       case "delete":
+        if (node(focus)) attempts.length = 0;
         nodeConsole.reset();
         return change(() => {
           for (const e of graph.links)
@@ -1315,9 +1384,12 @@ const studioView = ((nodeConsole) => {
     if (!n || busy) return;
     const state = nodeConsole.session(n.id);
     state.notice = "";
-    let queued = false;
+    let queued = false,
+      reply;
     try {
-      for (const text of Array.isArray(input) ? input : [input]) {
+      for (const text of Array.isArray(input)
+        ? nodeConsole.panelCommands(n, input)
+        : [input]) {
         if (!text.trim()) continue;
         nodeConsole.log(n.id, nodeConsole.prompt(n) + " " + text);
         const response = nodeConsole.execute(n, text, {
@@ -1334,17 +1406,22 @@ const studioView = ((nodeConsole) => {
             return "";
           },
         });
+        reply = response;
         if (response) nodeConsole.log(n.id, response);
         if (state.tab !== "cli")
-          state.notice = response || "Configuration updated.";
+          state.notice = text.startsWith("show ")
+            ? "Configuration ready."
+            : response || "Configuration updated.";
       }
     } catch (error) {
+      reply = undefined;
       if (state.tab !== "cli") state.notice = error.message;
       nodeConsole.log(n.id, "% " + error.message);
     }
     if (queued) return run(n.id);
     show();
     $("#line")?.focus();
+    return reply;
   }
   // Replay is local to one completed experiment. The timer never runs the network.
   function stop() {
@@ -1510,6 +1587,7 @@ net.add_link(server, "edge-5", port2=2)`;
   let draft = starter;
   function loadProject(project) {
     const imported = readDesign(JSON.stringify(project));
+    attempts.length = 0;
     relocate(imported.nodes);
     tap = "";
     nodeConsole.reset();
@@ -1644,6 +1722,7 @@ net.add_link(server, "edge-5", port2=2)`;
     if (result?.metrics?.events?.length) tabs.events = "Replay";
     if (result?.decode) tabs.packets = "Packets";
     if (result) tabs.output = "Output";
+    if (attempts.length) tabs.tests = "Tests";
     if (!(pane in tabs)) pane = "traffic";
     return `<section class="dock" aria-label="Lab tools">
         <div class="paneltabs">${Object.entries(tabs)
@@ -1659,6 +1738,7 @@ net.add_link(server, "edge-5", port2=2)`;
         ${pane === "inspect" ? `<div class="inspector">${inspector()}</div>` : ""}
         ${pane === "events" ? '<section id="replay"></section>' : ""}
         ${pane === "output" ? output() : ""}
+        ${pane === "tests" ? testLog() : ""}
         ${pane === "packets" ? '<section class="packets"></section>' : ""}
         </div></section>`;
   }
@@ -1762,10 +1842,10 @@ net.add_link(server, "edge-5", port2=2)`;
         return;
       }
       if (button.dataset.do === "submit") return submit($("#line").value);
-      if (button.dataset.do === "store") return submit("write memory");
+      if (button.dataset.do === "store") return submit(["write memory"]);
       if (button.dataset.do === "help") return submit("help");
       if (button.dataset.edge) return pick(button.dataset.edge);
-      actions(button.dataset.do);
+      actions(button.dataset.do, button.dataset.index);
     };
     $("#layout").onchange = (e) => {
       remember();
@@ -1943,6 +2023,8 @@ net.add_link(server, "edge-5", port2=2)`;
   }
   if (typeof module !== "undefined")
     module.exports = {
+      recordAttempt,
+      repeatable,
       bindPlacement,
       placement,
       reserve,

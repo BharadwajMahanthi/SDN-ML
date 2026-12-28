@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import local_server
-from evidence import MAX_FILE
+from evidence import MAX_FILE, read_artifact
 from site_report import MAX_DEVICES, MAX_REPORTS, project_site, read_site
 
 
@@ -40,6 +40,22 @@ def report():
 
 
 class SiteProjection(unittest.TestCase):
+    def test_saved_discovery_exports_before_and_after_cut(self):
+        evidence = Path(__file__).resolve().parents[4] / "docs" / "evidence"
+        for run in range(1, 4):
+            artifact, _ = read_artifact(evidence / f"discovery-01-refvm-run{run}.json")
+            for case, count in (("baseline", 6), ("cable_cut", 5)):
+                doc = artifact["runs"][case]["site"]
+                projected = project_site(doc, doc["observed_at"])
+                self.assertEqual(
+                    sum(link["state"] == "reciprocal" for link in projected["links"]),
+                    count,
+                )
+                self.assertEqual(len(projected["devices"]), len(doc["devices"]))
+            empty = artifact["runs"]["control_wrong_secret"]["site"]
+            with self.assertRaises(ValueError):
+                project_site(empty, empty["observed_at"])
+
     def test_roles_service_and_unknowns(self):
         doc = report()
         doc["neighbors"] += [["A", "1", "B", "24"], ["A", "3", "E", "nic"]]
@@ -124,13 +140,10 @@ class SiteProjection(unittest.TestCase):
     def test_authorized_refresh_only_and_no_carryover(self):
         with (
             tempfile.TemporaryDirectory() as folder,
-            patch.object(
-                local_server, "network_snapshot", side_effect=lambda: {"issues": []}
-            ),
+            patch("network_view._read", return_value=""),
             patch.object(local_server, "vpn_status", return_value={}),
         ):
             path = Path(folder) / "site.json"
-            path.write_text(json.dumps({**report(), "observed_at": int(time.time())}))
             with local_server.server(
                 Path(folder), None, 0, False, True, site_report=path
             ) as http:
@@ -155,6 +168,14 @@ class SiteProjection(unittest.TestCase):
                     self.assertEqual(
                         get({**auth, "Origin": "https://example.org"})[0], 403
                     )
+                    self.assertEqual(
+                        json.loads(get(auth)[1])["site"], {"status": "unavailable"}
+                    )
+                    new = path.with_suffix(".new")
+                    new.write_text(
+                        json.dumps({**report(), "observed_at": int(time.time())})
+                    )
+                    new.replace(path)
                     self.assertEqual(
                         json.loads(get(auth)[1])["site"]["status"], "reported"
                     )

@@ -11,7 +11,6 @@ from lab_runner import TOPOLOGIES, demo, executable, experiment
 from lab_session import SessionError, Sessions
 from network_view import network_snapshot, observe_adapter
 from packets import MAX_CAPTURE, dissect
-from site_report import read_site
 from topology_source import build_network
 from vpn import vpn_status
 from web_review import ResponseReview
@@ -122,12 +121,7 @@ def server(
             if self.path == "/api/network":
                 if not enable_network:
                     return self.reply(403)
-                result = network_snapshot()
-                if site_report is not None:
-                    result["site"] = read_site(site_report)
-                    status = result["site"]["status"]
-                    if status != "reported":
-                        result["issues"].append(f"Site report {status}.")
+                result = network_snapshot(site_report)
                 result["vpn"] = vpn_status()
                 if result["issues"]:
                     print(

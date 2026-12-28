@@ -6,7 +6,28 @@ const {
   relocate,
   historyStep,
   initialDecision,
+  recordAttempt,
+  repeatable,
 } = require("./studio.js");
+
+test("run summaries separate failed delivery from unavailable results and exclude capture data", () => {
+  const rows = [];
+  const spec = { mode: "ping", source: "h1", destination: "h2", port: 8080 };
+  const metrics = { elapsed_ms: 25, links: [{ dropped: 2 }, { dropped: 1 }] };
+  recordAttempt(rows, spec, { ok: true, capture: "payload", metrics });
+  recordAttempt(rows, spec, { ok: false, metrics });
+  recordAttempt(rows, spec, { ok: false });
+  assert.deepEqual(
+    rows.map((r) => r.outcome),
+    ["Run unavailable", "Traffic failed", "Completed"],
+  );
+  assert.equal(rows[0].elapsed, null);
+  assert.equal(rows[1].drops, 3);
+  assert.deepEqual(rows[2].spec, spec);
+  assert.doesNotMatch(JSON.stringify(rows), /payload/);
+  for (let i = 0; i < 40; i++) recordAttempt(rows, spec, { ok: false });
+  assert.equal(rows.length, 20);
+});
 
 test("placement avoids an occupied node and stays on the diagram", () => {
   const nodes = [{ id: "s1", x: 210, y: 108 }];
@@ -23,6 +44,10 @@ test("three-router traffic choices survive save and exclude local interfaces and
   for (const n of before.nodes)
     term.execute(n, "write memory", { graph: before, edit: (f) => f() });
   const graph = readDesign(JSON.stringify(before));
+  const spec = { mode: "ping", source: "h1", destination: "10.0.1.1" };
+  assert.ok(repeatable(graph, spec));
+  assert.equal(repeatable(graph, { ...spec, destination: "192.0.2.1" }), false);
+  assert.equal(repeatable(graph, { ...spec, source: "h8" }), false);
   assert.ok(graph.nodes.every((n) => n.startup));
   assert.deepEqual(term.network(graph, null), term.network(before, null));
   const { sources, destinations } = endpointsFor(graph, "ping", "r2");

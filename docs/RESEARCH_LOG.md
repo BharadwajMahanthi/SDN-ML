@@ -1990,3 +1990,70 @@ The first staged check_secrets failed on the long public H200 NVL
 retailer URL in components.json (high entropy). Substituted the
 product brief p. 7 for the same nominal 10.5-inch two-slot specification.
 The unchanged scanner then returned OK, exit 0.
+
+### 2026-12-28 · DISCOVERY-01 handoff and NETLAB-LIVE
+
+REPORTED by the collector task at bda2e36, docs/DISCOVERY.md §§ What the
+lab found and Task record. ADR-072's first two layers now have an
+implementation. Three saved REF-VM runs report 14/14 checks each. The
+initial missing gateway finding and dropped unnamed port led to KF-157
+and KF-158. An intermittent floor loss was traced to bridge address
+selection in the lab. The four mutation suites went from 7 + 2 + 13 + 48
+= 70 survivors to 4. No physical switch or vendor agent was exercised.
+
+NETLAB-LIVE read the embedded v1 reports in
+docs/evidence/discovery-01-refvm-run{1,2,3}.json via read_artifact and
+project_site at each observation time. The first replay stopped at the
+empty control with Invalid inventory. Counting each case separately
+gave 3 × 5 nonempty reports and 3 empty controls. The baseline had
+21, 20 and 21 inventory rows respectively, including learned addresses.
+All three had 6 reciprocal links before the cut and 5 after. The v1
+station count cannot stand in for a count of physical machines.
+
+No live site.json was located in the project or indexed home files.
+network_view.network_snapshot on this Mac returned 20 local address
+rows, 0 usable remote cache bindings and 40 TCP + 13 connected UDP
+= 53 sockets to 32 distinct remote addresses on a repeat read. No
+diagnostics. Numeric netstat -rn -f inet and inet6 showed default routes
+missing from the console. Extend the existing passive snapshot, keep
+source-reported adjacencies separate and compare successive reports.
+
+NETLAB-LIVE results, 28 December 2026. The new NetworkProjection tests
+first failed on two missing route functions. The new terminal tests first
+failed on the absent session and description support. Ruff later caught
+two shadowed imports in the route tests. Used mock.patch explicitly.
+
+* VERIFIED on macOS, local console with network and lab enabled, no
+  Ethernet sample. Browser Pause recorded 13 interface groups, 7 default
+  next hops, 0 usable cached neighbors, 37 remote addresses and 59 sockets.
+  Applying TCP highlighted 43. A peer marked TCP × 5 had 5 socket rows.
+  Clearing, resuming and reloading later gave 23 addresses and 42 sockets
+  at 18:14:08 local. These are observations at different times. The
+  managed report stayed unavailable throughout.
+* VERIFIED in an independent loopback viewer using only the site sections
+  from discovery-01-refvm-run1.json, original timestamps. Replacing
+  baseline with cable_cut by atomic rename changed the diagram from
+  7 to 6 participating nodes and 6 to 5 reciprocal links. Both snapshots
+  displayed Stale. Clicking Device 2 selected its port back to Device 1.
+  The ordinary dashboard was unaffected. No network identifiers were
+  saved from the Mac. The archived copy was removed after matching it
+  against the source. The view now keeps masked numbers stable across
+  reordering for identities still present, covered by an additional test.
+* VERIFIED in the native simulator via the browser. Load Three routers,
+  Run once, choose r1. Configuration refused before enable. Set description
+  on GigabitEthernet0/7, save config, disable that port, repeat, restore
+  startup and repeat. Tests showed h1 → h2 completion, failure, completion
+  at 25, 2000 and 25 virtual ms with 0, 1, 0 link drops respectively.
+  The interface label appeared on the physical jack and in Config.
+  Neither real traffic nor automatic failover was measured.
+* From development/infra/local, python3 -B -m unittest discover -s console
+  -q (65), node --test console/*.test.cjs (42), cargo test --locked -q
+  --manifest-path netlab/Cargo.toml (10 + 4 + 20 = 34), Ruff check and
+  format --check on changed Python, Prettier --check on changed JS/CSS
+  and git diff --check all exited 0. Native Linux and Windows route
+  collection, real managed switch, fault injection under load, fuzzing,
+  soak, physical enforcement and mutation of this console change NOT_RUN.
+
+The staged scanner rejected the long public Cisco lab PDF URL in
+NETLAB_BLUEPRINT_REVIEW.md as high entropy. Replaced the link with the
+publisher, exercise number and title. Scanner policy unchanged.

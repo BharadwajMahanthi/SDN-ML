@@ -38,9 +38,9 @@ def main() -> int:
     )
     inspect.add_argument("capture", type=Path)
     inspect.add_argument("html", type=Path)
-    commands.add_parser(
+    network = commands.add_parser(
         "network",
-        help="one passive OS network snapshot (local addresses and TCP peers)",
+        help="one passive snapshot of addresses, gateways, neighbors and connected peers",
     )
     commands.add_parser(
         "site", help="project an authorized collector report offline"
@@ -63,11 +63,12 @@ def main() -> int:
     web.add_argument(
         "--enable-network", action="store_true", help="allow local OS network snapshots"
     )
-    web.add_argument(
-        "--site-report",
-        type=Path,
-        help="read a local site report on each authorized network refresh",
-    )
+    for command in (web, network):
+        command.add_argument(
+            "--site-report",
+            type=Path,
+            help="read a local site report on each authorized network refresh",
+        )
     observe = commands.add_parser(
         "observe", help="sample local Ethernet metadata for up to two seconds"
     )
@@ -114,7 +115,7 @@ def main() -> int:
         print(json.dumps(site, indent=None if args.json else 2))
         return 0 if site["status"] == "reported" else 1
     if args.command == "network":
-        record = network_snapshot()
+        record = network_snapshot(args.site_report)
         print(json.dumps(record, indent=None if args.json else 2))
         return 1 if record["issues"] else 0
     root = next(

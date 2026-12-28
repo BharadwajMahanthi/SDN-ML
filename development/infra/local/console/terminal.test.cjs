@@ -11,6 +11,92 @@ function lab() {
     term.execute(node, text, { graph, edit: (f) => f(), traffic: (...a) => a });
   return { edge, h, s, send };
 }
+test("interactive EXEC and config modes are per device and never run system commands", () => {
+  const { s, h, send } = lab();
+  term.openSession(s);
+  term.openSession(h);
+  assert.equal(term.prompt(s), "s1>");
+  assert.equal(term.prompt(h), "h1#");
+  assert.match(send(s, "?"), /enable/);
+  for (const cmd of [
+    "configure terminal",
+    "conf t",
+    "wr",
+    "show running-config",
+    "reload",
+    "erase startup-config",
+    "hostname x",
+  ])
+    assert.throws(() => send(s, cmd), /enable/);
+  assert.equal(s.startup, undefined);
+  send(s, "enable");
+  assert.equal(term.prompt(s), "s1#");
+  send(s, "configure terminal");
+  send(s, "interface GigabitEthernet0/1");
+  term.openSession(s);
+  assert.equal(term.prompt(s), "s1(config-if)#");
+  assert.throws(() => send(s, "disable"));
+  send(s, "exit");
+  assert.equal(term.prompt(s), "s1(config)#");
+  send(s, "end");
+  send(s, "disable");
+  assert.equal(term.prompt(s), "s1>");
+  assert.match(send(s, "show interfaces"), /Gi0/);
+  for (const cmd of term.panelCommands(s, [
+    "configure terminal",
+    "hostname Edge",
+  ]))
+    send(s, cmd);
+  assert.equal(term.prompt(s), "Edge(config)#");
+  for (const cmd of term.panelCommands(s, ["write memory"])) send(s, cmd);
+  assert.equal(term.prompt(s), "Edge#");
+  assert.match(send(s, "show startup-config"), /hostname Edge/);
+});
+test("port descriptions survive recabling and startup restore, with validated import", () => {
+  const { s, send } = lab();
+  send(s, "conf t");
+  assert.throws(() => send(s, "description wrong mode"));
+  send(s, "interface Gi0/3");
+  send(s, "description Floor 3 uplink");
+  send(s, "end");
+  send(s, "copy running-config startup-config");
+  assert.match(
+    send(s, "show startup-config"),
+    /interface Gi0\/3\n description Floor 3 uplink/,
+  );
+  const graph = { nodes: [s, { id: "h2" }], links: [] };
+  term.attach(
+    graph,
+    { a: "s1", b: "h2", ports: { s1: 3, h2: 0 }, up: true },
+    (f) => f(),
+  );
+  assert.match(
+    term.execute(s, "show interfaces description", { graph }),
+    /Gi0\/3  up  Floor 3 uplink/,
+  );
+  send(s, "conf t");
+  send(s, "interface Gi0/3");
+  send(s, "no description");
+  assert.doesNotMatch(send(s, "show running-config"), /uplink/);
+  send(s, "end");
+  send(s, "reload");
+  assert.match(send(s, "show running-config"), /uplink/);
+  for (const descriptions of [
+    { 0: "bad" },
+    { 3: 42 },
+    { 3: "a".repeat(65) },
+    { 3: "a\nshutdown" },
+    { 3: "<tag>" },
+  ])
+    assert.throws(() => term.savedSettings(s.id, { descriptions }));
+  assert.match(send(s, "erase startup-config"), /confirm/i);
+  send(s, "cancel");
+  assert.ok(s.startup);
+  send(s, "write erase");
+  send(s, "confirm");
+  assert.equal(s.startup, undefined);
+  assert.match(send(s, "show running-config"), /uplink/);
+});
 test("administrative state is independent at each end", () => {
   const { edge, h, s, send } = lab();
   for (const node of [h, s]) {

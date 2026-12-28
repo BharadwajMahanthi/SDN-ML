@@ -109,6 +109,7 @@ on the next run. To test the return path, select r2 and enter each line.
 ```text
 show ip interface brief
 show ip route
+enable
 write memory
 configure terminal
 no ip route 10.0.1.0/24
@@ -205,7 +206,7 @@ routes to both LANs. Try the following in order.
    `ping 10.0.12.2` to check its direct neighbor, then `ping 10.0.2.1`
    to check r3 through r2. Only the second ping crosses the selected tap.
 2. On h1 enter `ping 10.0.2.2`. Look at **Replay** and **Packets**.
-3. On r2 enter `write memory`, `conf t`, `no ip route 10.0.1.0/24`
+3. On r2 enter `enable`, `write memory`, `conf t`, `no ip route 10.0.1.0/24`
    and `end`. Repeat the h1 ping. Replay should show a return path failure
    at r2. Enter `reload` on r2, then run **Ping every pair** in **Traffic**.
 4. To keep this lab, save each device's startup settings as needed,
@@ -265,6 +266,26 @@ for longer output. Enter `help`.
 The command set is deliberately limited to lab devices. No host shell, vendor
 firmware, SSH or arbitrary command execution is available.
 
+Router and switch consoles open at `>`. Use `enable` for privileged EXEC
+(`#`), `configure terminal` for global configuration and `interface Gi0/7`
+for interface mode. `exit` backs out one level, `end` leaves configuration
+and `disable` returns to user EXEC. These are simulator modes only.
+Panel changes show their equivalent commands. Hosts and programmatic
+command sessions retain their direct configuration access.
+
+On an interface, `description Floor 3 uplink` sets a label and
+`no description` clears it. Use `show interfaces description` to see
+administrative state, link state and labels. **Config** exports readable
+running and startup text. **Save topology** persists the whole project.
+`erase startup-config` requires `confirm` as the next command. It leaves
+the running configuration intact. Use `cancel` to abandon the operation.
+
+**Tests** shows the last 20 one-off requests including device pings.
+**Repeat** uses the original endpoints and protocol on today's configuration.
+Changing a cable or restoring startup lets you compare before and after.
+Loading a project, undo/redo or removing a device clears this tab-local history.
+Unavailable runs have no virtual time. Step-through sessions have their own trace.
+
 On h1 in the Tree layout try the following, one line at a time.
 
 ```text
@@ -278,7 +299,7 @@ udp h4 65535
 ```
 
 On s2 use `show mac address-table` to see the last run’s learned addresses.
-Enter `configure terminal`, `interface h1` and `shutdown`. Run `ping h4` on
+Enter `enable`, `configure terminal`, `interface h1` and `shutdown`. Run `ping h4` on
 h1 and inspect its timeout. In the s2 console enter `no shutdown` and repeat.
 The two port ends have independent administrative states. A separately
 disconnected link must also be restored. `delay 5` and `rate 10` change the
@@ -296,6 +317,7 @@ A switch port connected to a host or router has an access VLAN. Configurations a
 JSON. The following commands configure the same fields on the switch.
 
 ```text
+enable
 configure terminal
 interface h1
 switchport access vlan 10
@@ -372,7 +394,7 @@ Only use on a trusted single-user device. Masking obscures IPs on the screen.
 Other processes on the workstation can still query the loopback service.
 No scans, packet injection, remote name lookups or changes to interfaces occur.
 
-* macOS uses ifconfig, lsof, arp and ndp. Visibility follows the caller’s permissions.
+* macOS uses ifconfig, lsof, netstat, arp and ndp. Visibility follows the caller’s permissions.
 * Linux uses iproute2 (ip and ss). Windows uses the built-in PowerShell NetTCPIP
   cmdlets. Windows UDP peers are unavailable and produce a warning.
 * The displayed relationships join local interface addresses to non-loopback
@@ -384,6 +406,9 @@ No scans, packet injection, remote name lookups or changes to interfaces occur.
   read. **Pause** freezes the display. **Apply** highlights exact comma- or
   space-separated IPs, numeric ports, TCP or UDP. Other rows remain visible.
   Each source is bounded. More than 512 rows per category triggers a warning.
+* Default gateways are next-hop addresses from local routes, including virtual
+  and scoped routes. They do not establish which route a flow took. Select a
+  peer to narrow the socket table, then **All sockets** to clear selection.
 
 ### Optional site report
 
@@ -394,6 +419,27 @@ use `serve --enable-network --site-report FILE`. Point it at an authorized
 collector's regular JSON file. The console reads that path at each network
 refresh and masks site labels until you choose to show addresses and labels.
 Publish a complete file via atomic replacement on the same filesystem.
+
+The [discovery collector](../../../../docs/DISCOVERY.md) emits this format.
+For a local file handoff on macOS or Linux, one suggested path is
+`$HOME/.annulon/site.json` in an owner-only directory. No implicit file
+search is performed. A missing file is retried on each authorized refresh.
+
+```sh
+python3 development/infra/local/console serve --enable-lab --enable-network --site-report "$HOME/.annulon/site.json"
+python3 development/infra/local/console network --site-report "$HOME/.annulon/site.json"
+```
+
+Only reciprocal reports enter the diagram. Select a node or follow a port
+to inspect other claims. **Recent changes** compares successive observations
+within a visible session. Counts refer to added, missing and changed rows.
+An incomplete host snapshot breaks host comparison. Site comparison needs
+a newer report from the same source before the previous one expires.
+Conflicting files at the same timestamp and older replacements are withheld.
+The last 20 changes are held in the page. Resuming starts a new baseline.
+Collector timestamps, source names and device identity are assertions from
+the file. A stale snapshot stays marked stale. The console never schedules a
+collector scan, takes switch credentials or draws links from remote sockets.
 
 Version 1 accepts a source label, integer Unix seconds in `observed_at`,
 `valid_for_s` from 1 to 3600, 1–1024 devices and at most 4096 directional
@@ -537,6 +583,7 @@ Select a router cable and check **WireGuard tunnel**, or configure both ends
 from one router's terminal. For the Two routers project select r1, enter
 
 ```text
+enable
 configure terminal
 interface r2
 wireguard link

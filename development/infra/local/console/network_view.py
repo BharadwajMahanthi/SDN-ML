@@ -12,6 +12,8 @@ import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
+from site_report import read_site
+
 # Bound each local tool separately and never include its diagnostics in the API.
 MAX_BYTES = 2 * 1024 * 1024
 MAX_ROWS = 512
@@ -83,6 +85,7 @@ def _windows(table: str):
     queries = {
         "vpn": "Get-VpnConnection | Select-Object Name,ConnectionStatus",
         "interfaces": "Get-NetIPAddress | Select-Object InterfaceAlias,IPAddress",
+        "routes": "Get-NetRoute -PolicyStore ActiveStore | Where-Object { $_.DestinationPrefix -in '0.0.0.0/0','::/0' } | Select-Object InterfaceAlias,NextHop",
         "tcp": "Get-NetTCPConnection | Where-Object { $_.State -eq 'Established' } | Select-Object LocalAddress,LocalPort,RemoteAddress,RemotePort",
         "neighbors": "Get-NetNeighbor | Where-Object { $_.State -notin 'Unreachable','Incomplete' } | Select-Object InterfaceAlias,IPAddress,LinkLayerAddress",
     }
@@ -145,6 +148,35 @@ def _interfaces():
         raise OSError("unsupported OS")
 
 
+def _mac_gateways(text: str):
+    for line in text.splitlines():
+        cols = line.split()
+        if cols and cols[0] == "default":
+            _, gateway, flags, interface, *_ = cols
+            # Require up and gateway. Ignore direct, reject and blackhole routes.
+            if {"U", "G"} <= set(flags) and not {"R", "B"}.intersection(flags):
+                yield interface, gateway
+
+
+def _gateways(family: int | None):
+    if sys.platform == "darwin":
+        yield from _mac_gateways(
+            _read("/usr/sbin/netstat", "-rn", "-f", "inet" if family == 4 else "inet6")
+        )
+    elif sys.platform.startswith("linux"):
+        for row in json.loads(
+            _linux("ip", "-j", f"-{family}", "route", "show", "default")
+        ):
+            for hop in row.get("nexthops", [row]):
+                if hop.get("gateway"):
+                    yield hop["dev"], hop["gateway"]
+    elif sys.platform == "win32":
+        for row in _windows("routes"):
+            yield row["InterfaceAlias"], row["NextHop"]
+    else:
+        raise OSError("unsupported platform")
+
+
 def _mac_cache(text: str, ipv6: bool):
     for line in text.splitlines():
         cols = line.split()
@@ -184,7 +216,7 @@ def _usable(addr: str) -> bool:
     return not (ip.is_unspecified or ip.is_loopback or ip.is_multicast)
 
 
-def network_snapshot() -> dict:
+def network_snapshot(site_report: Path | None = None) -> dict:
     """Capture each source independently. Absence of a row cannot attest absence."""
     issues = []
 
@@ -210,37 +242,48 @@ def network_snapshot() -> dict:
         )
     else:
         neighbors = collect("Neighbor cache", _platform_cache)
-    return project(interfaces, streams, neighbors, issues)
+    if sys.platform == "win32":
+        gateways = collect("Default routes", lambda: _gateways(None))
+    else:
+        gateways = collect("IPv4 routes", lambda: _gateways(4))
+        gateways += collect("IPv6 routes", lambda: _gateways(6))
+    result = project(interfaces, streams, neighbors, issues, gateways)
+    if site_report is not None:
+        result["site"] = read_site(site_report)
+        status = result["site"]["status"]
+        if status != "reported":
+            issues.append(f"Site report {status}.")
+    return result
 
 
-def project(interfaces, streams, neighbors, issues):
+def project(interfaces, streams, neighbors, issues, gateways=()):
     bindings = {}
     cache = set()
+    routes = set()
     flows = set()
     skipped = 0
+
+    def interface_address(name, raw):
+        if not isinstance(name, str) or not name or len(name) > 128:
+            raise ValueError("invalid interface name")
+        return _address(raw)
+
     for name, raw in interfaces:
         try:
-            addr = _address(raw)
-            if not isinstance(name, str) or not name or len(name) > 128:
-                raise ValueError("invalid interface name")
+            addr = interface_address(name, raw)
             if _usable(addr):
                 bindings.setdefault(addr, set()).add(name)
         except (ValueError, AttributeError):
             skipped += 1
-    for name, raw, mac in neighbors:
-        if not _unicast(mac):
-            continue
-        try:
-            addr = _address(raw)
-            if (
-                _usable(addr)
-                and addr not in bindings
-                and isinstance(name, str)
-                and name
-            ):
-                cache.add((name, addr))
-        except (ValueError, AttributeError):
-            skipped += 1
+    cache_rows = ((name, raw) for name, raw, mac in neighbors if _unicast(mac))
+    for target, rows in ((cache, cache_rows), (routes, gateways)):
+        for name, raw in rows:
+            try:
+                addr = interface_address(name, raw)
+                if _usable(addr) and addr not in bindings:
+                    target.add((name, addr))
+            except (ValueError, AttributeError):
+                skipped += 1
     for src, sport, dst, dport, protocol in streams:
         try:
             src, dst = _address(src), _address(dst)
@@ -279,6 +322,10 @@ def project(interfaces, streams, neighbors, issues):
         ],
         "neighbors": [
             {"interface": n, "address": a} for n, a in bounded("Neighbors", cache)
+        ],
+        "gateways": [
+            {"interface": n, "address": a}
+            for n, a in bounded("Default gateways", routes)
         ],
         "connections": [
             {

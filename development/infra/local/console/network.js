@@ -1,4 +1,177 @@
 "use strict";
+// Compare evidence within one open view. A missing row is never a disconnect.
+function networkHistory() {
+  let host, site, watermark;
+  let numbers = new Map(),
+    nextNumber = 1;
+  const changes = [];
+  const key = (...parts) => JSON.stringify(parts);
+  const index = (rows, identity, content = () => "") =>
+    new Map(rows.map((r) => [identity(r), content(r)]));
+  function delta(before, after, noun) {
+    let added = 0,
+      missing = 0,
+      changed = 0;
+    for (const [id, v] of after) {
+      if (!before.has(id)) added++;
+      else if (before.get(id) !== v) changed++;
+    }
+    for (const id of before.keys()) if (!after.has(id)) missing++;
+    return added || missing || changed
+      ? `${noun} +${added} / −${missing}${changed ? " / " + changed + " changed" : ""}`
+      : "";
+  }
+  function remember(time, source, summary) {
+    const events = summary.filter(Boolean);
+    if (!events.length) return;
+    changes.unshift({ time, source, summary: events.join(" · ") });
+    // Aggregate counts only. Never retain a log of remote addresses.
+    changes.length = Math.min(changes.length, 20);
+  }
+  function noteSite(s) {
+    if (!s?.devices) {
+      numbers.clear();
+      site = undefined;
+      return s;
+    }
+    if (watermark && watermark.source !== s.source) {
+      numbers.clear();
+      site = watermark = undefined;
+      changes.length = 0;
+    }
+    if (
+      watermark &&
+      (s.observed_at < watermark.time ||
+        (s.observed_at === watermark.time && s.sha256 !== watermark.digest))
+    ) {
+      site = undefined;
+      return { status: "out of sequence" };
+    }
+    watermark = { source: s.source, time: s.observed_at, digest: s.sha256 };
+    // Inserting a row must not silently give its old neighbor's masked
+    // number to a different device. Retain identities for one report only.
+    numbers = index(
+      s.devices,
+      (d) => d.id,
+      (d) => numbers.get(d.id) ?? nextNumber++,
+    );
+    s = { ...s, numbers };
+    if (s.status !== "reported") {
+      site = undefined;
+      return s;
+    }
+    if (site?.time === s.observed_at) return s;
+    const next = {
+      time: s.observed_at,
+      expires: s.expires_at,
+      devices: index(
+        s.devices,
+        (d) => d.id,
+        (d) => key(d.capabilities, d.floor, d.rack, d.service),
+      ),
+      links: index(
+        s.links,
+        (l) => key(l.a, l.port_a, l.b, l.port_b),
+        (l) => l.state,
+      ),
+      paired: s.links.filter((l) => l.state === "reciprocal").length,
+    };
+    if (site && site.expires > next.time)
+      remember(next.time * 1000, "Site", [
+        delta(site.devices, next.devices, "Inventory"),
+        delta(site.links, next.links, "Links"),
+        site.paired !== next.paired
+          ? `Reciprocal ${site.paired} → ${next.paired}`
+          : "",
+      ]);
+    site = next;
+    return s;
+  }
+  function observe(record) {
+    const addressKey = (r) => key(r.interface, r.address);
+    const sample = {
+      gateways: index(record.gateways || [], addressKey),
+      cache: index(record.neighbors, addressKey),
+      sockets: index(record.connections, (c) =>
+        key(
+          c.protocol,
+          c.local,
+          c.local_port,
+          c.peer,
+          c.peer_port,
+          c.interface,
+        ),
+      ),
+    };
+    // A failed source or truncated table can look like mass removal.
+    const partial = record.issues.some((x) => !x.startsWith("Site report "));
+    if (host && !partial)
+      remember(Date.parse(record.observed_at), "Host", [
+        delta(host.gateways, sample.gateways, "Gateways"),
+        delta(host.cache, sample.cache, "Cache"),
+        delta(host.sockets, sample.sockets, "Sockets"),
+      ]);
+    host = partial ? undefined : sample;
+    return { ...record, site: noteSite(record.site) };
+  }
+  function gap() {
+    host = site = undefined;
+  }
+  return { observe, changes, gap };
+}
+// Lay out reciprocal components by hop distance. Port reports remain in
+// the inspector, including parallel cables, conflicts and one-sided claims.
+function siteLayout({ devices, links }) {
+  const edges = links.filter((l) => l.state === "reciprocal");
+  const adjacent = new Map();
+  function add(a, b) {
+    if (!adjacent.has(a)) adjacent.set(a, new Set());
+    adjacent.get(a).add(b);
+  }
+  for (const l of edges) {
+    add(l.a, l.b);
+    add(l.b, l.a);
+  }
+  const roots = devices
+    .filter((d) => adjacent.has(d.id))
+    .sort(
+      (a, b) =>
+        Number(b.capabilities.includes("router")) -
+          Number(a.capabilities.includes("router")) ||
+        adjacent.get(b.id).size - adjacent.get(a.id).size ||
+        (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+    );
+  const points = new Map();
+  let rows = 0,
+    columns = 0;
+  for (const root of roots) {
+    if (points.has(root.id)) continue;
+    const levels = [],
+      queue = [root.id];
+    points.set(root.id, { col: 0 });
+    for (const id of queue) {
+      const { col } = points.get(id);
+      (levels[col] ??= []).push(id);
+      for (const peer of adjacent.get(id)) {
+        if (points.has(peer)) continue;
+        points.set(peer, { col: col + 1 });
+        queue.push(peer);
+      }
+    }
+    const height = Math.max(...levels.map((v) => v.length));
+    for (const level of levels)
+      level.forEach(
+        (id, i) =>
+          (points.get(id).row = rows + (height - level.length) / 2 + i),
+      );
+    columns = Math.max(columns, levels.length);
+    rows += height;
+  }
+  return { points, edges, rows, columns };
+}
+if (typeof module !== "undefined")
+  module.exports = { networkHistory, siteLayout };
+
 const networkView = (() => {
   const ids = new Map();
   let version = 0,
@@ -9,18 +182,60 @@ const networkView = (() => {
     watch = [],
     latest = null;
   const period = 3000;
-  let selectedSiteDevice, siteSource;
+  let selectedSiteDevice,
+    siteSource,
+    history,
+    selectedPeer,
+    failed,
+    onVisibility,
+    expiry;
   function stop() {
     stopSampling?.();
     stopSampling = null;
     version++;
     clearTimeout(timer);
+    clearTimeout(expiry);
+    if (onVisibility)
+      document.removeEventListener("visibilitychange", onVisibility);
+    history = selectedPeer = onVisibility = undefined;
+    showAddresses = failed = false;
     latest = null;
     selectedSiteDevice = siteSource = undefined;
     ids.clear();
   }
   function matching(...values) {
     return values.some((value) => watch.includes(String(value).toLowerCase()));
+  }
+  function backbone(site, positions, name, current) {
+    const { points, edges, columns, rows } = siteLayout(site);
+    if (!edges.length) return "";
+    const width = 158,
+      height = 54,
+      dx = width + 62,
+      dy = height + 22;
+    const x = (p) => p.col * dx + dx / 2,
+      y = (p) => p.row * dy + dy / 2;
+    const edgesSvg = edges
+      .map((l) => {
+        const a = points.get(l.a),
+          b = points.get(l.b);
+        const bend =
+          a.col === b.col ? `Q ${x(a) + dx} ${(y(a) + y(b)) / 2}` : "L";
+        return `<path class="${l.a === current.id || l.b === current.id ? "incident" : ""}" d="M ${x(a)} ${y(a)} ${bend} ${x(b)} ${y(b)}"/>`;
+      })
+      .join("");
+    const boxes = [...points]
+      .map(([id, p]) => {
+        const i = positions.get(id),
+          label = name(id),
+          role = esc(site.devices[i].role);
+        const short = (s) => (s.length > 19 ? s.slice(0, 18) + "…" : s);
+        return `<g data-site="${i}" role="button" aria-label="Inspect ${label}" tabindex="0" aria-pressed="${id === current.id}" transform="translate(${x(p)} ${y(p)})">
+        <title>${label} · ${role}</title><rect x="${-width / 2}" y="${-height / 2}" width="${width}" height="${height}" rx="8"/>
+        <text y="-3">${short(label)}</text><text y="15">${short(role)}</text></g>`;
+      })
+      .join("");
+    return `<div class="site-fabric board"><svg width="${columns * dx + 36}" height="${rows * dy}" aria-label="Reciprocal links only">${edgesSvg}${boxes}</svg></div>`;
   }
   function paintSite(site) {
     const root = $("#site-map");
@@ -29,21 +244,31 @@ const networkView = (() => {
       (site?.devices ? " addresses and site labels" : " addresses");
     if (!site?.devices) {
       root.onclick = null;
+      root.onkeydown = null;
       selectedSiteDevice = siteSource = undefined;
       root.textContent = site
-        ? "Site report " + site.status + "."
-        : "Connect a local inventory feed with --site-report FILE.";
+        ? site.status === "unavailable"
+          ? "Managed devices · Waiting for a readable collector report"
+          : "Managed devices · Report " +
+            site.status +
+            ". No site topology displayed."
+        : "Managed devices · No collector linked. Use --site-report FILE to attach one.";
       return;
     }
     const { devices, links } = site;
     if (siteSource !== site.source) selectedSiteDevice = undefined;
     siteSource = site.source;
-    const labels = new Map(devices.map((d, i) => [d.id, "Device " + (i + 1)]));
+    const positions = new Map(devices.map((d, i) => [d.id, i]));
     const name = (id) =>
-      showAddresses ? esc(id) : labels.get(id) || "Unlisted peer";
+      showAddresses
+        ? esc(id)
+        : positions.has(id)
+          ? "Device " + site.numbers.get(id)
+          : "Unlisted peer";
     const current =
       devices.find((d) => d.id === selectedSiteDevice) ||
       devices.find((d) => d.service?.shortfall) ||
+      devices.find((d) => d.capabilities.includes("bridge")) ||
       devices[0];
     selectedSiteDevice = current.id;
     const floors = new Map();
@@ -60,29 +285,66 @@ const networkView = (() => {
       (l) => l.a === current.id || l.b === current.id,
     );
     const s = current.service;
-    const expired =
-      site.status === "stale" || Date.now() >= site.expires_at * 1000;
-    const old = root.querySelector(".site-floors");
-    const top = old?.scrollTop ?? 0,
-      focused = root.contains(document.activeElement);
+    const remaining = site.expires_at * 1000 - Date.now();
+    const expired = failed || site.status === "stale" || remaining <= 0;
+    clearTimeout(expiry);
+    if (!expired)
+      expiry = setTimeout(() => {
+        if (latest?.site === site) paintSite(site);
+      }, remaining);
+    function adjacency(l) {
+      const outgoing = l.a === current.id;
+      const peer = outgoing ? l.b : l.a;
+      const localPort = outgoing ? l.port_a : l.port_b;
+      const peerPort = outgoing ? l.port_b : l.port_a;
+      const index = positions.get(peer);
+      const symbol =
+        l.state === "reciprocal"
+          ? "↔"
+          : l.state === "conflict"
+            ? "!"
+            : outgoing
+              ? "→"
+              : "←";
+      return `<button class="site-hop" ${index === undefined ? "disabled" : 'data-site="' + index + '"'}><span>${showAddresses ? esc(localPort) : "Port"} ${symbol}</span><b>${name(peer)} ${showAddresses ? esc(peerPort) : ""}</b><small class="${l.state === "conflict" ? "warn" : ""}">${esc(l.state)}</small></button>`;
+    }
+    const scroll = [".site-floors", ".site-fabric", ".site-detail"].map(
+      (selector) => {
+        const el = root.querySelector(selector);
+        return [selector, el?.scrollLeft ?? 0, el?.scrollTop ?? 0];
+      },
+    );
+    const focused = root.contains(document.activeElement);
+    const diagramFocus = document.activeElement.closest(".site-fabric");
     root.innerHTML = `<div class="spread"><h3>Site map · ${devices.length} devices</h3>
     <span class="${expired ? "warn" : ""}">${paused ? "Paused · " : ""}${expired ? "Stale" : "Reported"} · ${new Date(site.observed_at * 1000).toLocaleString()}</span></div>
     <p>${showAddresses ? esc(site.source) + " · " : ""}${links.filter((l) => l.state === "reciprocal").length} reciprocal links · ${links.filter((l) => l.state === "conflict").length} conflicts · ${site.without_reciprocal.length} devices without reciprocal links</p>
+    ${backbone(site, positions, name, current)}
     <div class="site-grid"><div class="site-floors">${[...floors].map(([f, buttons], i) => `<section><b>${f ? (showAddresses ? "Floor " + esc(f) : "Group " + (i + 1)) : "Floor unknown"}</b><div>${buttons.join("")}</div></section>`).join("")}</div>
     <div class="site-detail"><h3>${name(current.id)}${showAddresses && current.rack ? " · Rack " + esc(current.rack) : ""}</h3>
     <p>Capabilities · ${esc(current.capabilities.join(" / ") || "unknown")}</p>
     ${s ? `<p class="${s.shortfall ? "warn" : ""}">${showAddresses ? esc(s.model) : "Model"} · ${s.ready} ready / ${s.desired} requested</p>` : ""}
-    ${neighbors.map((l) => `<div><b>${name(l.a)} ${showAddresses ? esc(l.port_a) : ""} ${l.state === "reciprocal" ? "↔" : "→"} ${name(l.b)} ${showAddresses ? esc(l.port_b) : ""}</b><small>${esc(l.state)}</small></div>`).join("") || "No port reports"}</div></div>
+    ${neighbors.map(adjacency).join("") || "No port reports"}</div></div>
     <small>Source-reported inventory only. A reciprocal link has matching reports from both ports. Unreported devices and connections remain unknown.</small>`;
-    root.querySelector(".site-floors").scrollTop = top;
+    for (const [selector, left, top] of scroll)
+      root.querySelector(selector)?.scrollTo(left, top);
     if (focused)
-      root
-        .querySelector('[aria-pressed="true"]')
-        ?.focus({ preventScroll: true });
+      (
+        (diagramFocus &&
+          root.querySelector('.site-fabric [aria-pressed="true"]')) ||
+        root.querySelector('.site-floors [aria-pressed="true"]')
+      )?.focus({ preventScroll: true });
+    root.onkeydown = (e) => {
+      if (e.target.matches("g[data-site]") && ["Enter", " "].includes(e.key)) {
+        e.preventDefault();
+        root.onclick(e);
+      }
+    };
     root.onclick = (e) => {
       const b = e.target.closest("[data-site]");
       if (!b) return;
       selectedSiteDevice = devices[+b.dataset.site].id;
+      root.querySelector(".site-detail").scrollTop = 0;
       paintSite(site);
     };
   }
@@ -90,6 +352,7 @@ const networkView = (() => {
     paintSite(latest.site);
     const {
       interfaces,
+      gateways = [],
       neighbors,
       connections,
       observed_at,
@@ -116,6 +379,7 @@ const networkView = (() => {
       return peers.get(ip);
     }
     for (const i of interfaces) group(i.name).addresses.push(i.address);
+    for (const g of gateways) peer(g.interface, g.address).gateway = true;
     for (const n of neighbors) peer(n.interface, n.address).cached = true;
     for (const c of connections) peer(c.interface, c.peer).flows.push(c);
     const watched = (c) =>
@@ -125,16 +389,23 @@ const networkView = (() => {
     const groupsSorted = [...groups].sort(
       (a, b) => b[1].peers.size - a[1].peers.size,
     );
+    const state = failed ? "Stale" : paused ? "Paused" : "Observed";
     $("#nettime").textContent =
-      `${paused ? "Paused" : "Observed"} · ${new Date(observed_at).toLocaleTimeString()} · ${platform}`;
+      `${state} · ${new Date(observed_at).toLocaleTimeString()} · ${platform}`;
     $("#vpn-state").textContent = vpn?.available
       ? `System VPN · ${vpn.connected} of ${vpn.profiles} profiles connected${vpn.unknown ? " · " + vpn.unknown + " unknown" : ""}`
       : "System VPN · manager unavailable";
-    $("#netissue").innerHTML = issues
-      .map((s) => `<p class="warn">${esc(s)}</p>`)
-      .join("");
+    $("#netissue").innerHTML =
+      (failed
+        ? "<p>Snapshot failed. Previous observations are stale.</p>"
+        : "") +
+      issues
+        .filter((s) => !s.startsWith("Site report "))
+        .map((s) => `<p class="warn">${esc(s)}</p>`)
+        .join("");
     $("#counts").innerHTML = [
       [groups.size - Number(groups.has(null)), "Interfaces in view"],
+      [gateways.length, "Default gateways"],
       [neighbors.length, "Cached neighbors"],
       [unique, "Remote addresses"],
       [connections.length, "Connected sockets"],
@@ -142,23 +413,75 @@ const networkView = (() => {
     ]
       .map(([n, k]) => `<div><strong>${n}</strong>${k}</div>`)
       .join("");
+    $("#netlog").innerHTML =
+      history.changes
+        .map(
+          (e) =>
+            `<div><time>${new Date(e.time).toLocaleTimeString()}</time> <b>${e.source}</b> ${esc(e.summary)}</div>`,
+        )
+        .join("") || "No changes between comparable samples.";
+    $("#logtitle").textContent = "Recent changes · " + history.changes.length;
+    const options = [];
+    let selected;
+    function peerButton(name, p) {
+      const index = options.push({ name, ip: p.ip }) - 1;
+      const active = p.flows.length > 0;
+      const picked = selectedPeer?.ip === p.ip && selectedPeer.name === name;
+      if (picked) selected = p;
+      const details = [
+        p.gateway && "Default gateway",
+        p.cached && "Neighbor cache",
+        active &&
+          [...new Set(p.flows.map((c) => c.protocol))].join(" + ") +
+            " × " +
+            p.flows.length,
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      return `<button data-peer="${index}" aria-pressed="${picked}" class="peer ${active ? "active" : ""} ${p.gateway ? "gateway" : ""} ${matching(p.ip) || p.flows.some(watched) ? "watch" : ""}"><b>${label(p.ip)}</b><small>${details}</small></button>`;
+    }
     const rows = groupsSorted
       .map(([name, group]) => {
         const peers = [...group.peers.values()];
         return `<div class="branch"><div class="adapter ${group.addresses.some((a) => matching(a)) ? "watch" : ""}"><b>${ico("server")} ${esc(name ?? "Unresolved")}</b><small>${group.addresses.map(label).join(" · ") || "No bound address"}</small></div>
- <div class="peers">${
-   peers
-     .map((p) => {
-       const active = p.flows.length > 0;
-       return `<div class="peer ${active ? "active" : ""} ${matching(p.ip) || p.flows.some(watched) ? "watch" : ""}"><b>${label(p.ip)}</b>
- <small>${p.cached ? "Neighbor cache" : ""}${p.cached && active ? " · " : ""}${active ? [...new Set(p.flows.map((c) => c.protocol))].join(" + ") + " × " + p.flows.length : ""}</small></div>`;
-     })
-     .join("") || "<small>No peers observed</small>"
- }</div></div>`;
+      <div class="peers">${peers.map((p) => peerButton(name, p)).join("") || "<small>No peers observed</small>"}</div></div>`;
       })
       .join("");
-    $("#netgraph").innerHTML =
-      `<div class="machine">${ico("network", 23)} This host</div>${rows || "<p>No network records available</p>"}`;
+    const graph = $("#netgraph");
+    const focused = options.length && document.activeElement?.dataset.peer;
+    graph.innerHTML = `<div class="machine">${ico("network", 23)} This host</div>${rows || "<p>No network records available</p>"}`;
+    graph.onclick = (e) => {
+      const target = e.target.closest("[data-peer]");
+      if (!target) return;
+      selectedPeer =
+        target.getAttribute("aria-pressed") === "true"
+          ? undefined
+          : options[+target.dataset.peer];
+      paint();
+    };
+    if (focused !== undefined)
+      graph
+        .querySelector('[aria-pressed="true"]')
+        ?.focus({ preventScroll: true });
+    const detail = $("#peer-detail");
+    detail.hidden = !selectedPeer;
+    if (selectedPeer) {
+      const suffix = selected
+        ? [
+            selected.gateway && "Configured next hop",
+            selected.cached && "Cached binding",
+            selected.flows.length + " connected sockets",
+          ]
+            .filter(Boolean)
+            .join(" · ")
+        : "No longer in this snapshot";
+      $("#peer-title").innerHTML =
+        `<b>${label(selectedPeer.ip)} · ${esc(selectedPeer.name ?? "Unresolved")}</b> ${suffix}`;
+    }
+    const visible = selectedPeer ? selected?.flows || [] : connections;
+    $("#socket-title").textContent = selectedPeer
+      ? "Selected sockets · " + visible.length
+      : "Socket table";
     $("#sockets").innerHTML = table(
       [
         "Protocol",
@@ -168,7 +491,7 @@ const networkView = (() => {
         "Port",
         "Interface",
       ],
-      connections
+      visible
         .map(
           (c) =>
             `<tr class="${watched(c) ? "watch" : ""}"><td>${esc(c.protocol)}</td><td>${label(c.local)}</td><td>${c.local_port}</td><td>${label(c.peer)}</td><td>${c.peer_port}</td><td>${esc(c.interface ?? "Unresolved")}</td></tr>`,
@@ -276,7 +599,7 @@ const networkView = (() => {
     const active = version;
     view.innerHTML = heading(
       "Live network",
-      "Passive OS snapshots  ·  Established TCP and connected UDP  ·  Neighbor cache",
+      "Local routes, neighbors and sockets · Read-only site inventory",
       `<a class="swap" href="#lab">${ico("lab")} Topology studio ${ico("arrow", 13)}</a>`,
     );
     if (!data.network_enabled) {
@@ -287,11 +610,12 @@ const networkView = (() => {
       return;
     }
     paused = false;
+    history = networkHistory();
     observationPanel(active);
     view.insertAdjacentHTML(
       "beforeend",
       `<div class="workbench"><div class="toolrow">
- <span id="nettime">Reading local tables…</span><button id="pause">Pause</button><button id="reveal">${showAddresses ? "Mask" : "Show"} addresses</button>
+ <span id="nettime">Reading local tables…</span><button id="refreshnet">Refresh</button><button id="pause">Pause</button><button id="reveal">${showAddresses ? "Mask" : "Show"} addresses</button>
  <div class="righttools"><label for="watch">Watchlist</label><input id="watch" type="text" maxlength="512" placeholder="IPs, ports, TCP or UDP" value="${esc(watch.join(", "))}"><button id="applywatch">Apply</button></div></div>
    <details class="vpn"><summary id="vpn-state">Reading system VPN…</summary>
    <p>Manager state cannot confirm which traffic uses a tunnel. Use existing profiles from your own terminal. Profile names stay out of this view.</p>
@@ -299,32 +623,51 @@ const networkView = (() => {
 python3 development/infra/local/console vpn connect PROFILE
 python3 development/infra/local/console vpn disconnect PROFILE</pre></details>
    <div id="netissue" role="status"></div><div id="site-map"></div><div id="counts"></div>
- <div class="netlegend"><span>Logical associations</span><span>Connected peer</span><span>Cached only</span><span>Watchlist</span></div>
+ <details class="net-history"><summary id="logtitle">Recent changes</summary><p>Added (+) and missing (−) rows in consecutive snapshots. Missing rows do not establish a disconnect. Latest 20 changes in this view.</p><div id="netlog"></div></details>
+ <div class="netlegend"><span>Select a peer to inspect sockets</span><span>Connected</span><span>Cache</span><span>Watchlist</span><span>Gateway</span></div>
+ <div id="peer-detail" hidden><span id="peer-title"></span><button id="clear-peer">All sockets</button></div>
  <div id="netgraph" class="board"></div>
- <div class="netnotes"><p id="cacheinfo"></p><p>Refreshes 3 seconds after each read. Cached entries do not establish presence. A single host cannot see all switches, other clients’ traffic, short flows or unconnected datagrams.</p></div></div>
- <div class="resultbox below"><h3>Socket table</h3><div id="sockets"></div></div>`,
+ <div class="netnotes"><p id="cacheinfo"></p><p>Logical view · Refreshes 3 seconds after each read. Gateways include virtual routes. Remote addresses can be internet services. One host cannot see every switch, client or short flow.</p></div></div>
+ <div class="resultbox below"><h3 id="socket-title">Socket table</h3><div id="sockets"></div></div>`,
     );
+    let pending = false;
     async function update() {
-      if (version !== active || paused) return;
-      if (!document.hidden) {
-        try {
-          const r = await request("/api/network");
-          if (version !== active || paused) return;
-          latest = r;
-          paint();
-        } catch {
-          if (version !== active || paused) return;
-          $("#netissue").textContent =
-            "Snapshot failed. Previous observations are stale.";
-          $("#nettime").textContent = "Stale";
-          if (latest?.site?.devices) {
-            latest.site.status = "stale";
-            paintSite(latest.site);
-          }
+      if (version !== active || paused || pending || document.hidden) return;
+      clearTimeout(timer);
+      pending = $("#refreshnet").disabled = true;
+      try {
+        const r = await request("/api/network");
+        if (version !== active || paused) return;
+        failed = false;
+        latest = history.observe(r);
+        paint();
+      } catch {
+        if (version !== active || paused) return;
+        failed = true;
+        history.gap();
+        $("#netissue").textContent =
+          "Snapshot failed. Previous observations are stale.";
+        $("#nettime").textContent = "Stale";
+        if (latest) paintSite(latest.site);
+      } finally {
+        pending = false;
+        if (active === version && !paused) {
+          $("#refreshnet").disabled = false;
+          if (!document.hidden) timer = setTimeout(update, period);
         }
       }
-      if (active === version && !paused) timer = setTimeout(update, period);
     }
+    $("#refreshnet").onclick = update;
+    $("#clear-peer").onclick = () => {
+      selectedPeer = undefined;
+      paint();
+    };
+    onVisibility = () => {
+      clearTimeout(timer);
+      if (document.hidden) history.gap();
+      else if (!paused) update();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
     $("#pause").onclick = () => {
       if (paused) {
         stop();
@@ -332,6 +675,7 @@ python3 development/infra/local/console vpn disconnect PROFILE</pre></details>
         return;
       }
       paused = true;
+      $("#refreshnet").disabled = true;
       stopSampling?.();
       clearTimeout(timer);
       $("#pause").textContent = "Resume";

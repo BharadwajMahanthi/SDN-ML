@@ -7,6 +7,7 @@ import threading
 import unittest
 from http.client import HTTPConnection
 from pathlib import Path
+from unittest import mock
 
 import network_view
 from lab_runner import executable, experiment, plan
@@ -410,6 +411,74 @@ class TopologyBoundary(unittest.TestCase):
 
 
 class NetworkProjection(unittest.TestCase):
+    def test_default_routes_are_scoped_and_distinct_from_neighbors(self):
+        routes = list(
+            network_view._mac_gateways(
+                "Destination Gateway Flags Netif Expire\n"
+                "default link#1 UCSIg en0 4\ndefault 192.0.2.1 UGScg en0\n"
+                "default 192.0.2.2 UGR en0\n192.0.2.3 192.0.2.1 UGH en0\n"
+                "default fe80::1%en0 UGcIg en0\ndefault fe80::1%en1 UGcIg en1"
+            )
+        )
+        self.assertEqual(len(routes), 3)
+        result = project(
+            [("en0", "192.0.2.4")],
+            [],
+            [],
+            [],
+            routes * 2
+            + [("en0", "::"), ("en0", "192.0.2.4"), ("en0", "bad"), ("", "192.0.2.8")],
+        )
+        self.assertEqual(
+            result["gateways"],
+            [
+                {"interface": "en0", "address": "192.0.2.1"},
+                {"interface": "en0", "address": "fe80::1"},
+                {"interface": "en1", "address": "fe80::1"},
+            ],
+        )
+        self.assertFalse(result["neighbors"] or result["connections"])
+        self.assertEqual(result["issues"], ["2 invalid address records skipped."])
+
+    def test_route_sources_and_partial_failure(self):
+        with (
+            mock.patch.object(network_view.sys, "platform", "linux"),
+            mock.patch.object(
+                network_view,
+                "_linux",
+                return_value='[{"dev":"a"},{"dev":"b","gateway":"192.0.2.1"}]',
+            ),
+        ):
+            self.assertEqual(list(network_view._gateways(4)), [("b", "192.0.2.1")])
+        with (
+            mock.patch.object(network_view.sys, "platform", "win32"),
+            mock.patch.object(
+                network_view,
+                "_windows",
+                return_value=[{"InterfaceAlias": "Ethernet", "NextHop": "192.0.2.2"}],
+            ),
+        ):
+            self.assertEqual(
+                list(network_view._gateways(None)), [("Ethernet", "192.0.2.2")]
+            )
+
+        def read(cmd, *args):
+            if cmd.endswith("netstat"):
+                if args[-1] == "inet6":
+                    raise OSError("private")
+                return "default 192.0.2.1 UG en0"
+            return "en0:\n  inet 192.0.2.8" if cmd.endswith("ifconfig") else ""
+
+        with (
+            mock.patch.object(network_view.sys, "platform", "darwin"),
+            mock.patch.object(network_view, "_read", read),
+        ):
+            result = network_view.network_snapshot()
+        self.assertEqual(
+            result["gateways"], [{"interface": "en0", "address": "192.0.2.1"}]
+        )
+        self.assertEqual(result["issues"], ["IPv6 routes unavailable or unreadable."])
+
     def test_linux_socket_endpoints_preserve_ports(self):
         rows = list(
             network_view._linux_sockets(

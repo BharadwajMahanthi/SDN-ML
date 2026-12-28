@@ -202,7 +202,25 @@ const nodeConsole = ((hardware) => {
       routes[parseAddress([dest], true)] = gateway(via);
     return { interfaces, routes };
   }
+  function description(value) {
+    if (
+      typeof value !== "string" ||
+      !/^[A-Za-z0-9 ._:/()-]{1,64}$/.test(value) ||
+      !value.trim() ||
+      value !== value.trim()
+    )
+      throw Error(
+        "Use 1–64 letters, numbers, spaces or . _ : / ( ) - for a port description.",
+      );
+    return value;
+  }
   function deviceSettings(n) {
+    const result = addressSettings(n);
+    for (const [port, value] of entries(n.descriptions, numbers(n.id).length))
+      (result.descriptions ??= {})[checkPort(n.id, port)] = description(value);
+    return result;
+  }
+  function addressSettings(n) {
     if (n.id[0] === "r") return routerSettings(n);
     if (n.interfaces !== undefined || n.routes !== undefined)
       throw Error("Router settings on another device.");
@@ -420,6 +438,7 @@ const nodeConsole = ((hardware) => {
         "svis",
         "routing",
         "interfaces",
+        "descriptions",
         "routes",
       ])
         delete n[key];
@@ -442,8 +461,11 @@ const nodeConsole = ((hardware) => {
     const ports = { ...config.ports };
     if (id[0] === "h") ports[0] ??= {};
     for (const p of Object.keys(config.interfaces || {})) ports[p] ??= {};
+    for (const p of Object.keys(config.descriptions || {})) ports[p] ??= {};
     for (const [p, row] of Object.entries(ports)) {
       lines.push("interface " + portName(+p));
+      if (config.descriptions?.[p])
+        lines.push(" description " + config.descriptions[p]);
       const cidr =
         id[0] === "h" ? address({ id, ...config }) : config.interfaces?.[p];
       if (cidr) lines.push(" ip address " + cidr);
@@ -460,8 +482,23 @@ const nodeConsole = ((hardware) => {
     if (!sessions.has(id)) sessions.set(id, { mode: "", port: null, log: [] });
     return sessions.get(id);
   }
+  // Interactive consoles start in user EXEC. The programmatic command API
+  // retains its privileged starting mode for existing project scripts.
+  function openSession(n) {
+    const state = session(n.id);
+    state.userExec ??= n.id[0] !== "h";
+    return state;
+  }
+  function panelCommands(n, commands) {
+    const state = openSession(n);
+    const prefix = [];
+    if (state.userExec) prefix.push("enable");
+    if (state.mode) prefix.push("end");
+    return [...prefix, ...commands];
+  }
   function prompt(n) {
     const { mode, port } = session(n.id);
+    if (session(n.id).userExec) return (n.name || n.id) + ">";
     return (
       (n.name || n.id) +
       (port !== null ? "(config-if)" : mode ? "(config)" : "") +
@@ -485,6 +522,43 @@ const nodeConsole = ((hardware) => {
     if (ports.some((e) => !e.ports)) assignPorts(graph.links);
     const link = ports.find((e) => e.ports[id] === state.port);
     const label = (e) => portName(e.ports[id]);
+    if (state.erasePending) {
+      const same = state.erasePending === n.startup;
+      delete state.erasePending;
+      if (cmd === "confirm" && same) {
+        edit(() => delete n.startup);
+        return "Startup configuration erased. Running configuration preserved.";
+      }
+      if (cmd === "cancel" || cmd === "confirm") return "Erase cancelled.";
+    }
+    if (cmd === "enable" && !state.mode) {
+      state.userExec = false;
+      return "Lab configuration commands available.";
+    }
+    if (!host && cmd === "disable" && !state.mode) {
+      state.userExec = true;
+      return "";
+    }
+    if (state.userExec) {
+      if (cmd === "help" || cmd === "?")
+        return (
+          "enable | show inventory | show interfaces | show ip interface brief | show ip route" +
+          (router ? " | ping <lab IP>" : " | show vlan brief")
+        );
+      if (!(
+        (cmd.startsWith("show ") && !cmd.endsWith("-config")) ||
+        cmd === "clear" ||
+        (router && cmd.startsWith("ping "))
+      ))
+        throw Error("Enter enable for privileged EXEC commands.");
+    }
+    if (cmd === "erase startup-config" || cmd === "write erase") {
+      if (state.mode)
+        throw Error("Use end before erasing startup configuration.");
+      if (!n.startup) throw Error("No startup configuration.");
+      state.erasePending = n.startup;
+      return "Erase saved configuration for this device? Type confirm or cancel.";
+    }
     if (
       ["write memory", "copy running-config startup-config", "wr"].includes(cmd)
     ) {
@@ -502,8 +576,6 @@ const nodeConsole = ((hardware) => {
         " cabled"
       );
     if (cmd === "show workload" && host) return hardware.workload(n);
-    if (cmd === "enable" && !state.mode)
-      return "Lab configuration commands available.";
     if (cmd === "show running-config")
       return configText(id, snapshot(n, ports));
     if (cmd === "show startup-config" || cmd === "reload") {
@@ -518,7 +590,8 @@ const nodeConsole = ((hardware) => {
     if (cmd === "help" || cmd === "?")
       return [
         "show running-config | show startup-config | show interfaces | show ip interface brief | show counters",
-        "write memory | copy running-config startup-config | reload",
+        "write memory | copy running-config startup-config | reload | erase startup-config",
+        "show interfaces description | description <text> | no description",
         host ? "show inventory | show workload" : "show inventory",
         host
           ? "ping <host or IP> | udp <host> [port] | tcp <host> [port] | http <host> [port] | dns <server> [hN.test] | web <server> [hN.test]"
@@ -532,7 +605,7 @@ const nodeConsole = ((hardware) => {
             ? "interface Gi0/1 | ip address IPv4/prefix | no ip address\nip route network/prefix next-hop | no ip route network/prefix\nwireguard link | no wireguard link (both ends of the selected cable)"
             : "interface Gi0/1 | switchport access vlan <id> | switchport trunk allowed vlan 10,20\ninterface vlan <id> | ip address <IPv4/prefix> | ip routing | no ip routing",
         "shutdown | no shutdown | delay <ms> | rate <Mbps>",
-        "exit | end | clear",
+        host ? "exit | end | clear" : "exit | end | disable | clear",
       ].join("\n");
     if (sw && ["show vlan brief", "show interfaces trunk"].includes(cmd)) {
       return (
@@ -592,13 +665,20 @@ const nodeConsole = ((hardware) => {
       return "";
     }
     if (
-      ["show interfaces", "show ip interface brief", "show counters"].includes(
-        cmd,
-      )
+      [
+        "show interfaces",
+        "show ip interface brief",
+        "show counters",
+        "show interfaces description",
+      ].includes(cmd)
     ) {
       if (cmd === "show counters" && !metrics)
         throw Error("No run for this configuration.");
-      if (router || cmd === "show ip interface brief") {
+      if (
+        router ||
+        cmd === "show ip interface brief" ||
+        cmd === "show interfaces description"
+      ) {
         const lines = portChoices(graph.links, id).map(
           ({ label, number, peer }) => {
             const e = ports.find((e) => e.ports[id] === number);
@@ -611,12 +691,17 @@ const nodeConsole = ((hardware) => {
                 : enabled(e)
                   ? "up"
                   : "down";
+            if (cmd === "show interfaces description")
+              return [label, status, n.descriptions?.[number]]
+                .filter(Boolean)
+                .join("  ");
             const ip = host
               ? address(n)
               : (n.interfaces?.[number] ?? "unassigned");
             return [label, ip, status, peer].filter(Boolean).join("  ");
           },
         );
+        if (cmd === "show interfaces description") return lines.join("\n");
         for (const [v, ip] of Object.entries(n.svis || {}))
           lines.push("Vlan" + v + "  " + ip);
         if (cmd !== "show counters") return lines.join("\n");
@@ -719,6 +804,15 @@ const nodeConsole = ((hardware) => {
     }
     if (!state.mode)
       throw Error("Unknown command. Enter help or configure terminal.");
+    if (cmd.startsWith("description ") || cmd === "no description") {
+      if (!Number.isInteger(state.port))
+        throw Error("Select a physical interface first.");
+      const values = { ...n.descriptions };
+      if (cmd === "no description") delete values[state.port];
+      else values[state.port] = description(args.slice(1).join(" "));
+      edit(() => (n.descriptions = values));
+      return "";
+    }
     if (cmd.startsWith("hostname ") && args.length === 2) {
       const name = args[1];
       validateIdentity({ ...n, name }, graph.nodes);
@@ -899,6 +993,8 @@ const nodeConsole = ((hardware) => {
     vlanId,
     vlanList,
     execute,
+    openSession,
+    panelCommands,
     log,
     prompt,
     session,

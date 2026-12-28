@@ -36,7 +36,11 @@ const devicePanel = ((cli) => {
       <div class="spread"><b>${hw.types[profile]} · ${n.id}</b><small>${rows.filter((x) => x.peer).length} / ${rows.length} cabled</small></div>
       <div class="jacks">${rows
         .map((x) => {
-          const info = x.label + " · " + x.state + " · " + x.remote;
+          const info = esc(
+            [x.label, x.state, x.remote, n.descriptions?.[x.number]]
+              .filter(Boolean)
+              .join(" · "),
+          );
           return `<button class="jack ${x.state}" title="${info}" aria-label="${info}" aria-pressed="${x.number === p.number}" data-jack="${x.number}"><i></i>${x.number || x.label}</button>`;
         })
         .join("")}</div></div>
@@ -65,6 +69,7 @@ const devicePanel = ((cli) => {
         );
     return `<label>Interface<select id="jack-select">${rows.map((x) => `<option value="${x.number}" ${x === p ? "selected" : ""}>${x.label} · ${x.state} · ${x.remote}</option>`).join("")}</select></label>
       <button data-set="${p.down ? "up" : "down"}">${p.down ? "Enable" : "Shut down"} ${p.label}</button>
+      ${field("Port description", "description", n.descriptions?.[p.number] ?? "")}
       ${vlans}
       ${host ? field("Default gateway", "gateway", n.gateway ?? "") : ""}
       ${
@@ -81,6 +86,8 @@ const devicePanel = ((cli) => {
       ${field("Hostname", "name", n.name || n.id)}
       <div class="spread"><small>${n.startup ? "Startup config saved" : "No startup config"}</small>
       ${n.startup ? '<button data-set="restore">Restore startup</button>' : ""}</div>
+      <div class="pair"><button data-export="running">Export running</button><button data-export="startup" ${n.startup ? "" : "disabled"}>Export startup</button></div>
+      ${n.startup ? (cli.session(n.id).erasePending ? '<div class="pair"><button data-set="confirm">Confirm erase</button><button data-set="cancel">Cancel</button></div>' : '<button data-set="erase">Erase startup</button>') : ""}
       <small>Equivalent lab commands</small><pre class="equivalent">${esc(cli.session(n.id).log.slice(-6).join("\n") || "Changes also appear in CLI.")}</pre>`;
   }
   function attributes(n) {
@@ -118,7 +125,7 @@ const devicePanel = ((cli) => {
       ${check ? `<pre role="status" class="equivalent">${esc(check)}</pre>` : ""}`;
   }
   function render(n, graph, terminal, expanded, check) {
-    const state = cli.session(n.id),
+    const state = cli.openSession(n),
       tab = state.tab || "physical";
     const tabs = {
       physical: "Physical",
@@ -149,6 +156,8 @@ const devicePanel = ((cli) => {
   function commands(action, p, value) {
     const global = ["configure terminal"];
     if (action === "restore") return ["reload"];
+    if (action === "erase") return ["erase startup-config"];
+    if (action === "confirm" || action === "cancel") return [action];
     if (action === "name") return [...global, "hostname " + value];
     if (action === "route" || action === "unroute")
       return [
@@ -164,6 +173,7 @@ const devicePanel = ((cli) => {
     if (action === "select") return select;
     const cmds = {
       down: "shutdown",
+      description: value ? "description " + value : "no description",
       up: "no shutdown",
       access: "switchport access vlan " + value,
       trunk: value
@@ -230,6 +240,16 @@ const devicePanel = ((cli) => {
           });
       }
       if (jack !== undefined) select(+jack);
+      if (b.dataset.export) {
+        const which = b.dataset.export;
+        const config = submit(["show " + which + "-config"]);
+        if (config)
+          download(
+            n.id + "-" + which + ".txt",
+            new Blob([config + "\n"], { type: "text/plain" }),
+          );
+        return;
+      }
       if (kind) test(kind, $("#device-peer").value);
       if (set === "attributes") {
         try {
