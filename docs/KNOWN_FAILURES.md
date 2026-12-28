@@ -4344,3 +4344,22 @@ regression test fails on the old tool. The six discovery modules were run again.
 second or less, have not been, and are REPORTED until they are.** Family: a measuring
 tool that reuses a previous measurement. VERIFIED on macOS by
 `tests/tools/test_mutate_bytecode.py`.
+
+### KF-163 — the console page sometimes loaded without its own scripts
+
+The console answers one request at a time and left the queue of waiting connections at
+Python's default of 5. A browser fetching the page's scripts together overflowed it, some
+connections were reset, and the page stayed on "Reading local evidence". Measured on
+macOS: 31 of 240 simultaneous requests reset, and 3 of 10 page loads stalled. With a queue
+of 128: 0 of 240, and 0 of 30. It predates the change that found it. Family: a default
+limit sized for one caller at a time. VERIFIED on macOS in Chrome; the regression test
+fails with the old value.
+
+### KF-164 — a flood of forged addresses would have blanked the map
+
+The watcher tracks 8192 addresses and the console refuses a report of more than 1024
+devices, so a flood would have turned the page to "invalid" while it was happening. Found by
+comparing the two limits, not by a failing run. Version 2 reports list at most 1024 devices
+and state how many are left out. Single-scan version 1 reports still have the problem.
+Family: two components with different limits on the same data. VERIFIED by a unit test that
+passes the watcher's report to the console's own reader.

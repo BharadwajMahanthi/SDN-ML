@@ -69,6 +69,18 @@ class Watch:
         new, self.read = rows[self.read:], len(rows)
         return new
 
+    def shown(self, new: list[dict]) -> bool:
+        """Whether the published report, which the console reads, carries them too."""
+        end = time.monotonic() + 3
+        while True:
+            rows = {(c["kind"], c["subject"], c["detail"])
+                    for c in json.loads(self.site.read_text())["changes"]}
+            if {(c["kind"], c["subject"], c["detail"]) for c in new} <= rows:
+                return True
+            if time.monotonic() > end:
+                return False
+            time.sleep(0.1)
+
 
 def main() -> int:
     part = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -123,6 +135,7 @@ def step(steps: list, watch: Watch, name: str, expected: list, scans: int = 2) -
     started = time.time()
     watch.scans(scans + 1)              # the first may have begun before the event
     got = watch.changes()
+    shown = watch.shown(got)
     left = list(got)
     for kind, subject, text in expected:
         hit = next((c for c in left if c["kind"] == kind and c["subject"] == subject
@@ -131,7 +144,8 @@ def step(steps: list, watch: Watch, name: str, expected: list, scans: int = 2) -
             left.remove(hit)
     steps.append({"step": name, "expected": expected, "reported": got,
                   "seconds": round(time.time() - started, 1),
-                  "ok": not left and len(got) == len(expected)})
+                  "in_site_report": shown,
+                  "ok": shown and not left and len(got) == len(expected)})
     return got
 
 

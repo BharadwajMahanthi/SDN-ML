@@ -16,23 +16,28 @@ import dataclasses
 import fcntl
 import json
 import os
+import re
 import signal
 import stat
 import sys
 import threading
 import time
+from collections import deque
+from datetime import datetime
 from pathlib import Path
 
 from annulon.discovery.changes import Change, Inventory, compare
 from annulon.discovery.crawl import _load, _publish, crawl
-from annulon.discovery.model import site_report
+from annulon.discovery.model import NetworkModel, _safe, site_report
 from annulon.discovery.snmp import SnmpClient, SnmpError
 
-__all__ = ["Watcher", "main"]
+__all__ = ["Watcher", "live_report", "main"]
 
 MIN_INTERVAL, MAX_INTERVAL = 5, 1200
 MAX_JOURNAL = 8 * 1024 * 1024
 MAX_INVENTORY = 32 * 1024 * 1024
+#: What one report carries. The console refuses more than 1024 devices.
+REPORT_DEVICES, REPORT_CHANGES, REPORT_FINDINGS = 1024, 50, 100
 
 
 class Watcher:
@@ -55,6 +60,7 @@ class Watcher:
             raise ValueError("another watcher is using this state directory") from exc
         try:
             self.known = self._read()
+            self.recent = self._tail()
         except BaseException:
             self._lock.close()
             raise
@@ -73,9 +79,29 @@ class Watcher:
                   encoding="utf-8") as f:
             return Inventory.load(f.read(MAX_INVENTORY))
 
+    def _tail(self) -> deque[Change]:
+        """The last changes, so a restart does not empty the console's list."""
+        recent: deque[Change] = deque(maxlen=REPORT_CHANGES)
+        for path in (self.journal_path.with_suffix(".jsonl.1"), self.journal_path):
+            if not os.path.lexists(path):
+                continue
+            with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), "rb") as f:
+                size = f.seek(0, os.SEEK_END)
+                f.seek(max(0, size - 256 * 1024))
+                lines = f.read().splitlines()
+            for line in lines:
+                try:
+                    change = Change(**json.loads(line))
+                    datetime.fromisoformat(change.at)
+                except (ValueError, TypeError):
+                    continue            # cut short by a crash, or by the seek above
+                recent.append(change)
+        return recent
+
     def scan(self, client, scope, seeds) -> tuple[object, list[Change]]:
         model = crawl(client, scope, seeds, known=self.known.addresses())
         changes = compare(self.known, model)
+        self.recent.extend(changes)
         # Journal first: a crash in between repeats a change instead of losing it.
         self._append(changes)
         if model.devices:
@@ -88,11 +114,49 @@ class Watcher:
         if (os.path.lexists(self.journal_path)
                 and self.journal_path.stat().st_size > MAX_JOURNAL):
             os.replace(self.journal_path, self.journal_path.with_suffix(".jsonl.1"))
-        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
-        with os.fdopen(os.open(self.journal_path, flags, 0o600), "w", encoding="utf-8") as f:
+        flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
+        with os.fdopen(os.open(self.journal_path, flags, 0o600), "r+", encoding="utf-8") as f:
+            end = os.fstat(f.fileno()).st_size
+            if end and os.pread(f.fileno(), 1, end - 1) != b"\n":
+                f.write("\n")           # a crash cut the last line short
             f.writelines(json.dumps(dataclasses.asdict(c)) + "\n" for c in changes)
             f.flush()
             os.fsync(f.fileno())
+
+
+def live_report(model: NetworkModel, source: str, valid_for_s: int, known: Inventory,
+                recent: deque[Change]) -> dict:
+    """The version 2 report: version 1, what is wrong now, and what changed.
+
+    A flood of forged addresses must not make the report too large to be shown,
+    since that is when it is needed. Hosts beyond the limit are counted instead.
+    """
+    doc = site_report(model, source, valid_for_s=valid_for_s)
+    omitted = {d["id"] for d in doc["devices"][REPORT_DEVICES:]}
+    doc["devices"] = doc["devices"][:REPORT_DEVICES]
+    doc["neighbors"] = [n for n in doc["neighbors"] if not {n[0], n[2]} & omitted]
+    listed = {d["id"] for d in doc["devices"]}
+    names = sorted((d.id for d in model.devices), key=len, reverse=True)
+
+    def entry(kind: str, subject: str, detail: str) -> dict:
+        row = {"kind": kind, "subject": _printable(subject), "detail": _printable(detail)}
+        owner = next((n for n in names if subject == n or subject.startswith(n + " ")), None)
+        ident = _safe(owner) if owner else "host-" + subject
+        return {**row, "device": ident} if ident in listed else row
+
+    details = {(f.kind, f.subject): f.detail for f in model.findings}
+    return {**doc, "version": 2, "hosts_omitted": len(omitted),
+            "findings_total": len(known.findings),
+            "findings": [entry(kind, subject, details.get((kind, subject), ""))
+                         for kind, subject in known.findings[:REPORT_FINDINGS]],
+            "changes": [{**entry(c.kind, c.subject, c.detail),
+                         "at": int(datetime.fromisoformat(c.at).timestamp())}
+                        for c in reversed(recent)]}
+
+
+def _printable(text: str) -> str:
+    """Names come from devices, so nothing in them may reach a page as markup or control."""
+    return re.sub(r"[^ -~]", "?", text)[:240]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -123,8 +187,9 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"{c.at}  {c.kind:22} {c.subject}  {c.detail}", flush=True)
                 if model.devices and args.site_report:
                     # Valid across two missed scans, then the console calls it stale.
-                    _publish(args.site_report, json.dumps(site_report(
-                        model, source, valid_for_s=max(30, 3 * args.interval))))
+                    _publish(args.site_report, json.dumps(live_report(
+                        model, source, max(30, 3 * args.interval), watcher.known,
+                        watcher.recent)))
                 done += 1
                 if done == args.count:
                     break

@@ -1,12 +1,19 @@
 """The loop: what it remembers, what it refuses, and what survives a crash."""
 
+import importlib
 import json
 import os
+import sys
+from collections import deque
+from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from annulon.discovery import watch as w
+from annulon.discovery.changes import Change, Inventory
+from annulon.discovery.model import Device, Finding, NetworkModel, Station
 from annulon.discovery.scope import Scope
 
 from .test_collect_and_config import GOOD, Client, two, write
@@ -168,3 +175,69 @@ def test_unusable_schedules_are_refused(tmp_path, monkeypatch, extra):
 def test_without_a_count_it_keeps_scanning(tmp_path, monkeypatch):
     with pytest.raises(AssertionError, match="does not stop"):
         run(tmp_path, monkeypatch, Client())
+
+
+def console():
+    """The console's own reader, so the two sides cannot drift apart."""
+    folder = str(Path(__file__).resolve().parents[2] / "infra" / "local" / "console")
+    sys.path.insert(0, folder)
+    try:
+        return importlib.import_module("site_report")
+    finally:
+        sys.path.remove(folder)
+
+
+def report_of(changes=(), findings=(), stations=(), name="core"):
+    at = datetime(2026, 12, 28, tzinfo=timezone.utc)
+    model = NetworkModel(at, (Device(name, "10.0.0.1", name, ("bridge",), ()),), (), (),
+                         tuple(stations), tuple(findings))
+    known = Inventory(findings=[[f.kind, f.subject] for f in findings])
+    return w.live_report(model, "office", 30, known, deque(changes, w.REPORT_CHANGES))
+
+
+AT = "2026-12-28T00:00:00+00:00"
+
+
+def test_the_console_accepts_what_the_watcher_publishes():
+    host = Station("02:00:00:00:00:05", (("core", "p1"),), ())
+    doc = report_of([Change(AT, "host_appeared", host.mac, "on core p1"),
+                     Change(AT, "address_taken_over", "10.0.0.9", "x")],
+                    [Finding("odd", "core p1", "why")], [host])
+    view = console().project_site(doc, doc["observed_at"])
+    assert [c["kind"] for c in view["changes"]] == ["address_taken_over", "host_appeared"]
+    assert "device" not in view["changes"][0]
+    assert view["changes"][1]["device"] == "host-" + host.mac
+    assert view["changes"][1]["at"] == doc["observed_at"]
+    assert view["findings"] == [{"kind": "odd", "subject": "core p1", "detail": "why",
+                                 "device": "core"}]
+
+
+def test_a_flood_or_a_hostile_name_cannot_make_the_report_unreadable():
+    evil = "\u202e<img src=x>\n" * 40
+    hosts = [Station(f"02:00:00:00:{n >> 8:02x}:{n & 255:02x}", ((evil, "p1"),), ())
+             for n in range(3000)]
+    doc = report_of([Change(AT, "finding_started", evil, evil)] * 80,
+                    [Finding("odd", f"{evil}{n}", evil) for n in range(300)], hosts, name=evil)
+    view = console().project_site(doc, doc["observed_at"])
+    assert len(view["devices"]) == 1024 and view["hosts_omitted"] == 3001 - 1024
+    assert len(view["links"]) == 1023       # only of hosts that are listed
+    assert view["findings_total"] == 300 and len(view["changes"]) == 50
+
+
+def test_recent_changes_survive_a_restart_and_a_line_cut_short(tmp_path):
+    first = watcher(tmp_path)
+    first.scan(two(), SCOPE, SEEDS)
+    before = list(first.recent)
+    first.close()
+    journal = tmp_path / "state" / "changes.jsonl"
+    with open(journal, "a") as f:
+        f.write('{"at": "2026')
+    again = watcher(tmp_path)
+    assert before and list(again.recent) == before
+    again.scan(Client(), SCOPE, SEEDS)
+    again.close()
+    # The new line was not joined to the broken one.
+    assert json.loads(journal.read_text().splitlines()[-1])["kind"] == "scan_failed"
+    last = watcher(tmp_path)
+    assert last.recent[-1].kind == "scan_failed"
+    last.close()

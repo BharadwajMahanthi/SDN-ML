@@ -2113,3 +2113,25 @@ check. For OID values they were not, and a stray line was joined to the value. T
 
 NOT_RUN: physical switches, vendor agents, long soak, load, an interval other than 5 s
 in the lab, and mutation of other modules on the corrected tool.
+
+### 2026-12-28 · DISCOVERY-04 · changes shown in the console
+
+The site report gained a version 2 (ADR-073 amendment). The console compared successive
+maps, which calls a quiet computer missing, so for a version 2 report that comparison is
+off and the watcher's own changes are shown.
+
+1. Comparing limits before writing: 8192 tracked against 1024 displayable (KF-164).
+2. The first browser run was stopped by the page's content security policy, because the
+   test driver evaluated a string. The driver was changed, not the policy.
+3. The second never rendered. The console log had no network request, so the page had
+   stalled. Ten loads: 3 stalled with some scripts failed. 240 requests, 12 at a time:
+   31 reset. Queue raised from 5 to 128: 0 of 240, 0 of 30 loads (KF-163).
+4. "Warning started" did not say which warning. It does now.
+
+VERIFIED: the watcher in REF-VM, its report on this Mac, a console reading it and
+Chrome showing it, in one live run (`discovery-04-console-live.json`). Lab parts hosts,
+outage and unplug passed, each step now also requiring the change in the published
+report. Mutation testing: `watch.py` 30 of 36, `site_report.py` 78 of 88. The new
+lines in `site_report.py` have no survivor; the ten are in earlier code and are open.
+
+NOT_RUN: a physical switch, Safari and Firefox, a console on Linux or Windows.

@@ -477,6 +477,13 @@ Collector timestamps, source names and device identity are assertions from
 the file. A stale snapshot stays marked stale. The console never schedules a
 collector scan, takes switch credentials or draws links from remote sockets.
 
+A report from the discovery watcher is version 2. It adds **Open warnings** and **What
+changed**, taken from the collector and masked with the other labels. For such a report
+the page no longer compares maps itself, because a quiet computer missing from one map
+has not left. Version 2 requires `findings` (at most 100), `findings_total`, `changes`
+(at most 50, each with `at` in Unix seconds) and `hosts_omitted`. Entries hold `kind`,
+`subject`, `detail` and optionally the `device` they concern.
+
 Version 1 accepts a source label, integer Unix seconds in `observed_at`,
 `valid_for_s` from 1 to 3600, 1–1024 devices and at most 4096 directional
 neighbor reports, all within 2 MiB. Each report names the reporting device,

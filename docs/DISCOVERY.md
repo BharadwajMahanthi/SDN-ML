@@ -57,6 +57,10 @@ intruder already present is part of it. Read the findings printed with it.
 | `finding_started`, `finding_cleared` | a finding below; cleared only while every known device answers |
 | `scan_failed`, `inventory_full` | nothing answered; more than 8192 addresses |
 
+Netlab's Live network page lists these under **What changed**, beside **Open
+warnings**, when it is started with `--site-report ~/.annulon/site.json`. Names stay
+hidden until you choose to show them. After a restart the last 50 are still listed.
+
 A computer that is merely quiet is **not** reported. Switches forget quiet machines
 in about five minutes, so that would report the whole building every night. When a
 switch stops answering, that is one report, not one per computer behind it.
@@ -180,8 +184,9 @@ write, the exact journal size limit, an explicit close and the `__main__` guard.
 - A switch that is retired stays "unreachable", and while any device is unreachable no
   finding is cleared. A renamed switch looks like a new one. There is no command to
   accept either; deleting the state directory starts a new baseline.
-- The site report has no field for findings, claims or changes, so the console does
-  not show them yet. They are in `model.json` and `changes.jsonl`.
+- The console shows the last 50 changes, the first 100 open findings and 1024 devices,
+  and says how many hosts are left out. Everything is in `changes.jsonl`. A report from
+  a single scan (`crawl`) is version 1 and carries neither findings nor changes.
 
 ## Task record · 28 December 2026
 
@@ -208,5 +213,4 @@ not represent that attack.
 **NOT_RUN.** Physical switches, vendor agents, per-VLAN tables, load, soak, and
 fuzzing of the SNMP parser.
 
-**Next.** One real managed switch, then a findings and changes field in the site
-report, agreed with the console.
+**Next.** One real managed switch.

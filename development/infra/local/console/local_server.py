@@ -50,6 +50,11 @@ def server(
     sessions = Sessions()
 
     class ConsoleServer(HTTPServer):
+        # Requests are answered one at a time, so a browser fetching the page's
+        # scripts together has to wait. With the default of 5 some were reset
+        # instead, and the page stalled without them (KF-163).
+        request_queue_size = 128
+
         def service_actions(self):
             sessions.expire()
 

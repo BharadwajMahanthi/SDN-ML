@@ -2558,9 +2558,15 @@ has no field for findings, so the console cannot show attack warnings.
 ~/.annulon/site.json --interval 60` repeats the scan, keeps an inventory across
 restarts, and writes what appeared, moved, disconnected or returned to
 `DIR/changes.jsonl`. VERIFIED on REF-VM only, six runs in three parts, with idle and
-undisturbed networks as controls ([DISCOVERY](DISCOVERY.md), KF-161). The site report
-format is unchanged, so the console shows the map and not the changes; that needs a
-field agreed with NETLAB. Physical switches remain NOT_RUN.
+undisturbed networks as controls ([DISCOVERY](DISCOVERY.md), KF-161). Physical switches
+remain NOT_RUN.
 
 KF-162: `tools/mutate.py` could reuse a previous mutant's compiled code. Fixed.
 Mutation results for fast tests outside discovery need to be run again.
+
+## 2026-12-28 · DISCOVERY-04 · changes in the Netlab console
+
+The watcher now publishes a version 2 site report, and the console's Live network page
+shows open warnings and the last 50 changes with it ([DISCOVERY](DISCOVERY.md), ADR-073
+amendment). Consoles started earlier must be restarted. NETLAB: `request_queue_size` in
+`local_server.py` was raised because page loads could lose scripts (KF-163).

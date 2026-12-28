@@ -2,6 +2,7 @@
 
 import json
 import os
+import socket
 import tempfile
 import threading
 import time
@@ -12,7 +13,14 @@ from unittest.mock import patch
 
 import local_server
 from evidence import MAX_FILE, read_artifact
-from site_report import MAX_DEVICES, MAX_REPORTS, project_site, read_site
+from site_report import (
+    MAX_CHANGES,
+    MAX_DEVICES,
+    MAX_FINDINGS,
+    MAX_REPORTS,
+    project_site,
+    read_site,
+)
 
 
 def report():
@@ -37,6 +45,34 @@ def report():
             ["B", "2", "D", "nic"],
         ],
     }
+
+
+class Waiting(unittest.TestCase):
+    def test_a_browsers_burst_of_connections_waits_instead_of_being_reset(self):
+        with tempfile.TemporaryDirectory() as folder:
+            with local_server.server(Path(folder), None, 0, False) as http:
+                port = http.server_port
+                # All queued before the first is accepted.
+                clients = [
+                    socket.create_connection(("127.0.0.1", port), 5) for _ in range(30)
+                ]
+                try:
+                    for c in clients:
+                        c.sendall(
+                            b"GET /network.js HTTP/1.0\r\nHost: 127.0.0.1:%d\r\n\r\n"
+                            % port
+                        )
+                    worker = threading.Thread(target=http.serve_forever, daemon=True)
+                    worker.start()
+                    try:
+                        for c in clients:
+                            self.assertIn(b"200", c.recv(64))
+                    finally:
+                        http.shutdown()
+                        worker.join()
+                finally:
+                    for c in clients:
+                        c.close()
 
 
 class SiteProjection(unittest.TestCase):
@@ -112,6 +148,52 @@ class SiteProjection(unittest.TestCase):
         ]:
             with self.assertRaises(ValueError):
                 project_site({**doc, **change}, 101)
+
+    def test_version_two_adds_attributed_changes_and_warnings(self):
+        entry = {"kind": "host_moved", "subject": "02:00 <b>", "detail": "from A 1"}
+        doc = {
+            **report(),
+            "version": 2,
+            "findings": [{**entry, "kind": "odd", "device": "A"}],
+            "findings_total": 7,
+            "changes": [{**entry, "at": 90}],
+            "hosts_omitted": 3,
+        }
+        view = project_site(doc, 101)
+        self.assertEqual(view["version"], 2)
+        for name in ("findings", "findings_total", "changes", "hosts_omitted"):
+            self.assertEqual(view[name], doc[name])
+        self.assertNotIn("changes", project_site(report(), 101))
+        full = {**doc, "changes": doc["changes"] * MAX_CHANGES}
+        self.assertEqual(len(project_site(full, 101)["changes"]), MAX_CHANGES)
+        bad_rows = [
+            {**entry},
+            {**entry, "at": True},
+            {**entry, "at": -1},
+            {**entry, "at": 1, "more": 1},
+            {**entry, "at": 1, "device": "Z"},
+            {**entry, "at": 1, "kind": "Host moved"},
+            {**entry, "at": 1, "detail": "line\nbreak"},
+            {**entry, "at": 1, "detail": "x" * 241},
+            {**entry, "at": 1, "subject": 5},
+            [],
+        ]
+        for change in [
+            *({"changes": [row]} for row in bad_rows),
+            {"changes": doc["changes"] * (MAX_CHANGES + 1)},
+            {"changes": None},
+            {"findings": doc["findings"] * (MAX_FINDINGS + 1), "findings_total": 999},
+            {"findings_total": 0},
+            {"hosts_omitted": -1},
+            {"version": 1},
+            {"version": 3},
+            {"version": 2.0, "devices": []},
+        ]:
+            with self.subTest(change=str(change)[:80]), self.assertRaises(ValueError):
+                project_site({**doc, **change}, 101)
+        for name in ("findings", "findings_total", "changes", "hosts_omitted"):
+            with self.assertRaises(ValueError):
+                project_site({k: v for k, v in doc.items() if k != name}, 101)
 
     def test_file_replacement_size_duplicate_keys_and_privacy(self):
         with tempfile.TemporaryDirectory() as folder:

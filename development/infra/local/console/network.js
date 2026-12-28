@@ -56,7 +56,9 @@ function networkHistory() {
       (d) => numbers.get(d.id) ?? nextNumber++,
     );
     s = { ...s, numbers };
-    if (s.status !== "reported") {
+    // A watcher that remembers has already said what changed. Differences
+    // between two maps would contradict it whenever a computer is only quiet.
+    if (s.status !== "reported" || s.changes) {
       site = undefined;
       return s;
     }
@@ -169,8 +171,66 @@ function siteLayout({ devices, links }) {
   }
   return { points, edges, rows, columns };
 }
+const siteKinds = {
+  baseline_recorded: "Watching started",
+  scan_failed: "! Scan failed",
+  device_appeared: "New switch or router",
+  device_unreachable: "! Switch or router stopped answering",
+  device_returned: "Switch or router answers again",
+  cable_appeared: "New cable",
+  cable_lost: "! Cable lost",
+  cable_returned: "Cable restored",
+  host_appeared: "New computer",
+  host_moved: "Computer moved",
+  host_disconnected: "Computer unplugged",
+  host_returned: "Computer back",
+  many_hosts_appeared: "! Many new addresses on one port",
+  many_hosts_moved: "! Many addresses moved to one port",
+  many_hosts_disconnected: "! Many computers lost on one port",
+  many_hosts_returned: "Many computers back on one port",
+  address_taken_over: "! IP address changed owner",
+  inventory_full: "! Too many addresses to track",
+  finding_started: "! New warning",
+  finding_cleared: "Warning cleared",
+  unverified_infrastructure_claim: "! Unproven switch or router",
+  neighbour_claim_contradicted: "! Device posing as a known one",
+  infrastructure_mac_on_unconfirmed_port: "! Switch or router address on another port",
+  announced_address_learned_elsewhere: "! Announced address seen on another port",
+  several_stations_on_one_port: "! Several devices share a port",
+  station_seen_on_several_ports: "! One device seen on several ports",
+  address_held_by_several_macs: "! IP address used by several devices",
+  address_answers_as_another_device: "! Address answers as another device",
+  duplicate_chassis_id: "! Two devices share one identity",
+};
+// Labels stay out unless shown: subject and detail name devices and addresses.
+function siteEntry(entry, showLabels) {
+  const plain = (kind) =>
+    Object.hasOwn(siteKinds, kind)
+      ? siteKinds[kind]
+      : "! " + kind.replaceAll("_", " ");
+  const text = plain(entry.kind);
+  const attention = text.startsWith("! ");
+  let title = text.replace("! ", ""),
+    detail = entry.detail;
+  // These two carry the kind of warning in front of its explanation.
+  const about =
+    /^finding_(started|cleared)$/.test(entry.kind) &&
+    /^([a-z][a-z_]*)(?:: |$)/.exec(detail);
+  if (about) {
+    title += ": " + plain(about[1]).replace("! ", "");
+    detail = detail.slice(about[0].length);
+  }
+  return {
+    title,
+    attention,
+    device: entry.device,
+    text: showLabels
+      ? [entry.subject, detail].filter(Boolean).join(" · ")
+      : "",
+  };
+}
 if (typeof module !== "undefined")
-  module.exports = { networkHistory, siteLayout };
+  module.exports = { networkHistory, siteLayout, siteEntry, siteKinds };
 
 const networkView = (() => {
   const ids = new Map();
@@ -310,7 +370,21 @@ const networkView = (() => {
               : "←";
       return `<button class="site-hop" ${index === undefined ? "disabled" : 'data-site="' + index + '"'}><span>${showAddresses ? esc(localPort) : "Port"} ${symbol}</span><b>${name(peer)} ${showAddresses ? esc(peerPort) : ""}</b><small class="${l.state === "conflict" ? "warn" : ""}">${esc(l.state)}</small></button>`;
     }
-    const scroll = [".site-floors", ".site-fabric", ".site-detail"].map(
+    function entries(rows) {
+      return rows
+        .map((row) => {
+          const e = siteEntry(row, showAddresses);
+          const index = positions.get(e.device);
+          return `<li class="${e.attention ? "warn" : ""}">${row.at === undefined ? "" : `<time>${new Date(row.at * 1000).toLocaleString()}</time>`}<span><b>${esc(e.title)}</b>${e.text ? " " + esc(e.text) : ""}</span>${index === undefined ? "" : `<button data-site="${index}">${name(e.device)}</button>`}</li>`;
+        })
+        .join("");
+    }
+    const watched = site.changes
+      ? `<div class="site-watch"><section><h3>Open warnings · ${site.findings_total}</h3><ul class="site-findings">${entries(site.findings) || "<li>None reported</li>"}</ul>${site.findings_total > site.findings.length ? `<small>First ${site.findings.length} shown.</small>` : ""}</section>
+      <section><h3>What changed</h3><ul class="site-changes">${entries(site.changes) || "<li>Nothing yet</li>"}</ul></section></div>
+      ${site.hosts_omitted ? `<p class="warn">${site.hosts_omitted} more hosts are not on this map.</p>` : ""}`
+      : "";
+    const scroll = [".site-findings", ".site-changes", ".site-floors", ".site-fabric", ".site-detail"].map(
       (selector) => {
         const el = root.querySelector(selector);
         return [selector, el?.scrollLeft ?? 0, el?.scrollTop ?? 0];
@@ -321,13 +395,14 @@ const networkView = (() => {
     root.innerHTML = `<div class="spread"><h3>Site map · ${devices.length} devices</h3>
     <span class="${expired ? "warn" : ""}">${paused ? "Paused · " : ""}${expired ? "Stale" : "Reported"} · ${new Date(site.observed_at * 1000).toLocaleString()}</span></div>
     <p>${showAddresses ? esc(site.source) + " · " : ""}${links.filter((l) => l.state === "reciprocal").length} reciprocal links · ${links.filter((l) => l.state === "conflict").length} conflicts · ${site.without_reciprocal.length} devices without reciprocal links</p>
+    ${watched}
     ${backbone(site, positions, name, current)}
     <div class="site-grid"><div class="site-floors">${[...floors].map(([f, buttons], i) => `<section><b>${f ? (showAddresses ? "Floor " + esc(f) : "Group " + (i + 1)) : "Floor unknown"}</b><div>${buttons.join("")}</div></section>`).join("")}</div>
     <div class="site-detail"><h3>${name(current.id)}${showAddresses && current.rack ? " · Rack " + esc(current.rack) : ""}</h3>
     <p>Capabilities · ${esc(current.capabilities.join(" / ") || "unknown")}</p>
     ${s ? `<p class="${s.shortfall ? "warn" : ""}">${showAddresses ? esc(s.model) : "Model"} · ${s.ready} ready / ${s.desired} requested</p>` : ""}
     ${neighbors.map(adjacency).join("") || "No port reports"}</div></div>
-    <small>Source-reported inventory only. A reciprocal link has matching reports from both ports. Unreported devices and connections remain unknown.</small>`;
+    <small>Source-reported inventory only. A reciprocal link has matching reports from both ports. Unreported devices and connections remain unknown.${site.changes ? " A quiet computer can leave the map without having been unplugged. The first scan was accepted as normal." : ""}</small>`;
     for (const [selector, left, top] of scroll)
       root.querySelector(selector)?.scrollTo(left, top);
     if (focused)

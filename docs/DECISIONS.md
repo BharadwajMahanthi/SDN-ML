@@ -2256,3 +2256,12 @@ budgets omit runtime overhead unless included by the planner.
 feed remain valid. Test conflicting, malformed, replaced and stale reports,
 old file import, CLI equivalence, capacity limits and a cut virtual link.
 Site deployment and inference require independent measurements.
+
+**Amendment, 2026-12-28 (DISCOVERY-04): version 2.** The owner asked to see changes in
+the console. Version 2 is version 1 plus `findings`, `findings_total`, `changes` and
+`hosts_omitted`, all required. It comes from a collector that keeps scanning and
+remembers. Version 1 is still read, and a single scan still writes it. An optional field
+in version 1 was rejected: a console that ignored it would show a map with its warnings
+silently missing. Consoles started before this change call version 2 invalid and must be
+restarted. The new text is the collector's claim, limited to printable ASCII and escaped
+by the page, and reaches nothing but the display.

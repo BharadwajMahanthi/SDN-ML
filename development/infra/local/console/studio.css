@@ -45,6 +45,38 @@
     border-left: 1px dashed #86d6ce;
   }
 }
+.site-watch {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 18px;
+  margin-top: 12px;
+}
+.site-watch ul {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  max-height: 220px;
+  overflow: auto;
+}
+.site-watch li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  align-items: center;
+  padding: 7px 9px;
+  border-left: 3px solid var(--line);
+  margin-bottom: 5px;
+}
+.site-watch li.warn {
+  border-left-color: #f9bc71;
+}
+.site-watch li.warn b {
+  color: #f9bc71;
+}
+.site-watch time {
+  grid-column: 1 / -1;
+  font-size: 12px;
+}
 .site-fabric.board {
   margin-top: 12px;
   max-height: 300px;

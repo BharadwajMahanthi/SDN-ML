@@ -1,0 +1,142 @@
+{
+ "experiment": "discovery-console-live",
+ "verdict": "VERIFIED",
+ "chain": "REF-VM watcher, report file on the Mac, console, Chrome",
+ "lab": {
+  "experiment": "refvm-discovery-watch-outage",
+  "steps": [
+   {
+    "step": "cutting floor 3 off is one report, not one per computer",
+    "expected": [
+     [
+      "device_unreachable",
+      "floor3",
+      "10.50.0.13"
+     ]
+    ],
+    "reported": [
+     {
+      "at": "2026-12-28T14:37:24+00:00",
+      "kind": "device_unreachable",
+      "subject": "floor3",
+      "detail": "10.50.0.13 does not answer; hosts behind it cannot be observed"
+     }
+    ],
+    "seconds": 26.6,
+    "in_site_report": true,
+    "ok": true
+   },
+   {
+    "step": "and its return is one report",
+    "expected": [
+     [
+      "device_returned",
+      "floor3",
+      ""
+     ]
+    ],
+    "reported": [
+     {
+      "at": "2026-12-28T14:37:47+00:00",
+      "kind": "device_returned",
+      "subject": "floor3",
+      "detail": "answers at 10.50.0.13"
+     }
+    ],
+    "seconds": 18.3,
+    "in_site_report": true,
+    "ok": true
+   },
+   {
+    "step": "a computer taking the address of one that was unplugged",
+    "expected": [
+     [
+      "host_appeared",
+      "4a:d0:68:d5:c9:2b",
+      "on floor2"
+     ],
+     [
+      "address_taken_over",
+      "10.50.0.141",
+      "was e6:f2:ce:ef:34:2e"
+     ],
+     [
+      "host_disconnected",
+      "e6:f2:ce:ef:34:2e",
+      "port down: floor4 p1"
+     ]
+    ],
+    "reported": [
+     {
+      "at": "2026-12-28T14:38:07+00:00",
+      "kind": "address_taken_over",
+      "subject": "10.50.0.141",
+      "detail": "was e6:f2:ce:ef:34:2e (no longer holds it), now 4a:d0:68:d5:c9:2b on floor2 p3"
+     },
+     {
+      "at": "2026-12-28T14:38:07+00:00",
+      "kind": "host_appeared",
+      "subject": "4a:d0:68:d5:c9:2b",
+      "detail": "on floor2 p3 as 10.50.0.141"
+     },
+     {
+      "at": "2026-12-28T14:38:12+00:00",
+      "kind": "host_disconnected",
+      "subject": "e6:f2:ce:ef:34:2e",
+      "detail": "last seen 2026-12-28T14:38:02+00:00; port down: floor4 p1"
+     }
+    ],
+    "seconds": 40.0,
+    "in_site_report": true,
+    "ok": true
+   },
+   {
+    "step": "a computer starting to announce itself as a switch",
+    "expected": [
+     [
+      "finding_started",
+      "floor2 p3",
+      "unverified_infrastructure_claim"
+     ]
+    ],
+    "reported": [
+     {
+      "at": "2026-12-28T14:38:49+00:00",
+      "kind": "finding_started",
+      "subject": "floor2 p3",
+      "detail": "unverified_infrastructure_claim: announces bridge+router as 4a:d0:68:d5:c9:2b but has not authenticated"
+     }
+    ],
+    "seconds": 16.9,
+    "in_site_report": true,
+    "ok": true
+   }
+  ],
+  "error": null,
+  "interval_seconds": 5,
+  "environment": {
+   "attested_by": "annulon-attest-platform.service, as root, each boot",
+   "kernel_machine": "aarch64",
+   "kernel_release": "6.8.0-155-generic",
+   "product_name": "Apple Virtualization Generic Platform",
+   "profile": "REF-VM/ubuntu-lima-aarch64",
+   "sys_vendor": "Apple Inc."
+  },
+  "verdict": "VERIFIED"
+ },
+ "page": {
+  "masked": "Site map \u00b7 21 devices\nReported \u00b7 28/12/2026, 20:08:07\n\n6 reciprocal links \u00b7 2 conflicts \u00b7 14 devices without reciprocal links\n\nOpen warnings \u00b7 2\nUnproven switch or router\nDevice 1\nSeveral devices share a port\nDevice 1\nWhat changed\n28/12/2026, 20:08:07\nNew computer\nDevice 25\n28/12/2026, 20:08:07\nIP address changed owner\n28/12/2026, 20:07:47\nSwitch or router answers again\nDevice 22\n28/12/2026, 20:07:24\nSwitch or router stopped answering\nDevice 22\n28/12/2026, 20:07:17\nNew warning: Several devices share a port\nDevice 1\n28/12/2026, 20:07:17\nNew warning: Unproven switch or router\nDevice 1\n28/12/2026, 20:07:17\nWatching started\nDevice 7\nrouter\nDevice 1\nswitch\nDevice 2\nswitch\nDevice 3\nswitch\nDevice 22\nswitch\nDevice 5\nswitch\nDevice 6\nswitch\nFloor unknown\nDevice 1\nswitch\nDevice 2\nswitch\nDevice 3\nswitch\nDevice 22\nswitch\nDevice 5\nswitch\nDevice 6\nswitch\nDevice 7\nrouter\nDevice 8\nhost\nDevice 9\nhost\nDevice 10\nhost\nDevice 11\nhost\nDevice 25\nhost\nDevice 12\nhost\nDevice 23\nhost\nDevice 14\nhost\nDevice 24\nhost\nDevice 16\nhost\nDevice 17\nhost\nDevice 18\nhost\nDevice 19\nhost\nDevice 20\nhost\nDevice 1\n\nCapabilities \u00b7 bridge\n\nPort !\nDevice 8\nconflict\nPort !\nDevice 9\nconflict\nPort \u2192\nDevice 19\none-sided\nPort \u2194\nDevice 2\nreciprocal\nPort \u2194\nDevice 3\nreciprocal\nPort \u2194\nDevice 22\nreciprocal\nPort \u2194\nDevice 5\nreciprocal\nPort \u2194\nDevice 6\nreciprocal\nPort \u2194\nDevice 7\nreciprocal\nSource-reported inventory only. A reciprocal link has matching reports from both ports. Unreported devices and connections remain unknown. A quiet computer can leave the map without having been unplugged. The first scan was accepted as normal.",
+  "shown": "Site map \u00b7 21 devices\nReported \u00b7 28/12/2026, 20:08:07\n\nrefvm lab \u00b7 6 reciprocal links \u00b7 2 conflicts \u00b7 14 devices without reciprocal links\n\nOpen warnings \u00b7 2\nUnproven switch or router core annex \u00b7 announces bridge as 06:97:0b:0b:7e:10 but has not authenticated\ncore\nSeveral devices share a port core annex \u00b7 2 addresses: an unmanaged switch, a hypervisor, or forged source addresses\ncore\nWhat changed\n28/12/2026, 20:08:07\nNew computer 4a:d0:68:d5:c9:2b \u00b7 on floor2 p3 as 10.50.0.141\nhost-4a:d0:68:d5:c9:2b\n28/12/2026, 20:08:07\nIP address changed owner 10.50.0.141 \u00b7 was e6:f2:ce:ef:34:2e (no longer holds it), now 4a:d0:68:d5:c9:2b on floor2 p3\n28/12/2026, 20:07:47\nSwitch or router answers again floor3 \u00b7 answers at 10.50.0.13\nfloor3\n28/12/2026, 20:07:24\nSwitch or router stopped answering floor3 \u00b7 10.50.0.13 does not answer; hosts behind it cannot be observed\nfloor3\n28/12/2026, 20:07:17\nNew warning: Several devices share a port core annex \u00b7 2 addresses: an unmanaged switch, a hypervisor, or forged source addresses\ncore\n28/12/2026, 20:07:17\nNew warning: Unproven switch or router core annex \u00b7 announces bridge as 06:97:0b:0b:7e:10 but has not authenticated\ncore\n28/12/2026, 20:07:17\nWatching started network \u00b7 7 devices, 6 cables, 14 hosts accepted as the starting point\ngw\nrouter\ncore\nswitch\nfloor1\nswitch\nfloor2\nswitch\nfloor3\nswitch\nfloor4\nswitch\nfloor5\nswitch\nFloor unknown\ncore\nswitch\nfloor1\nswitch\nfloor2\nswitch\nfloor3\nswitch\nfloor4\nswitch\nfloor5\nswitch\ngw\nrouter\nhost-02:aa:00:00:00:07\nhost\nhost-06:97:0b:0b:7e:10\nhost\nhost-36:86:cf:b8:78:f0\nhost\nhost-42:17:e3:b5:47:c9\nhost\nhost-4a:d0:68:d5:c9:2b\nhost\nhost-4e:03:7a:f9:0d:99\nhost\nhost-7e:92:6e:69:14:94\nhost\nhost-82:18:75:4b:35:4d\nhost\nhost-c2:3b:20:67:6c:8b\nhost\nhost-ca:67:15:6e:ea:90\nhost\nhost-d2:7c:a9:df:e9:a8\nhost\nhost-d6:2c:c5:48:ea:52\nhost\nhost-da:78:1c:29:ad:08\nhost\nhost-e6:c4:b4:4a:39:36\nhost\ncore\n\nCapabilities \u00b7 bridge\n\nannex !\nhost-02:aa:00:00:00:07 nic\nconflict\nannex !\nhost-06:97:0b:0b:7e:10 nic\nconflict\ncol \u2192\nhost-da:78:1c:29:ad:08 nic\none-sided\nfl1 \u2194\nfloor1 up\nreciprocal\nfl2 \u2194\nfloor2 up\nreciprocal\nfl3 \u2194\nfloor3 up\nreciprocal\nfl4 \u2194\nfloor4 up\nreciprocal\nfl5 \u2194\nfloor5 up\nreciprocal\ngw \u2194\ngw lan\nreciprocal\nSource-reported inventory only. A reciprocal link has matching reports from both ports. Unreported devices and connections remain unknown. A quiet computer can leave the map without having been unplugged. The first scan was accepted as normal.",
+  "button": "host-4a:d0:68:d5:c9:2b",
+  "detail_heading": "host-4a:d0:68:d5:c9:2b",
+  "narrow_overflow": [
+   390,
+   390
+  ],
+  "after_lab_stopped": "Stale \u00b7 28/12/2026, 20:08:59",
+  "history": 0,
+  "errors": [
+   "Failed to load resource: the server responded with a status of 404 (Not Found)"
+  ]
+ }
+}

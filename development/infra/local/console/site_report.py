@@ -12,6 +12,9 @@ from evidence import read_artifact
 MAX_DEVICES = 1024
 MAX_REPORTS = 4096
 MAX_AGE_S = 3600
+MAX_CHANGES = 50
+MAX_FINDINGS = 100
+MAX_COUNT = 2**32
 ROLES = {
     "bridge": "switch",
     "router": "router",
@@ -152,11 +155,47 @@ def _links(rows, devices):
     return links
 
 
+def _entries(rows, limit, devices, extra=()):
+    """What a watcher says is wrong or has changed. Attributed text, never markup."""
+    if not isinstance(rows, list) or len(rows) > limit:
+        raise ValueError("Invalid entries")
+    for row in rows:
+        _fields(row, ("kind", "subject", "detail", *extra), ("device",))
+        if not isinstance(row["kind"], str) or not re.fullmatch(
+            r"[a-z][a-z_]{0,63}", row["kind"]
+        ):
+            raise ValueError("Invalid kind")
+        for name in ("subject", "detail"):
+            if not isinstance(row[name], str) or not re.fullmatch(
+                r"[ -~]{0,240}", row[name]
+            ):
+                raise ValueError("Invalid text")
+        if "device" in row and _label(row["device"]) not in devices:
+            raise ValueError("Unlisted device")
+        for name in extra:
+            _number(row[name], 0, MAX_COUNT)
+    return [dict(row) for row in rows]
+
+
+WATCHED = ("changes", "findings", "findings_total", "hosts_omitted")
+
+
 def project_site(doc: dict, now: int) -> dict:
+    # Version 2 is version 1 from a collector that keeps scanning and remembers.
+    watched = isinstance(doc, dict) and doc.get("version") == 2
     _fields(
-        doc, ("version", "source", "observed_at", "valid_for_s", "devices", "neighbors")
+        doc,
+        (
+            "version",
+            "source",
+            "observed_at",
+            "valid_for_s",
+            "devices",
+            "neighbors",
+            *(WATCHED if watched else ()),
+        ),
     )
-    _number(doc["version"], 1, 1)
+    version = _number(doc["version"], 1, 2)
     source = _label(doc["source"])
     timestamp = _number(doc["observed_at"], 0, now)
     ttl = _number(doc["valid_for_s"], 1, MAX_AGE_S)
@@ -176,8 +215,18 @@ def project_site(doc: dict, now: int) -> dict:
         if link["state"] == "reciprocal"
         for key in ("a", "b")
     }
+    extra = {}
+    if watched:
+        findings = _entries(doc["findings"], MAX_FINDINGS, devices)
+        extra = {
+            "findings": findings,
+            "findings_total": _number(doc["findings_total"], len(findings), MAX_COUNT),
+            "changes": _entries(doc["changes"], MAX_CHANGES, devices, ("at",)),
+            "hosts_omitted": _number(doc["hosts_omitted"], 0, MAX_COUNT),
+        }
     return {
-        "version": 1,
+        **extra,
+        "version": version,
         "source": source,
         "observed_at": timestamp,
         "status": "stale" if now >= timestamp + ttl else "reported",
