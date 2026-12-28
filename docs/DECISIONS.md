@@ -2265,3 +2265,28 @@ in version 1 was rejected: a console that ignored it would show a map with its w
 silently missing. Consoles started before this change call version 2 invalid and must be
 restarted. The new text is the collector's claim, limited to printable ASCII and escaped
 by the page, and reaches nothing but the display.
+
+### ADR-073 amendment · Automatic workstation view · 2026-12-28
+
+**Problem.** The owner wants protection without logging into or contacting
+other devices. A managed controller reader would require access the owner
+does not have. A route alone may be a tunnel and an internet peer may
+share no network with the workstation.
+
+**Decision.** Use the existing network permission to show a live projection
+of OS observations without a file dependency. Reuse the publisher's
+gateway and cache rules. Mark connected socket peers within the local
+interface prefix separately. Keep the optional published snapshot and
+managed site reports independent. Never initiate traffic or infer a cable,
+identity, client total or ownership from these observations.
+
+Keep recent peer labels only in the open view, bounded by time, count and
+gateway binding. Use a server-lifetime opaque scope for comparison. Clear
+history on uncertainty. A changed binding merits review and carries no
+authority to contain a device. Keep raw hardware identifiers out of the
+response, history and logs. Existing file formats remain unchanged.
+
+**Tradeoff and evidence.** A quiet or isolated device can be invisible.
+Overlapping subnets and tunnels can give misleading prefix matches.
+Exercise scope changes, partial reads, address filtering, expiry and
+ordinary refresh. Accepted for local observations only.

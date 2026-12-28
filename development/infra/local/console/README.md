@@ -420,7 +420,30 @@ Only use on a trusted single-user device. Masking obscures IPs on the screen.
 Other processes on the workstation can still query the loopback service.
 No scans, packet injection, remote name lookups or changes to interfaces occur.
 
-* macOS uses ifconfig, lsof, netstat, arp and ndp. Visibility follows the caller’s permissions.
+**Local network** works without a login, export or background publisher.
+Run `python3 development/infra/local/console serve --enable-network` and
+choose Live network. The `workstation` section of the network CLI shows
+the same OS evidence. A default route needs a neighbor binding or matching
+macOS DHCP option to be labeled as a router. An existing socket can also
+put a peer in this view if it matches its own local address and interface
+prefix. That is a logical match. A tunnel may have a matching prefix.
+Socket peers outside these prefixes remain in the socket table.
+
+When a gateway binding is unambiguous, **Seen earlier** shows up to 64
+masked peer labels on that interface for five minutes after observation.
+It lives only in the current tab. Leaving the view, hiding the tab, a
+partial sample, a gap past the 15-second expiry or a changed binding clears
+the history. A new binding at the same gateway address prompts a review.
+No action is taken. The server compares bindings using a random key held
+only for that server's lifetime. Hardware identifiers stay off the page.
+Without a reliable binding the view shows only the current sample.
+
+Addresses can repeat across interfaces or belong to the same device.
+The router's full client count remains unknown. Quiet devices and devices
+behind isolation can be invisible. Seeing a peer supplies no authority to
+manage it and provides no evidence of protection on that peer.
+
+* macOS uses ifconfig, lsof, netstat, arp, ndp and the local ipconfig lease. Visibility follows the caller’s permissions.
 * Linux uses iproute2 (ip and ss). Windows uses the built-in PowerShell NetTCPIP
   cmdlets. Windows UDP peers are unavailable and produce a warning.
 * The displayed relationships join local interface addresses to non-loopback

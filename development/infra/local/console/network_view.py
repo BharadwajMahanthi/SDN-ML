@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import ipaddress
 import json
 import os
@@ -54,7 +55,22 @@ def _mac_interfaces():
         if line and not line[0].isspace():
             name = line.partition(":")[0]
         elif name and (fields := line.split()) and fields[0] in ("inet", "inet6"):
-            yield name, fields[1]
+            marker = "netmask" if fields[0] == "inet" else "prefixlen"
+            prefix = None
+            if marker in fields:
+                try:
+                    raw = fields[fields.index(marker) + 1]
+                    if marker == "netmask":
+                        mask = str(ipaddress.IPv4Address(int(raw, 16)))
+                        prefix = ipaddress.IPv4Network(("0.0.0.0", mask)).prefixlen
+                        if str(ipaddress.IPv4Network((0, prefix)).netmask) != mask:
+                            prefix = None  # IPv4Network also accepts inverse masks.
+                    else:
+                        prefix = int(raw)
+                except (IndexError, ValueError):
+                    # Keep the address for socket attribution without a prefix.
+                    prefix = None
+            yield name, fields[1], prefix
 
 
 def _mac_sockets(text: str):
@@ -87,7 +103,7 @@ def _windows(table: str):
     # Queries are constants and receive no user-supplied host, address or command.
     queries = {
         "vpn": "Get-VpnConnection | Select-Object Name,ConnectionStatus",
-        "interfaces": "Get-NetIPAddress | Select-Object InterfaceAlias,IPAddress",
+        "interfaces": "Get-NetIPAddress | Select-Object InterfaceAlias,IPAddress,PrefixLength",
         "routes": "Get-NetRoute -PolicyStore ActiveStore | Where-Object { $_.DestinationPrefix -in '0.0.0.0/0','::/0' } | Select-Object InterfaceAlias,NextHop",
         "tcp": "Get-NetTCPConnection | Where-Object { $_.State -eq 'Established' } | Select-Object LocalAddress,LocalPort,RemoteAddress,RemotePort",
         "neighbors": "Get-NetNeighbor | Where-Object { $_.State -notin 'Unreachable','Incomplete' } | Select-Object InterfaceAlias,IPAddress,LinkLayerAddress",
@@ -143,10 +159,10 @@ def _interfaces():
     elif sys.platform.startswith("linux"):
         for item in json.loads(_linux("ip", "-j", "addr", "show")):
             for addr in item.get("addr_info", []):
-                yield item["ifname"], addr["local"]
+                yield item["ifname"], addr["local"], addr.get("prefixlen")
     elif sys.platform == "win32":
         for item in _windows("interfaces"):
-            yield item["InterfaceAlias"], item["IPAddress"]
+            yield item["InterfaceAlias"], item["IPAddress"], item.get("PrefixLength")
     else:
         raise OSError("unsupported OS")
 
@@ -226,7 +242,13 @@ def _state_value(state: str, key: str) -> str:
     return values[0]
 
 
-def _primary_router(snapshot: dict) -> dict:
+def _binding_scope(key: bytes, mac: str) -> str:
+    # Comparable only within this running console. Never send a hardware address.
+    octets = bytes(int(b, 16) for b in re.split("[:-]", mac))
+    return hmac.digest(key, octets, "sha256").hex()
+
+
+def _primary_router(snapshot: dict, scope_key: bytes | None = None) -> dict:
     """Use local SystemConfiguration state only. Retain no hardware identifiers."""
     from ieee_registry import lookup
 
@@ -275,9 +297,46 @@ def _primary_router(snapshot: dict) -> dict:
         ):
             return {"status": "conflict"}
         key = "".join(o.zfill(2) for o in mac.upper().split(":"))[:9]
-        return {**pair, "status": "observed", **lookup(key)}
+        result = {**pair, "status": "observed", **lookup(key)}
+        if scope_key:
+            result["scope"] = _binding_scope(scope_key, mac)
+        return result
     except (OSError, ValueError):
         return {"status": "unavailable"}
+
+
+def _scope_peers(snapshot: dict, neighbors: list, scope_key: bytes) -> None:
+    """Keep prior observations only behind one unambiguous gateway binding."""
+    view = snapshot["workstation"]
+    identity = snapshot.get("router_identity", {})
+    routers = {
+        (p["interface"], p["address"]) for p in view["peers"] if p["role"] == "router"
+    }
+    if identity:
+        if identity["status"] != "observed":
+            return
+        primary = (identity["interface"], identity["address"])
+        if primary not in routers:
+            return
+        routers = {primary}
+    if len(routers) != 1:
+        return
+    name, address = routers.pop()
+    bindings = {
+        _binding_scope(scope_key, mac)
+        for interface, raw, mac in neighbors
+        if interface == name and _unicast(mac) and _address(raw) == address
+    }
+    if identity:
+        bindings.add(identity["scope"])
+    if len(bindings) > 1:
+        view["binding_conflict"] = True
+    elif bindings:
+        view["scope"] = {
+            "interface": name,
+            "address": address,
+            "binding": bindings.pop(),
+        }
 
 
 def network_snapshot(
@@ -285,6 +344,7 @@ def network_snapshot(
     *,
     local_report: bool = False,
     include_sockets: bool = True,
+    scope_key: bytes | None = None,
 ) -> dict:
     """Capture each source independently. Absence of a row cannot attest absence."""
     issues = []
@@ -316,13 +376,25 @@ def network_snapshot(
     else:
         gateways = collect("IPv4 routes", lambda: _gateways(4))
         gateways += collect("IPv6 routes", lambda: _gateways(6))
-    result = project(interfaces, streams, neighbors, issues, gateways)
+    result = project(
+        [(name, ip) for name, ip, _ in interfaces], streams, neighbors, issues, gateways
+    )
+    partial = bool(issues)
     if local_report:
         result["local_site"] = read_local_site()
         if result["local_site"]["status"] != "reported":
             issues.append("Local inventory " + result["local_site"]["status"] + ".")
         elif sys.platform == "darwin":
-            result["router_identity"] = _primary_router(result)
+            result["router_identity"] = _primary_router(
+                result, scope_key if include_sockets and not partial else None
+            )
+    if include_sockets:
+        from local_inventory import workstation_view
+
+        result["workstation"] = workstation_view(result, interfaces, partial=partial)
+        if scope_key and not partial:
+            _scope_peers(result, neighbors, scope_key)
+            result.get("router_identity", {}).pop("scope", None)
     if site_report is not None:
         result["site"] = read_site(site_report)
         status = result["site"]["status"]

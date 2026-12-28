@@ -157,6 +157,97 @@ test("a watcher's own changes replace differences between two maps", () => {
   assert.deepEqual(h.changes, []);
 });
 
+function localSample(t, peers = [], overrides = {}) {
+  return {
+    ...sample(t),
+    workstation: {
+      scope: { interface: "lan", address: "192.0.2.1", binding: "first" },
+      status: "observed",
+      observed_at: t,
+      expires_at: t + 15,
+      peers: [
+        {
+          interface: "lan",
+          address: "192.0.2.1",
+          role: "router",
+          source: "lease",
+        },
+        {
+          interface: "vpn",
+          address: "192.0.2.88",
+          role: "neighbor",
+          source: "cache",
+        },
+        ...peers.map((ip) => ({
+          interface: "lan",
+          address: ip,
+          role: "peer",
+          source: "prefix",
+        })),
+      ],
+      ...overrides,
+    },
+  };
+}
+
+test("recent peer labels are masked, scoped and expire at five minutes", () => {
+  const h = networkHistory();
+  const peer = "192.0.2.2";
+  h.observe(localSample(1, [peer]));
+  const first = h.observe(localSample(2));
+  assert.deepEqual(first.recentPeers, [
+    { label: h.mask(peer), seen: 1, source: "prefix" },
+  ]);
+  assert.doesNotMatch(JSON.stringify(first.recentPeers), /192\.0/);
+  for (let t = 3; t < 301; t += 10) h.observe(localSample(t));
+  assert.equal(h.observe(localSample(300)).recentPeers.length, 1);
+  assert.deepEqual(h.observe(localSample(301)).recentPeers, []);
+  h.observe(localSample(302, [peer]));
+  h.observe(localSample(303));
+  assert.deepEqual(h.observe(localSample(304, [peer])).recentPeers, []);
+});
+
+test("binding changes, gaps and bad evidence never inherit a peer", () => {
+  const peer = "192.0.2.9",
+    changed = { interface: "lan", address: "192.0.2.1", binding: "second" };
+  for (const overrides of [
+    { status: "partial" },
+    { scope: null },
+    { binding_conflict: true },
+    { scope: changed },
+    { scope: { ...changed, interface: "wifi" } },
+  ]) {
+    const h = networkHistory();
+    h.observe(localSample(10, [peer]));
+    assert.deepEqual(h.observe(localSample(11, [], overrides)).recentPeers, []);
+    assert.deepEqual(h.observe(localSample(12)).recentPeers, []);
+    if (overrides.scope === changed) {
+      assert.match(h.changes[0].summary, /Hardware binding changed/);
+      assert.doesNotMatch(JSON.stringify(h.changes), /192\.0|first|second/);
+    }
+  }
+  const h = networkHistory();
+  h.observe(localSample(10, [peer]));
+  h.gap();
+  assert.deepEqual(h.observe(localSample(11)).recentPeers, []);
+  h.observe(localSample(15, [peer]));
+  assert.deepEqual(h.observe(localSample(30)).recentPeers, []);
+  h.observe(localSample(25, [peer]));
+  assert.deepEqual(h.observe(localSample(31)).recentPeers, []);
+});
+
+test("65th peer evicts oldest and separate views share nothing", () => {
+  const h = networkHistory();
+  const peers = Array.from({ length: 65 }, (_, i) => "192.0.2." + (i + 2));
+  h.observe(localSample(1, peers.slice(0, 64)));
+  h.observe(localSample(2, peers.slice(-1)));
+  const prior = h.observe(localSample(3)).recentPeers;
+  assert.equal(prior.length, 64);
+  assert.equal(prior[0].label, h.mask(peers[64]));
+  assert.ok(prior.every((p) => p.label !== h.mask(peers[0])));
+  assert.deepEqual(networkHistory().observe(localSample(3)).recentPeers, []);
+});
+
 test("entries hide labels until shown and say when attention is needed", () => {
   const entry = {
     kind: "address_taken_over",

@@ -2197,3 +2197,53 @@ the laptop cable down, then delivered in 9 virtual ms. The S24–R2–R4–S8
 path measured 21, 2,000 and 21 virtual ms with the inter-router cable cut
 for the middle run. Loading the exported six-device project through Netlab
 and clicking Run once also gave 21 virtual ms. These are simulated times.
+
+### NETLAB-CLIENTS · 2026-12-28 · Workstation visibility
+
+Claude Code reviewed the evidence rules with no tools or live addresses.
+The controller alternative used the GenieACS device projection and TR-181
+Hosts table. No such service was configured. Removed the uncommitted
+prototype when the owner clarified that other devices must not be accessed.
+No controller requests ran. A user-requested browser visit to the installed
+gateway encountered an untrusted certificate and later showed an XPON ONU
+login. No credentials entered by Codex. Neither that label nor the offline
+IEEE organization identifies the exact product or supplies its client list.
+
+On this Mac, network_view.network_snapshot(local_report=True) and the row
+counts from _mac_cache on arp -an and ndp -an gave zero IPv4 rows and
+16 IPv6 rows. Of those, 15 were local and one was unresolved, leaving
+16 − 15 − 1 = 0 usable neighbor addresses. read_local_site() still had
+one station and one router, zero links. A separate snapshot counted 42
+sockets (32 TCP + 10 UDP) with 22 distinct remote addresses. These samples
+are time dependent. No subnet survey, login or client export was performed.
+
+Reused local_inventory._bindings for the publisher and workstation_view.
+With no published file read, network_snapshot(local_report=False) showed
+one DHCP-supported router in 179 ms. Enabling the local report added a
+comparable binding in 239 ms. Repeating on the final code gave 180 and
+301 ms. Each duration is the difference of two time.monotonic() readings
+multiplied by 1000 and rounded. Single samples, no latency guarantee.
+
+Claude Code's second review recommended same-address gateway replacement,
+an interrupted refresh, expiry and eviction tests. The regression tests
+cover binding conflicts and changes, partial and reordered observations,
+gaps, the 300-second boundary and 65 labels against a capacity of 64.
+Test data also exercise Windows, Linux and macOS prefix parsing, including
+bad masks and ambiguous address ownership. No raw hardware IDs recorded.
+
+The loopback Live network UI showed the DHCP gateway and no other local
+peer addresses. Two refresh timestamps read 20:51:29 and 20:51:32 local
+time, three seconds apart. The optional managed report was missing, so
+the console logged one collection warning. After restarting on final code,
+the page at 20:53:50 showed two rows in the independent workstation report
+and unknown router client total. For 320, 390, 768, 1024 and 1440 CSS px
+viewports, scrollWidth minus clientWidth was zero for the document and
+local map at all five widths. The local map measured 290, 360, 663, 908
+and 1165 CSS px respectively.
+
+From development/infra/local/console, python3 -B -m unittest discover -q
+(85 tests), node --test *.test.cjs (50 tests), cargo test --quiet --locked
+--manifest-path ../netlab/Cargo.toml (20 tests) and Ruff check and format
+--check on the four changed Python files exited 0. NOT_RUN on a physical
+second client, a real gateway change, native Linux or Windows. The view
+cannot determine which devices belong to the owner or enforce on them.

@@ -11,7 +11,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
-from network_view import _read, network_snapshot
+from network_view import _address, _read, network_snapshot
 from site_report import (
     LOCAL_HOST,
     LOCAL_SOURCE,
@@ -41,10 +41,7 @@ def _lease_router(name: str, address: str) -> bool:
         return False
 
 
-def observations(snapshot: dict):
-    if not snapshot["interfaces"] or snapshot["issues"]:
-        raise ValueError("Incomplete host snapshot")
-    yield LOCAL_HOST, ("station",)
+def _bindings(snapshot: dict):
     cache = {(n["interface"], n["address"]) for n in snapshot["neighbors"]}
     routes = {(n["interface"], n["address"]) for n in snapshot["gateways"]}
     # An installed route alone can be a virtual endpoint. Require a binding
@@ -52,10 +49,84 @@ def observations(snapshot: dict):
     for name, address in sorted(routes | cache):
         pair = (name, address)
         if pair in cache or _lease_router(name, address):
-            label = f"{name} / {address}"
-            if len(label) > 64:
-                raise ValueError("Interface label exceeds report limits")
-            yield label, ("router",) if pair in routes else ()
+            yield pair, pair in routes, "cache" if pair in cache else "lease"
+
+
+def observations(snapshot: dict):
+    if not snapshot["interfaces"] or snapshot["issues"]:
+        raise ValueError("Incomplete host snapshot")
+    yield LOCAL_HOST, ("station",)
+    for (name, address), router, _ in _bindings(snapshot):
+        label = f"{name} / {address}"
+        if len(label) > 64:
+            raise ValueError("Interface label exceeds report limits")
+        yield label, ("router",) if router else ()
+
+
+def _prefixes(interfaces: list) -> dict:
+    """Match only the socket's own interface and bound local address."""
+    networks = {}
+    for name, raw, length in interfaces:
+        if type(length) is not int or length <= 0 or not isinstance(name, str):
+            continue
+        try:
+            address = _address(raw)
+            network = ipaddress.ip_network((address, length), strict=False)
+        except (ValueError, AttributeError):
+            continue
+        key = name, address
+        if key in networks and networks[key] != network:
+            networks[key] = None
+        else:
+            networks[key] = network
+    return networks
+
+
+def workstation_view(snapshot: dict, interfaces: list, *, partial: bool) -> dict:
+    """Summarize OS observations without turning peers into device identities."""
+    networks = _prefixes(interfaces)
+    peers = {
+        (name, address): {
+            "interface": name,
+            "address": address,
+            "role": "router" if router else "neighbor",
+            "source": source,
+            "sockets": 0,
+        }
+        for (name, address), router, source in _bindings(snapshot)
+    }
+    for flow in snapshot["connections"]:
+        name, address = flow["interface"], flow["peer"]
+        pair = name, address
+        if pair not in peers:
+            network = networks.get((name, flow["local"]))
+            ip = ipaddress.ip_address(address)
+            if not network or ip not in network:
+                continue
+            if (
+                ip.version == 4
+                and network.prefixlen < 31
+                and ip in (network.network_address, network.broadcast_address)
+            ):
+                continue
+            peers[pair] = {
+                "interface": name,
+                "address": address,
+                "role": "peer",
+                "source": "prefix",
+                "sockets": 0,
+            }
+        peers[pair]["sockets"] += 1
+    observed = int(datetime.fromisoformat(snapshot["observed_at"]).timestamp())
+    return {
+        "status": "partial" if partial else "observed",
+        "observed_at": observed,
+        "expires_at": observed + VALID_S,
+        "peers": sorted(
+            peers.values(),
+            key=lambda p: (p["role"] != "router", p["interface"], p["address"]),
+        ),
+    }
 
 
 def report_for(snapshot: dict) -> dict:

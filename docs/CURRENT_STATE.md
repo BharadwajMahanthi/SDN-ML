@@ -2589,3 +2589,17 @@ The follow-up checks also cover the traffic form, filtering the GPU list by
 available power and physical fit, and two virtual paths through the new
 chassis. Both lost connectivity on a deliberate cable cut and recovered on
 reconnection. See `test_chassis_forward_across_vlans_or_two_routers_and_recover`.
+
+### Automatic local view · NETLAB-CLIENTS · 2026-12-28
+
+VERIFIED on the development Mac. The Live network view and network CLI
+use local OS state without a managed feed. The sample showed a workstation,
+one DHCP-supported gateway and no other evidenced peer addresses. The total
+number of router clients is unknown. The optional workstation report and
+site collector keep their own freshness and scope.
+
+The view records bounded, masked recent labels on a gateway's interface
+while its binding remains comparable. Changes prompt review only.
+Windows and Linux prefix handling was tested with fixtures. Native runs
+on those platforms, a physical gateway change and coverage of quiet or
+isolated equipment are NOT_RUN. See the console README and research log.

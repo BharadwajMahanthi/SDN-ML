@@ -1,6 +1,7 @@
 """Loopback-only GUI with a fixed read surface and optional local lab."""
 
 import json
+import secrets
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -48,6 +49,7 @@ def server(
 ) -> HTTPServer:
     review = ResponseReview() if enable_lab else None
     sessions = Sessions()
+    scope_key = secrets.token_bytes(32) if enable_network else None
 
     class ConsoleServer(HTTPServer):
         # Requests are answered one at a time, so a browser fetching the page's
@@ -127,7 +129,9 @@ def server(
             if self.path == "/api/network":
                 if not enable_network:
                     return self.reply(403)
-                result = network_snapshot(site_report, local_report=local_report)
+                result = network_snapshot(
+                    site_report, local_report=local_report, scope_key=scope_key
+                )
                 result["vpn"] = vpn_status()
                 if result["issues"]:
                     print(

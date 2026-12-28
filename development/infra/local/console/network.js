@@ -2,6 +2,75 @@
 // Compare evidence within one open view. A missing row is never a disconnect.
 function networkHistory() {
   let host, site, watermark;
+  let lastScope,
+    until = 0,
+    previous = 0,
+    sequence = 0;
+  const ids = new Map(),
+    recent = new Map();
+  const retainSeconds = 5 * 60,
+    maxRemembered = 64;
+  function mask(ip) {
+    if (!ids.has(ip)) ids.set(ip, "Address " + ++sequence);
+    return ids.get(ip);
+  }
+  function resetLocal() {
+    lastScope = undefined;
+    recent.clear();
+    ids.clear();
+  }
+  function localHistory(view) {
+    const scope = view?.scope;
+    const time = view?.observed_at;
+    if (time < previous) {
+      resetLocal();
+      return [];
+    }
+    if (ids.size > 4096 || (lastScope && (!scope || time >= until))) {
+      resetLocal();
+      host = undefined;
+    }
+    if (!scope || view.status !== "observed" || view.binding_conflict) {
+      if (lastScope) resetLocal();
+      return [];
+    }
+    if (
+      lastScope &&
+      (lastScope.interface !== scope.interface ||
+        lastScope.address !== scope.address ||
+        lastScope.binding !== scope.binding)
+    ) {
+      const sameRoute =
+        lastScope.interface === scope.interface &&
+        lastScope.address === scope.address;
+      remember(time * 1000, "Gateway", [
+        sameRoute
+          ? "Hardware binding changed at the same address. Review the network change."
+          : "Gateway or interface changed. Local history cleared.",
+      ]);
+      resetLocal();
+      host = undefined;
+    }
+    lastScope = scope;
+    previous = time;
+    until = view.expires_at;
+    const visible = new Set();
+    for (const p of view.peers) {
+      if (p.interface !== scope.interface) continue;
+      const label = mask(p.address);
+      recent.delete(label);
+      visible.add(label);
+      if (p.role !== "router")
+        recent.set(label, { seen: time, source: p.source });
+    }
+    const missing = [];
+    for (const [label, { seen, source }] of recent) {
+      if (seen + retainSeconds <= time || recent.size > maxRemembered)
+        recent.delete(label);
+      else if (!visible.has(label)) missing.push({ label, seen, source });
+    }
+    return missing.reverse();
+  }
   let numbers = new Map(),
     nextNumber = 1;
   const changes = [];
@@ -90,6 +159,7 @@ function networkHistory() {
     return s;
   }
   function observe(record) {
+    const recentPeers = localHistory(record.workstation);
     const addressKey = (r) => key(r.interface, r.address);
     const sample = {
       gateways: index(record.gateways || [], addressKey),
@@ -114,12 +184,14 @@ function networkHistory() {
         delta(host.sockets, sample.sockets, "Sockets"),
       ]);
     host = partial ? undefined : sample;
-    return { ...record, site: noteSite(record.site) };
+    return { ...record, recentPeers, site: noteSite(record.site) };
   }
   function gap() {
+    resetLocal();
+    previous = 0;
     host = site = undefined;
   }
-  return { observe, changes, gap };
+  return { observe, changes, gap, mask };
 }
 // Lay out reciprocal components by hop distance. Port reports remain in
 // the inspector, including parallel cables, conflicts and one-sided claims.
@@ -233,7 +305,6 @@ if (typeof module !== "undefined")
   module.exports = { networkHistory, siteLayout, siteEntry, siteKinds };
 
 const networkView = (() => {
-  const ids = new Map();
   let version = 0,
     timer = null,
     stopSampling = null,
@@ -263,7 +334,6 @@ const networkView = (() => {
     showAddresses = failed = false;
     latest = null;
     selectedSiteDevice = siteSource = undefined;
-    ids.clear();
   }
   function matching(...values) {
     return values.some((value) => watch.includes(String(value).toLowerCase()));
@@ -427,32 +497,61 @@ const networkView = (() => {
   }
   function paintLocal(label) {
     const root = $("#local-map"),
-      report = latest.local_site;
+      report = latest.workstation || latest.local_site;
     clearTimeout(localExpiry);
-    if (!report?.devices) {
+    if (!report?.peers && !report?.devices) {
       root.textContent = report
         ? "Workstation report " + report.status + "."
         : "";
       return;
     }
-    const remaining = report.expires_at * 1000 - Date.now();
+    const publisher = latest.local_site;
+    const now = Date.now();
+    const remaining = report.expires_at * 1000 - now;
+    const publicationLeft = publisher?.expires_at * 1000 - now;
+    const published = publisher?.status === "reported" && publicationLeft > 0;
     const expired = failed || report.status === "stale" || remaining <= 0;
     if (!expired)
       localExpiry = setTimeout(() => {
-        if (latest?.local_site === report) paintLocal(label);
-      }, remaining);
-    const peers = report.devices.slice(1);
+        if ((latest?.workstation || latest?.local_site) === report)
+          paintLocal(label);
+      }, published ? Math.min(publicationLeft, remaining) : remaining);
+    const peers = report.peers || report.devices.slice(1);
     const gatewayCount = peers.filter((p) => p.role === "router").length;
-    const identity = !expired && latest.router_identity;
+    const identity =
+      !expired && published && !report.binding_conflict && latest.router_identity;
+    const state = expired
+      ? "Stale"
+      : paused
+        ? "Paused"
+        : report.status === "partial"
+          ? "Partial"
+          : report.peers
+            ? "Observed"
+            : "Published";
+    const sources = {
+      lease: "DHCP lease",
+      cache: "Neighbor cache",
+      prefix: "Socket in interface prefix",
+    };
+    const recent = expired ? [] : latest.recentPeers;
+    const gatewayChange = history.changes.find((e) => e.source === "Gateway");
     function registration(p) {
-      if (p.role !== "router" || identity?.status !== "observed" ||
-          identity.address !== p.address || identity.interface !== p.interface) return "";
+      if (
+        p.role !== "router" ||
+        identity?.status !== "observed" ||
+        identity.address !== p.address ||
+        identity.interface !== p.interface
+      )
+        return "";
       if (identity.registry === "matched")
         return `<small>IEEE registrant · ${esc(identity.organization)}</small><small>Registry downloaded ${esc(identity.downloaded)} · Model unknown</small>`;
       return `<small>macOS router binding · IEEE match ${identity.registry === "unknown" ? "unknown" : "unavailable"}</small>`;
     }
     root.innerHTML = `<div class="spread"><h3>Local network</h3>
-      <span class="${expired ? "warn" : "good"}">${expired ? "Stale" : paused ? "Paused" : "Published"} · ${new Date(report.observed_at * 1000).toLocaleTimeString()}</span></div>
+      <span class="${expired || report.status === "partial" ? "warn" : "good"}">${state} · ${new Date(report.observed_at * 1000).toLocaleTimeString()}</span></div>
+      ${report.binding_conflict ? '<p class="warn">Gateway bindings disagree. Local history cleared.</p>' : ""}
+      ${gatewayChange ? `<p class="warn">${new Date(gatewayChange.time).toLocaleTimeString()} · ${esc(gatewayChange.summary)}</p>` : ""}
       <div class="local-route">
         <div class="adapter"><b>${ico("server")} This workstation</b><small>${esc(latest.platform)}</small></div>
         <div class="local-peers">${
@@ -461,15 +560,17 @@ const networkView = (() => {
               (
                 p,
               ) => `<div class="peer ${p.role === "router" ? "gateway" : ""} ${matching(p.address) ? "watch" : ""}">
-          <b>${p.role === "router" ? "Default router" : "Cached address"}</b><small>${esc(p.interface)} · ${label(p.address)}</small>${registration(p)}</div>`,
+          <b>${p.role === "router" ? "Default router" : p.source === "prefix" ? "Socket peer" : "Cached address"}</b><small>${esc(p.interface)} · ${label(p.address)}</small>
+          ${p.source ? `<small>${esc(sources[p.source])}${p.sockets ? ` · ${p.sockets} socket${p.sockets === 1 ? "" : "s"}` : ""}</small>` : ""}${registration(p)}</div>`,
             )
-            .join("") ||
-          "No remote bindings or corroborated routers in this report."
+            .join("") || "No gateway or peer confirmed by this sample."
         }</div>
       </div>
-      <small>Router addresses supported by a lease or cache · ${gatewayCount} &nbsp; Other cached addresses · ${peers.length - gatewayCount}. Logical view only.</small>
+      <div class="local-summary"><span>Gateway addresses <b>${gatewayCount}</b></span><span>Other peer addresses <b>${peers.length - gatewayCount}</b></span><span>Router client total <b>Unknown</b></span></div>
+      ${publisher?.devices && report.peers ? `<small class="publisher-state">Workstation report · ${published ? "Published" : "Stale"} · ${new Date(publisher.observed_at * 1000).toLocaleTimeString()} · ${publisher.devices.length} rows including this computer</small>` : ""}
+      ${recent.length ? `<div class="local-recent"><b>Seen earlier · last 5 minutes</b><ul>${recent.map((p) => `<li>${esc(p.label)} · ${esc(sources[p.source])} · ${new Date(p.seen * 1000).toLocaleTimeString()}</li>`).join("")}</ul><small>Absent from this sample. Connection status unknown.</small></div>` : ""}
       ${identity && identity.status !== "observed" ? `<small>Gateway identity · ${esc(identity.status)}</small>` : ""}
-      ${latest.site?.status === "reported" ? "" : "<small>Router client list unavailable. This computer can only report its own observations.</small>"}`;
+      <small>Only addresses observed by this computer. One device may use several addresses. A matching prefix can include a tunnel.</small>`;
   }
   function paint() {
     paintSite(latest.site);
@@ -483,12 +584,10 @@ const networkView = (() => {
       issues,
       platform,
     } = latest;
-    if (ids.size > 4096) ids.clear();
     const label = (ip) => {
       if (!ip) return "—";
       if (showAddresses) return esc(ip);
-      if (!ids.has(ip)) ids.set(ip, "Address " + (ids.size + 1));
-      return ids.get(ip);
+      return history.mask(ip);
     };
     paintLocal(label);
     const groups = new Map();
@@ -572,7 +671,7 @@ const networkView = (() => {
       })
       .join("");
     const graph = $("#netgraph");
-    const focused = options.length && document.activeElement?.dataset.peer;
+    const focused = document.activeElement?.dataset.peer;
     graph.innerHTML = `<div class="machine">${ico("network", 23)} This host</div>${rows || "<p>No network records available</p>"}`;
     graph.onclick = (e) => {
       const target = e.target.closest("[data-peer]");
@@ -759,19 +858,21 @@ python3 development/infra/local/console vpn disconnect PROFILE</pre></details>
  <div class="netnotes"><p id="cacheinfo"></p><p>Logical view · Refreshes 3 seconds after each read. Gateways include virtual routes. Remote addresses can be internet services. One host cannot see every switch, client or short flow.</p></div></div>
  <div class="resultbox below"><h3 id="socket-title">Socket table</h3><div id="sockets"></div></div>`,
     );
-    let pending = false;
+    let pending = false,
+      generation = 0;
     async function update() {
       if (version !== active || paused || pending || document.hidden) return;
       clearTimeout(timer);
+      const started = generation;
       pending = $("#refreshnet").disabled = true;
       try {
         const r = await request("/api/network");
-        if (version !== active || paused) return;
+        if (version !== active || paused || generation !== started) return;
         failed = false;
         latest = history.observe(r);
         paint();
       } catch {
-        if (version !== active || paused) return;
+        if (version !== active || paused || generation !== started) return;
         failed = true;
         history.gap();
         $("#netissue").textContent =
@@ -793,8 +894,14 @@ python3 development/infra/local/console vpn disconnect PROFILE</pre></details>
     };
     onVisibility = () => {
       clearTimeout(timer);
-      if (document.hidden) history.gap();
-      else if (!paused) update();
+      if (document.hidden) {
+        generation++;
+        history.gap();
+        if (latest) {
+          latest.recentPeers = [];
+          $("#local-map .local-recent")?.remove();
+        }
+      } else if (!paused) update();
     };
     document.addEventListener("visibilitychange", onVisibility);
     $("#pause").onclick = () => {
